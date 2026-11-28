@@ -54,6 +54,20 @@ let
 
   getPkgName = pkg: pkg.pname or (lib.getName pkg);
 
+  # Merged persistence requirements declared by feature modules through
+  # `local.impermanence.contributions.<name>`. Collected here once so feature
+  # discovery never reads systemPackages of another module.
+  contributionValues = lib.attrValues cfg.contributions;
+
+  contributionOf = attr: lib.unique (lib.concatMap (c: c.${attr} or [ ]) contributionValues);
+
+  contributedUserDirectories = contributionOf "userDirectories";
+  contributedUserFiles = contributionOf "userFiles";
+  contributedNoCowUserDirectories = contributionOf "noCowUserDirectories";
+  contributedSystemDirectories = contributionOf "systemDirectories";
+  contributedSystemFiles = contributionOf "systemFiles";
+  contributedTmpfiles = contributionOf "tmpfiles";
+
   homePackages =
     lib.attrByPath
       [
@@ -178,19 +192,6 @@ let
     hasLxc
     || (config.virtualisation.podman.enable or false)
     || (config.virtualisation.docker.enable or false);
-
-  # Steam's default install location is ~/.local/share/Steam (ArchWiki, Steam
-  # § Directory structure); ~/.steam/root is only a symlink tree into it, so
-  # persisting the real directory keeps games, steamapps/*.acf manifests,
-  # Proton compatdata (saves for non-Cloud titles) and shadercache, while
-  # letting Steam recreate the .steam symlinks on first launch.
-  hasSteam =
-    (config.programs.steam.enable or false)
-    || hasPackage [
-      "steam"
-      "steam-original"
-      "steam-run-full"
-    ];
 
   desktopAppDirs =
     lib.optionals
@@ -357,12 +358,8 @@ let
     ++ (lib.optionals hasDiscordClient discordClientDirs)
     ++ containerStateDirs
     ++ desktopAppDirs
-    ++ steamUserDirs
+    ++ contributedNoCowUserDirectories
   );
-
-  steamUserDirs = lib.optionals hasSteam [
-    ".local/share/Steam"
-  ];
 
   spotifyPlayerFiles = lib.optionals (hasPackage [ "spotify-player" ]) [
     ".cache/spotify-player/credentials.json"
@@ -457,10 +454,10 @@ let
   ++ containerStateDirs
   ++ lib.optionals isWorkstationHost workstationUserDirs
   ++ desktopAppDirs
-  ++ steamUserDirs
   ++ llmAgentDirs
   ++ lib.optionals hasDiscordClient discordClientDirs
   ++ secureUserDirs
+  ++ contributedUserDirectories
   ++ cfg.extraUserDirectories;
 
   sharedUserFiles = [
@@ -474,6 +471,7 @@ let
   ]
   ++ spotifyPlayerFiles
   ++ llmAgentFiles
+  ++ contributedUserFiles
   ++ cfg.extraUserFiles;
 
   sharedUserPersistence = lib.genAttrs normalUserNames (_user: {
@@ -601,6 +599,73 @@ in
       description = "Additional primary-user files persisted under persistPath.";
     };
 
+    contributions = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            userDirectories = lib.mkOption {
+              type = persistenceType;
+              default = [ ];
+              description = ''
+                Primary-user directories, relative to the home directory, that
+                this feature needs to survive root rotation.
+              '';
+            };
+
+            userFiles = lib.mkOption {
+              type = persistenceType;
+              default = [ ];
+              description = ''
+                Primary-user files, relative to the home directory, that this
+                feature needs to survive root rotation.
+              '';
+            };
+
+            noCowUserDirectories = lib.mkOption {
+              type = persistenceType;
+              default = [ ];
+              description = ''
+                Subset of `userDirectories` whose persistent-store copy is marked
+                no-COW (`chattr +C`). Large, mutable stores -- Steam libraries,
+                browser caches, container storage -- want this.
+              '';
+            };
+
+            systemDirectories = lib.mkOption {
+              type = persistenceType;
+              default = [ ];
+              description = "Absolute system directories this feature needs to survive root rotation.";
+            };
+
+            systemFiles = lib.mkOption {
+              type = persistenceType;
+              default = [ ];
+              description = "Absolute system files this feature needs to survive root rotation.";
+            };
+
+            tmpfiles = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = ''
+                Extra systemd-tmpfiles rules this feature needs, e.g. to
+                pre-create a persistent-store directory with a specific owner.
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      description = ''
+        Persistence requirements declared by feature modules.
+
+        A module that owns persistent state declares it here, instead of the
+        impermanence profile guessing its presence from `config.environment.systemPackages`
+        or from another module's options. The profile only consumes the merged
+        contributions, so enabling a feature is enough to persist what it needs
+        and no other module has to know that the feature exists.
+      '';
+    };
+
   };
 
   config = lib.mkIf cfg.enable {
@@ -639,6 +704,7 @@ in
     ++ spotifyPlayerTmpfiles
     ++ noCowUserTmpfiles
     ++ generatedSshEtcTmpfiles
+    ++ contributedTmpfiles
     ++ cfg.extraTmpfiles;
 
     environment.persistence.${cfg.persistPath} = {
@@ -664,12 +730,14 @@ in
       ++ lib.optionals (config.boot.lanzaboote.enable or false) [
         "/var/lib/sbctl"
       ]
+      ++ contributedSystemDirectories
       ++ cfg.extraSystemDirectories;
 
       files = [
         "/etc/machine-id"
         locatedbFile
       ]
+      ++ contributedSystemFiles
       ++ cfg.extraSystemFiles;
 
       users = sharedUserPersistence;

@@ -23,6 +23,9 @@
       i3 = import ./nixos/desktop/i3.nix;
       sway = import ./nixos/desktop/sway.nix;
     };
+    gaming = {
+      steam = import ./nixos/gaming/steam.nix;
+    };
     containers = {
       firefox-vnc = import ./nixos/containers/firefox-vnc.nix;
       nixos-container = import ./nixos/containers/nixos-container;

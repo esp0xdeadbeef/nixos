@@ -14,6 +14,7 @@ in
 {
   imports = [
     profiles.nixos.laptop.intel-workstation
+    profiles.nixos.gaming.steam
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh
     profiles.nixos.vm-host.nixos-shell
@@ -36,6 +37,8 @@ in
   ];
 
   services.ollama.loadModels = profiles.nixos.llm.model-sets.workstation;
+
+  local.gaming.steam.enable = true;
 
   local.nix.remoteBuilderServer = {
     enable = true;

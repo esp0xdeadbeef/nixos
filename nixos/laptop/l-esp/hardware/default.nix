@@ -10,7 +10,6 @@
     ./impermanence.nix
     ./lanzaboote.nix
     ./nvidia.nix
-    ./steam.nix
     ./suspend-to-disk.nix
     ./tmpfs.nix
     ./usb-serial-console.nix
