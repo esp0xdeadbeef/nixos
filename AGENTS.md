@@ -1,5 +1,8 @@
 # NixConfig Conventions for LLMs
 
+
+In all cases keep the flake.nix as small as possible, and new additional things should come from the default.nix (home-manager / nixos directories of specific hosts) - flake.nix should be kept as small as possible.
+
 ## Approach
 
 Prefer the **best + safest** solution over the simplest + fastest. This
