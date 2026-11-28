@@ -150,6 +150,22 @@ moves the ambiguity.
   `imports` aggregators with no option. Decide whether the option convention
   applies to new modules only or retroactively, and write that down.
 
+  **Decision (2026-11-28): applies to new option-bearing profiles only, not
+  retroactively.** A profile that gates real configuration gets
+  `local.<area>.<name>.enable = lib.mkEnableOption` and, when it configures
+  more than one thing, per-setting options with defaults. A profile that is
+  purely an `imports` aggregation (e.g. `profiles/nixos/workstation/full.nix`,
+  `profiles/nixos/workstation/pentesting.nix`) stays a bare aggregator: adding
+  an `enable` there would only make callers write `enable = true` next to the
+  import. Do not churn existing profiles to satisfy the convention.
+
+  Corollary for shared state: a feature must not be discovered by another
+  module inspecting `config.environment.systemPackages` or another module's
+  `enable` flag. The feature declares what it needs at its own boundary
+  (`local.impermanence.contributions.<name>` is the current example) and the
+  consumer merges. `profiles/nixos/impermanence/default.nix` no longer guesses
+  Steam presence; `profiles/nixos/gaming/steam.nix` owns that contract.
+
 ### The dendritic pattern: not used here (evaluated, deliberately deferred)
 
 **Status: NOT in use.** Verified 2026-11-11 against the tree, not against

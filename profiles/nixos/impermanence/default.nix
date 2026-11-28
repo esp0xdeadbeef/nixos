@@ -68,6 +68,17 @@ let
   contributedSystemFiles = contributionOf "systemFiles";
   contributedTmpfiles = contributionOf "tmpfiles";
 
+  # Every no-COW directory must also be a persisted directory: the no-COW rules
+  # only pre-create the store path and set `+C` on it, the bind mount itself
+  # comes from `userDirectories`. A no-COW entry that is not there would create
+  # dead state under the store and silently drop the mount it was meant for.
+  contributedNoCowWithoutDirectory = lib.subtractLists
+    contributedUserDirectories
+    contributedNoCowUserDirectories;
+
+  # A relative home path cannot be persisted both as a file and as a directory.
+  contributedUserFileAndDirectory = lib.intersectLists contributedUserFiles contributedUserDirectories;
+
   homePackages =
     lib.attrByPath
       [
@@ -607,8 +618,9 @@ in
               type = persistenceType;
               default = [ ];
               description = ''
-                Primary-user directories, relative to the home directory, that
-                this feature needs to survive root rotation.
+                Home-relative directories that this feature needs to survive root
+                rotation. Applied to every normal (non-root) user, not only to
+                `local.impermanence.primaryUser`.
               '';
             };
 
@@ -616,8 +628,9 @@ in
               type = persistenceType;
               default = [ ];
               description = ''
-                Primary-user files, relative to the home directory, that this
-                feature needs to survive root rotation.
+                Home-relative files that this feature needs to survive root
+                rotation. Applied to every normal (non-root) user, not only to
+                `local.impermanence.primaryUser`.
               '';
             };
 
@@ -627,7 +640,9 @@ in
               description = ''
                 Subset of `userDirectories` whose persistent-store copy is marked
                 no-COW (`chattr +C`). Large, mutable stores -- Steam libraries,
-                browser caches, container storage -- want this.
+                browser caches, container storage -- want this. Listing a path
+                here without also listing it in `userDirectories` is an
+                evaluation error.
               '';
             };
 
@@ -663,12 +678,38 @@ in
         or from another module's options. The profile only consumes the merged
         contributions, so enabling a feature is enough to persist what it needs
         and no other module has to know that the feature exists.
+
+        User-scoped paths are applied to every normal (non-root) user; system
+        paths are absolute. See `profiles/nixos/gaming/steam.nix` for an example.
       '';
     };
 
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = contributedNoCowWithoutDirectory == [ ];
+        message = ''
+          local.impermanence.contributions declares no-COW user directories that are
+          not also listed in `userDirectories`:
+          ${lib.concatMapStringsSep "\n" (d: "  - ${d}") contributedNoCowWithoutDirectory}
+
+          `noCowUserDirectories` only pre-creates the persistent-store path and
+          marks it no-COW; the bind mount comes from `userDirectories`. Add these
+          to that list, or remove them from `noCowUserDirectories`.
+        '';
+      }
+      {
+        assertion = contributedUserFileAndDirectory == [ ];
+        message = ''
+          local.impermanence.contributions declares the same home path both as a
+          persisted file and as a persisted directory:
+          ${lib.concatMapStringsSep "\n" (d: "  - ${d}") contributedUserFileAndDirectory}
+        '';
+      }
+    ];
+
     fileSystems.${cfg.persistPath}.neededForBoot = true;
     fileSystems."/nix".neededForBoot = true;
 

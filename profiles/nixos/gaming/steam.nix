@@ -32,6 +32,14 @@
 # The Steam tree and the shader caches are large and rewritten wholesale, so
 # their persistent-store copies are marked no-COW: btrfs then skips reflink and
 # checksum overhead on multi-gigabyte caches that are replaced as a unit.
+#
+# First activation on a host that already has live caches: the bind mounts
+# shadow them, and tmpfiles creates empty store directories. The pre-existing
+# `~/.cache/nvidia` and friends are left orphaned in the ephemeral root and
+# are garbage-collected on the next rotation. That is harmless -- they only
+# cost one shader recompile -- so nothing migrates them. If the live Steam tree
+# is already bind-mounted from the store (the common case), no migration is
+# needed either.
 let
   cfg = config.local.gaming.steam;
 
