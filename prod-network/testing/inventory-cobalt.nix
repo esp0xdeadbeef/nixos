@@ -251,26 +251,6 @@ let
     // {
       services = {
         dns = {
-          # THE CORE RESOLVER'S OWN UPSTREAM, ON A SITE WITH NO INTERNET.
-          #
-          # The HAT's core can reach the emulated ISP's resolver and nothing else
-          # (measured: `dig @1.1.1.1` and `dig @8.8.8.8` from the core answer nothing,
-          # `dig @10.0.2.3` answers). Without this the modelled `core-dns` is rendered as a
-          # recursive iterator with no forward zone, so every name the site asks for comes
-          # back SERVFAIL:
-          #
-          #   core$ grep forward /etc/unbound/...
-          #   (nothing -- unbound[428]: "Failed to get a delegation, giving up")
-          #
-          # The access resolvers already carry upstreams in this file; the core was the one
-          # resolver left pointing at nothing.
-          upstreamResolvers = [
-            {
-              dst = "10.0.2.3";
-              scope = "local-access";
-              source = "router-self";
-            }
-          ];
           allowFrom = [
             dnsRuntime.requesters.access-clients.clientIpv4
             dnsRuntime.requesters.access-clients.clientIpv6
