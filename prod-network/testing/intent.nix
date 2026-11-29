@@ -431,22 +431,6 @@ let
     # option 6 -- is the intended shape. Until that exists, a test fixture with no internet
     # has to name its one resolver; this is the testing intent, not a production one.
     forwarders = [ "10.0.2.3" ];
-    # RECURSION MODE GATES THE FORWARDER, NOT THE OTHER WAY ROUND.
-    #
-    # `s88/ControlModule/render/containers/dns-services/authority.nix`:
-    #     rootForwarders = if recursionMode == "forwarding" then namedCoreAddresses
-    #                      else if recursionMode == null then legacyForwarders
-    #                      else [ ];
-    # and the compiler defaults `recursionMode` to "iterative"
-    # (network-compiler/lib/stages/dns-contract/services.nix), which falls in the `else`. So a
-    # declared `forwarders` list is DISCARDED unless the mode is "forwarding" (which expects
-    # modelled named-core-resolvers) or explicitly null. Measured twice on the HAT: with
-    # `forwarders` alone the core's unbound.conf still had no forward zone at all.
-    #
-    # Explicit null keeps this fixture on the legacy/inventory-driven path, which is the only
-    # modelled way to point a provider-node resolver at a plain upstream that is not a
-    # named-core-resolver.
-    recursionMode = null;
   };
 
   runtimeIpv6Prefix = tenant: slot: {
