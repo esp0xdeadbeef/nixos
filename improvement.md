@@ -1,3 +1,5 @@
+
+
 # NixOS Repo Improvement Plan
 
 This is a planning note only. Do not implement these changes while the current
@@ -61,6 +63,15 @@ hosts were re-removed in `d87b816c` and `0fa2eb3c`. Keep stub removal commits
 single-purpose and check `git log --diff-filter=A` before re-touching them.
 
 ## Open Problems
+
+> **Status note.** The subsections below are the original measurements and are
+> kept for their evidence, not as a current to-do list. Several are now closed:
+> the two-import-philosophies contradiction (both scanner call sites migrated),
+> the window-manager leftovers (folded into the desktop profiles),
+> `overlays/not-workingyet` (deleted), the unstable-access gap (`pkgs.unstable`
+> is now the only route), the exported module sets, the README, and the memory
+> reclaim policy. The authoritative remaining list is "Staged Cleanup Plan"
+> below, which marks each open item as ordinary work or BLOCKED.
 
 These are the things still worth changing. Each maps to a cleanup step below.
 
@@ -1103,145 +1114,99 @@ into Home Manager. The unresolved ones remain open work.
 
 ## Staged Cleanup Plan
 
-Do these in order. Step 0 is a prerequisite: later steps assume a trustworthy
-`nix fmt`. None of these touch protected paths, except the router rename, which
-is explicitly gated.
+Rewritten to match the tree as it is. Finished steps are removed rather than
+kept as history; what remains is either ordinary remaining work or explicitly
+BLOCKED, and each blocked item says why.
 
-0. Make the formatter check enforceable, then clear the drift.
-   Change the no-argument path in `flake.nix`'s `formatter` to run
-   `nixpkgs-fmt --check .` (or `--fail-on-change`) so `nix fmt` and CI actually
-   fail on unformatted files, and stop the explicit-file path from exiting 0 when
-   it filtered everything out. Then format the whole-tree drift as a single
-   isolated commit containing nothing else.
+### Finished (removed from the plan)
 
-1. Resolve stale refs.
-   Resolve both live stashes, starting with `stash@{1}` (`WIP intent revert`
-   over protected `prod-network` intent), then prune the six stale local
-   branches once it is confirmed nothing unique is lost. Keep `main` tracking
-   `origin/main`.
+- **Dynamic-import question.** Both remaining call sites
+  (`home-manager/l-esp/configs/default.nix`,
+  `nixos/laptop/l-esp/optional/default.nix`) now import explicitly. Equality was
+  proven by comparing the helper's own resolved list against the explicit one,
+  and by evaluating `l-esp` both ways to the same toplevel derivation.
+  `library/imports.nix` survives only because `flake.nix` re-exports it as the
+  flake's `lib` output — delete it with that line.
+- **Window-manager leftovers.** `library/02-window-manager-i3` and
+  `library/03-window-manager-sway` are folded into
+  `profiles/nixos/desktop/{i3,sway}.nix` and deleted; `l-envil-llm-jail`
+  imports the i3 profile. Neutral for every host that already went through the
+  profile.
+- **Unstable usage.** `pkgs.unstable` is the only sanctioned way to reach the
+  set. The two ad-hoc imports are gone and the overlay is documented as the one
+  place allowed to `import inputs.nixpkgs-unstable`.
+- **Exported module sets.** `modules/nixos/default.nix` exports all five modules
+  in its directory; `modules/home-manager/default.nix` exports the reusable Home
+  Manager profiles instead of a single name.
+- **Stale files.** `overlays/not-workingyet/` is deleted; nothing referenced it.
+- **README.** The `build_`/`disabled_` prefix advice is corrected — it stopped
+  being true when the scanner was retired — and the README now points at
+  AGENTS.md and this file.
+- **Option convention.** Decided under "Conventions": new option-bearing
+  profiles get `mkEnableOption`; pure aggregators stay aggregators.
+- **Memory reclaim policy.** `profiles/nixos/hardware/memory.nix` exists and
+  `intel-workstation`, `l-envil`, `l-portal` and `s-nodus` route through it.
+- **`01-general` maintenance modules.** `system/autoupdate.nix` and
+  `system/garbage-collection.nix` are folded into
+  `profiles/nixos/base/maintenance.nix`, which the two jail hosts now import.
 
-2. Decide the dynamic-import question.
-   `library/imports.nix` still provides directory-scanning discovery called from
-   `home-manager/l-esp/configs/default.nix` and
-   `nixos/laptop/l-esp/optional/default.nix`. Migrate those two call sites to
-   explicit imports and retire the helper, or document the exception.
+### Remaining: ordinary work
 
-3. Finish the `library/01-general` split.
-   39 imports over 21 files remain. Work largest-first: `network/ssids.txt` and
-   `network/wifi-ssid-derive.sh` into a `profiles/nixos/network` owner;
-   `system/autoupdate.nix` and `system/garbage-collection.nix` into
-   `profiles/nixos/base/maintenance.nix`; `password-cracking` into
-   `profiles/nixos/workstation`; `desktop/shell-env.nix` and
-   `desktop/fonts.nix` into `profiles/nixos/desktop`; the `packages/*` leaves
-   into `profiles/nixos/packages`. Delete `library/01-general/default.nix` with
-   the last import.
+1. Finish the `library/01-general` split. Still imported by owner:
+   - `network/ssids.txt` + `network/wifi-ssid-derive.sh` — also read from
+     `nixos/virtual-machine/nixos-shell-vm/wifi-ap.nix` and both `l-portal`
+     bootloaders; wants a `profiles/nixos/network` owner that owns the data.
+   - `password-cracking/` — also imported by `s-llm-inference` and its
+     container; wants to fold into `profiles/nixos/workstation`.
+   - `desktop/shell-env.nix` and `desktop/fonts.nix` — want
+     `profiles/nixos/desktop`.
+   - the `packages/*` leaves — want `profiles/nixos/packages`.
+   Do these one bounded piece at a time: the tree spans VMs and jail hosts, and
+   a half-migrated import graph is worse than the current one. Delete
+   `library/01-general/default.nix` with the last import.
 
-4. Fold the window-manager leftovers.
-   Move `library/02-window-manager-i3` into `profiles/nixos/desktop/i3.nix` and
-   `library/03-window-manager-sway` into `profiles/nixos/desktop/sway.nix`, and
-   repoint `nixos/virtual-machine/dedicated-vm/l-envil-llm-jail/default.nix` at
-   the i3 profile. Delete both `library/` directories only after no importer
-   remains.
+2. Add a PR-time `nix flake check` workflow. Independent of the formatter gate
+   below if it only checks evaluation; wiring it to *fail* on formatting depends
+   on that gate existing.
 
-5. Normalize unstable usage.
-   Replace ad hoc `import inputs.nixpkgs-unstable` with `pkgs.unstable` or a
-   single helper pattern across `overlays/unstable-packages.nix`,
-   `home-manager/s-test-vm/home.nix`, and
-   `library/01-general/packages/pentesting/packages.nix`.
+### Remaining: BLOCKED
 
-6. Tighten exported module sets.
-   Add stable names in `modules/home-manager/default.nix` (currently only
-   `default.nix`) so it matches `modules/nixos`.
+3. **Formatter gate — BLOCKED on an owner decision, not on effort.** Making
+   `nix fmt` fail on drift means changing `flake.nix`'s `formatter` and adding a
+   `checks.<system>.formatting` output. The repo owner has forbidden `flake.nix`
+   edits ("keep the flake.nix as small as possible", AGENTS.md) and reverted a
+   version of exactly that change. The drift is real and measurable —
+   `nixpkgs-fmt --check .` reports 76 of 605 files, none of them under
+   `prod-network/` — but it cannot be gated in-tree until that rule changes.
 
-7. Remove stale files.
-   Move `overlays/not-workingyet` and any remaining experiments to an archive
-   directory or out of the flake source.
+4. **Stale refs / stashes — BLOCKED on permission.** Three stashes exist and
+   several stale local branches. Resolving them means deciding what another
+   session's uncommitted work was; dropping the wrong one is unrecoverable, and
+   one stash sits over protected `prod-network` intent. Needs an explicit
+   instruction naming which stash to keep.
 
-8. Decide the option convention.
-   Write down whether the AGENTS.md `mkOption` / `enable` rule applies to new
-   modules only or retroactively, and align the docs.
+5. **Router host naming — BLOCKED and still deliberately not scheduled.** See
+   "Host naming (routers)": renaming `s-router-prod` is a deploy-time identity
+   change to a live site, needs explicit per-session permission for protected
+   paths, and belongs in a from-scratch rebuild with a rollback path.
 
-9. Update the README.
-   Document the chosen import convention and point readers at this plan and
-   AGENTS.md. Keep the note about the Misterio77 origin as context.
+6. **Build distribution and the cache VM — BLOCKED on hardware and protected
+   inputs.** Steps 12/13/13a/13b need a maintenance window on s-sigma, changes
+   to the R730s' `nix.settings`, and (for the authoritative cache) a decision
+   that touches protected network inputs. 13a is the cheapest piece and is
+   independent of the rest: point `s-sigma`'s `buildMachines` at `s-tau`, whose
+   target side is already wired and simply unused.
 
-10. Add a PR-time `nix flake check` workflow.
-    The scheduled flake-lock workflow already evaluates derivations; a push/PR
-    check closes the loop for ordinary changes.
+7. **s-nodus re-activation — BLOCKED on deploy and build time.** Generation 72
+   still predates `mtk-eth-tso-off`. Confirming it needs a `nixos-rebuild` to
+   the board plus an aarch64 closure that is not substitutable; a full
+   evaluation alone is hours of emulation. The `|| true` gating asked for here
+   is already fixed in `nixos/server/s-nodus/network.nix`.
 
-11. Router host naming to `<site>-<posture>` — **deferred, do not schedule now.**
-    `s-router-prod` is the live neon-site router; renaming it while it is in
-    service is a deploy-time identity change, not a refactor. Requires explicit
-    per-session permission for `s-router-prod` and the `prod-network` trees, and
-    should be folded into the next from-scratch rebuild of that host. When it is
-    done: rename the host directory, update `hostSystems` and the `nixos-shell`
-    mapping in `flake.nix`, update
-    `productionSelector`/`selectorFile`/`networking.hostName`, and confirm SOPS
-    routing keys still resolve. Validate by diffing rendered
-    `system.build.toplevel` before and after — a pure rename must produce an
-    identical derivation. See "Host naming (routers)".
-
-12. Fleet binary cache via a dedicated build VM — **not implemented, design only.**
-    Stand up `s-cache` as a supervised nixos-shell guest on s-sigma, with its own
-    persisted store disk, a SOPS-held signing key installed at a stable path, and
-    the cache server bound to its nebula address. **Decide the server first**
-    (`nix-serve` vs Attic vs harmonia — see "Cache server choice" above) because
-    it determines what the clients point at. Cap it to a slice of the host (12 of
-    64 cores, 48 of 503 GiB, `CPUQuota=75%`, idle IO, `max-jobs = 4` inside) so it
-    warms gradually and never saturates the machine. Keep its store on a local
-    virtio disk, not on the NAS: `/mnt/nas/private` is CIFS and **cannot create
-    symlinks**, and even once the QNAP's NFS is enabled a live store is a SQLite
-    database that should not span a network filesystem. The NAS holds the queue
-    spool, logs and stamps only. Add a nightly warm timer, pin the fleet closure
-    against GC, and add the shared
-    `profiles/nixos/nix/binary-cache.nix` profile to every host. Do this per site
-    only after step 13 decides which site is the authority. See "Build
-    distribution and shared binary cache" and "Storage for the store and the
-    cache" above.
-
-13. Single build authority across sites.
-    Run the prebuild timer on exactly one R730; make the other site a pull
-    mirror (`nix store copy`) plus fallback builder, and order substituters
-    local-first on every host. See "Multi-site build coordination" above.
-
-13a. Stop the observed waste: point `s-sigma` at `s-tau`.
-    Both R730s have `builders` empty, so each builds locally — `s-sigma` was at
-    load 76 while `s-tau` sat 96% idle with 482 GiB free. Set
-    `nix.settings.buildMachines` with `protocol = "ssh-ng"`, `hostName =
-    "s-tau"`, `maxJobs = 64` and the same `supportedFeatures`, plus
-    `distributedBuilds = true`, on `s-sigma`. The `nix-ssh` user is already
-    trusted on `s-tau` and both hosts already advertise `aarch64-linux`, so
-    nothing else needs to change. This is independent of the cache work and is
-    worth doing first. While here, delete the stale
-    `/etc/ssh/authorized_keys.d/nix-ssh.bak-*` on `s-tau`.
-
-13b. Turn the prebuild timer into the hash-gated, spool-and-poweroff loop.
-    Replace the nightly warm timer with the `flake.lock`-hash gate, so a box that
-    is switched on with nothing to do exits immediately instead of idling, and
-    one that does have work records the stamp only on success. Add the
-    non-blocking `post-build-hook` (spool under `/mnt/nas/private/nix-ci/`, drain
-    from the cache host) — an inline `nix copy` in the hook blocks the build loop
-    and is the documented way to make Nix unusable on slow storage. See the two
-    script sections above.
-
-14. One `profiles/nixos/hardware/memory.nix` for zram, swap, tmpfs and `vm.*`.
-    Start with `l-esp` (it has measured evidence), then route `l-envil`,
-    `l-portal` and `s-nodus` through it. Preserve the btrfs swapfile/scrub
-    interaction in `l-esp/hardware/btrfs-scrub.nix` — it must stay out of
-    whatever `services.btrfs.autoScrub.fileSystems` enumerates. Cap `/tmp`
-    tmpfs explicitly while moving it, so the documented size lives with the
-    rest of the memory policy rather than being implicit. zram sizing must be a
-    per-host input, not a shared constant: `l-esp` runs 50%, `s-nodus` runs
-    100% on a board that also gives 2048 MiB to a fixed guest. See "Memory
-    reclaim policy is absent" and "s-nodus (100.64.0.18)" above.
-
-15. Re-activate `s-nodus` from current HEAD and confirm the TSO guard lands.
-    Generation 72 (`26.05.20261105.c56a87d`) predates the unit, so the board is
-    running without its documented MT7988 TXD-ring mitigation. This is also the
-    cheapest check that the aarch64 builder path still works. Gate on
-    `nixos/server/s-nodus/network.nix`: make the offload unit assert the
-    post-change `ethtool -k` state instead of ending every call in `|| true`, so
-    a future rebuild that drops it fails loudly.
+8. **Renderer fleet — BLOCKED upstream**, exactly as recorded in "Canonical
+   realization content is absent" and the sections after it: canonical
+   routes/targets and the dropped equal-cost-multipath member set must come from
+   the producer before any renderer can consume them without inventing meaning.
 
 ## Validation Strategy
 
