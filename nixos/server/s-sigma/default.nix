@@ -19,6 +19,7 @@ in
     profiles.nixos.server.weekly-auto-upgrade
     profiles.nixos.llm-clients.cache
     profiles.nixos.network.nebula-mesh
+    profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
 
     ./libvirt.nix
@@ -36,6 +37,33 @@ in
     owner = "root";
     group = "root";
     mode = "0400";
+  };
+
+  # Offload to the other R730.
+  #
+  # Measured on 2026-11-12: s-sigma was pinned at load ~76 while s-tau sat ~96%
+  # idle with 482 GiB of RAM free, and *both* hosts had `builders` empty -- so
+  # every build was local and the idle capacity did nothing. The target side was
+  # already wired (`clients.s-sigma.key` in s-tau's remote-builder-server), so
+  # this is a client-side change only; s-tau does not sign, so no
+  # `trustedBuilderKeys` entry is needed for its build results.
+  #
+  # Deliberately narrower than the shared builder default: the measured idle
+  # capacity is s-tau. A 64-core server dispatching to l-envil/l-esp/l-portal
+  # would make an interactive laptop -- or l-portal, a 2-job SoC -- the
+  # bottleneck of its own build, which s-tau can always do better.
+  local.nix.remoteBuilderClient = {
+    self = "s-sigma-builder";
+    class = "server";
+    excludeBuilders = [
+      "l-envil-builder"
+      "l-esp-builder"
+      "l-portal-builder"
+    ];
+
+    # 64 cores. The shared default of 8 leaves most of the machine idle, which
+    # is the whole reason this offload exists.
+    builders.s-tau-builder.maxJobs = 64;
   };
 
   local.nix.remoteBuilderServer = {
