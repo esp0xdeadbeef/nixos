@@ -86,13 +86,20 @@ in
               "$out/lib/systemd/system/libvirtd.service" \
               "$out/lib/systemd/system/virtsecretd.service"
             do
-              # --replace-warn, not --replace-fail: this overlay outlives the
-              # regression it patches. nixpkgs currently ships libvirt 12.2.0,
-              # whose units still carry both lines, so the substitution applies.
-              # A later base that carries the upstream fix drops them, and the
-              # overlay must then degrade to a no-op instead of failing every
-              # build that evaluates it -- a nixpkgs bump must not turn into a
-              # hard failure here.
+              # --replace-warn, not --replace-fail: the overlay is evaluated
+              # against two libvirt bases at once, and only one of them still
+              # carries the regression.
+              #
+              #   nixpkgs (nixos-26.05, libvirt 12.2.0): both units carry both
+              #     lines, so both substitutions apply.
+              #   nixpkgs-unstable (libvirt 12.8.0, e.g. s-tau): upstream fixed
+              #     it, so `libvirtd.service` carries neither line while
+              #     `virtsecretd.service` still carries both.
+              #
+              # With --replace-fail the 12.8.0 base aborts the build outright on
+              # `libvirtd.service`, even though the second unit on that same base
+              # still needs patching. --replace-warn applies the substitution
+              # wherever the pattern is present and is a no-op where it is not.
               substituteInPlace "$unit" \
                 --replace-warn \
                   'Environment=SECRETS_ENCRYPTION_KEY=%d/secrets-encryption-key' \
