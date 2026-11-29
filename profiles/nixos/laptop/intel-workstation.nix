@@ -14,6 +14,7 @@
     profiles.nixos.boot.usb-removable
     profiles.nixos.desktop.i3
     profiles.nixos.hardware.clock-sync
+    profiles.nixos.hardware.memory
     profiles.nixos.home-manager.deadbeef
     profiles.nixos.impermanence.module
     profiles.nixos.laptop.default

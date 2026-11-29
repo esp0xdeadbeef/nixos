@@ -4,12 +4,11 @@ let
   swapfile = "/persist/var/lib/swapfile";
 in
 {
-  zramSwap = {
-    enable = true;
-    memoryPercent = 50;
-    priority = 100;
-  };
-
+  # `local.hardware.memory` (profiles/nixos/hardware/memory.nix) owns the zram
+  # device now; this file only owns the scrub. The two stay coupled on purpose:
+  # the swapfile is live while the root subvolume is scrubbed, and btrfs
+  # checksums a continuously-rewritten swapfile into a stream of checksum
+  # mismatches, so the swap is taken down for the duration of the scrub.
   services.btrfs.autoScrub.enable = false;
 
   systemd.services.btrfs-scrub-with-swapoff = {

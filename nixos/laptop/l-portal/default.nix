@@ -22,6 +22,7 @@ in
     profiles.nixos.desktop.i3
     profiles.nixos.editors.neovim
     profiles.nixos.hardware.clock-sync
+    profiles.nixos.hardware.memory
     profiles.nixos.home-manager.deadbeef
     profiles.nixos.nix.flake-inputs
     profiles.nixos.nixpkgs.local-overlays
@@ -39,6 +40,7 @@ in
     ./hardware/bootloader.nix
     ./hardware/hardware-configuration.nix
     ./hardware/impermanence.nix
+    ./hardware/memory.nix
     ./hardware/tpm.nix
     ./disko.nix
     ./packages/packages.nix

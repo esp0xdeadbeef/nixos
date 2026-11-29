@@ -44,6 +44,7 @@ in
     profiles.nixos.core
     profiles.nixos.base.system
     profiles.nixos.base.maintenance
+    profiles.nixos.hardware.memory
     profiles.nixos.network.private
     profiles.nixos.topology.default
 
@@ -383,6 +384,34 @@ in
   #
   # zramSwap adds fast in-memory compressed swap beneath this at a higher
   # priority, so the common case never touches the disk at all.
+  # Memory policy. The shared profile owns zram, the swapfile's swappiness and
+  # the high-order reserve; the numbers below are this board's, because it is a
+  # 3.8 GiB machine that hands a fixed 2048 MiB guest most of its RAM.
+  local.hardware.memory = {
+    enable = true;
+
+    zramSwap.enable = true;
+    # 25% of 3.8 GiB (~975 MiB), not the previous 100% (3.8 GiB). This kernel
+    # build exposes no `/sys/block/zram0/mem_limit`, so zsmalloc growth has no
+    # hard ceiling: at 100% the device could claim every byte the router VM is
+    # not using, and compressed anon competes directly with the guest.
+    zramSwap.memoryPercent = 25;
+    # Priority 5, below the board's historical value but still above the
+    # swapfile's implicit -1, so zram is still the first choice.
+    zramSwap.priority = 5;
+
+    # /tmp stays on the root subvolume here on purpose: a RAM-backed /tmp on a
+    # board already reserving 2 GiB for the guest would trade a disk bound for
+    # a RAM bound, and the Nix daemon builds through /tmp.
+    tmpfs.enable = false;
+
+    # The board's absolute figures are smaller than a laptop's; scale the
+    # order-0 reserve down but keep the watermark window wide, since the failure
+    # mode here is CPU reclaim pressure from the guest, not fragmentation.
+    minFreeKbytes = 65536;
+    journald.systemMaxUse = "256M";
+  };
+
   swapDevices = [
     {
       device = "/persist/swap/swapfile";
@@ -407,11 +436,9 @@ in
     interval = "monthly";
   };
 
-  zramSwap = {
-    enable = true;
-    memoryPercent = 100;
-    priority = 5;
-  };
+  # zramSwap is owned by `local.hardware.memory` (see the memory policy block
+  # above), which reads the percentages from there rather than from a second
+  # definition here.
 
   # Bring-up tooling.
   environment.systemPackages = with pkgs; [

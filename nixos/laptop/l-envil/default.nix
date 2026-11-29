@@ -44,7 +44,7 @@ in
     ./hardware/impermanence.nix
     ./hardware/nvidia.nix
     ./hardware/sound-fix.nix
-    ./hardware/swap-and-tmpfs.nix
+    ./hardware/memory.nix
     ./disko/build_disko.nix
     ./llms/ollama.nix
     ./lxc/bind-to-lxc.nix

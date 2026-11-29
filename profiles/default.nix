@@ -58,6 +58,7 @@
     };
     hardware = {
       clock-sync = import ./nixos/hardware/clock-sync.nix;
+      memory = import ./nixos/hardware/memory.nix;
     };
     ssh = {
       deadbeef-authorized-keys = import ./nixos/ssh/deadbeef-authorized-keys.nix;
