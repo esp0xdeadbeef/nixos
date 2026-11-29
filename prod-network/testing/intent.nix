@@ -415,6 +415,22 @@ let
     providerNode = "core";
     addressAuthority = "model-allocated-service-prefix";
     trafficType = "dns";
+    # THE HAT'S ONE WORKING RESOLVER, DECLARED IN THE INTENT.
+    #
+    # This site has no internet: the core answers nothing for `dig @1.1.1.1` or `@8.8.8.8`,
+    # and only the emulated ISP's resolver at 10.0.2.3 replies. Without a forwarder the
+    # modelled `core-dns` is rendered as a recursive iterator, so `core`'s unbound.conf has no
+    # forward zone at all and every name returns SERVFAIL:
+    #
+    #   core$ grep forward /etc/unbound/...           -> nothing
+    #   unbound[428]: Failed to get a delegation, giving up -> return error response SERVFAIL
+    #
+    # The producer records this as `DNS_CORE_UPSTREAM_HARDCODED`
+    # (network-compiler/lib/stages/dns-contract/services.nix): a provider-bound static
+    # upstream is allowed but flagged, because a modelled source -- the wan terminal's DHCP
+    # option 6 -- is the intended shape. Until that exists, a test fixture with no internet
+    # has to name its one resolver; this is the testing intent, not a production one.
+    forwarders = [ "10.0.2.3" ];
   };
 
   runtimeIpv6Prefix = tenant: slot: {
