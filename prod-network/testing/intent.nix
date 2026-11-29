@@ -426,6 +426,10 @@ let
     # The producer flags a static provider-bound upstream as DNS_CORE_UPSTREAM_HARDCODED; a fixture
     # with no delegation path has to name the resolver it has. Testing tree only.
     forwarders = [ "10.0.2.3" ];
+    # `iterative` + a forwarder is rejected outright (DNS_RECURSION_MODE_INVALID): a resolver that
+    # iterates cannot also be told where to forward. The mode has to say what the resolver does --
+    # forward to the one upstream this fixture has.
+    recursionMode = "forwarding";
   };
 
   runtimeIpv6Prefix = tenant: slot: {
