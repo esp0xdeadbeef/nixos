@@ -12,24 +12,6 @@
     (relativeRepo.module "modules/nixos/cuda-cache.nix")
     (relativeRepo.module "modules/nixos/local-users.nix")
 
-    ./packages/1-general/archive-tools.nix
-    ./packages/1-general/tooling.nix
-    ./packages/audio/packages.nix
-    ./packages/data-tranformation/packages.nix
-    ./packages/editors/packages.nix
-    ./packages/encryption-and-password-management/packages.nix
-    ./packages/git/packages.nix
-    ./packages/graphics/packages.nix
-    ./packages/network-troubleshooting/packages.nix
-    ./packages/nix-specific/packages.nix
-    ./packages/password-managers/1password.nix
-    ./packages/scripting-languages/packages.nix
-    ./packages/services/packages.nix
-    ./packages/terminals/packages.nix
-    ./packages/terminals/terminal-optimisers/packages.nix
-    ./packages/terminals/terminal-optimisers/updatedb.nix
-    ./packages/usb-tools/packages.nix
-    ./packages/virtualization/packages.nix
     ./security
     ./secrets/import-secrets.nix
     ./system/locale.nix

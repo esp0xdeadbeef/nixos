@@ -9,7 +9,7 @@
     profiles.nixos.laptop.monitor-layouts
     profiles.nixos.laptop.power
     profiles.nixos.laptop.xlayoutdisplay-hotplug
-    (relativeRepo.module "library/01-general/packages/password-managers/1password.nix")
+    (relativeRepo.module "profiles/nixos/packages/password-managers/1password.nix")
   ];
 
   local.shell.zshPrompt = {
