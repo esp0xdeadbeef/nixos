@@ -129,7 +129,7 @@
         in
         {
           imports = [
-            (relativeRepo.module "library/01-general/impermanence/nixos.nix")
+            (relativeRepo.module "profiles/nixos/impermanence/nixos.nix")
           ];
 
           config = lib.mkIf usesPersist {
