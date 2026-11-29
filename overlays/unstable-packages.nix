@@ -43,6 +43,22 @@ let
   # nixpkgs.config.ollamaPinToStable, ollama is pinned to stable nixpkgs
   # to reduce rebuild churn; every other host tracks the latest unstable
   # release.
+  #
+  # A second reason to pin, learned 2026-11-29: `unstable.ollama-cuda` is
+  # BLOCKED for any host that sets `cudaCapabilities`. Such a host gets a
+  # unique derivation, so it can never substitute -- it always builds locally,
+  # and therefore cannot ride out a package that does not compile. The
+  # CUDA-13 build in nixpkgs-unstable currently fails at
+  #
+  #   ggml/src/ggml-cuda/ggml-cuda.cu:102: fatal error: nvml.h: No such file
+  #
+  # in `ollama-llama-server-cuda_v13`, which fails the host's whole
+  # `nixos-upgrade` (that is what took l-envil down on 2026-11-29, and it is
+  # upstream's package, not a patch of ours). A host without `cudaCapabilities`
+  # substitutes a normal ollama and never notices.
+  #
+  # So: a host that sets `cudaCapabilities` should also set
+  # `ollamaPinToStable = true` until that upstream build works again.
   pinOllama = prev.config.ollamaPinToStable or false;
 in
 {
