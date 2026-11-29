@@ -50,9 +50,9 @@ in
 
     profiles.nixos.impermanence.module
 
-    (relativeRepo.module "library/01-general/desktop/fonts.nix")
+    (relativeRepo.module "profiles/nixos/desktop/fonts.nix")
 
-    #(relativeRepo.module "library/01-general/desktop/shell-env.nix")
+    #(relativeRepo.module "profiles/nixos/desktop/shell-env.nix")
   ];
 
   sops.defaultSopsFile = relativeRepo.sourcePath "secrets/${hostName}-default.yaml";

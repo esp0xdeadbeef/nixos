@@ -18,7 +18,7 @@ in
     profiles.nixos.nixpkgs.local-overlays
 
     (relativeRepo.module "library/10-vms/default.nix")
-    (relativeRepo.module "library/01-general/desktop/shell-env.nix")
+    (relativeRepo.module "profiles/nixos/desktop/shell-env.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/debug-packages.nix")
   ];
 

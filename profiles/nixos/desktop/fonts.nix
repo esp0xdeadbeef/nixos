@@ -1,8 +1,4 @@
-{
-  confid,
-  pkgs,
-  ...
-}:
+{ pkgs, ... }:
 {
   fonts = {
     enableDefaultPackages = true;

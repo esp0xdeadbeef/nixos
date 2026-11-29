@@ -12,13 +12,6 @@
     (relativeRepo.module "modules/nixos/cuda-cache.nix")
     (relativeRepo.module "modules/nixos/local-users.nix")
 
-    ./desktop/applet-nm.nix
-    ./desktop/fonts.nix
-    ./desktop/packages.nix
-    ./desktop/screen-recording.nix
-    ./desktop/shell-env.nix
-    ./desktop/users-and-groups.nix
-    ./desktop/xdg-portal.nix
     ./network/firewall.nix
     ./network/nat-lxc.nix
     ./network/nmcli.nix

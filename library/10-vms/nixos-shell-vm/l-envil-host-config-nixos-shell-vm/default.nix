@@ -27,7 +27,7 @@
     #(relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix")
     #(relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/debug-packages.nix")
     #(relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/ssh-auth.nix")
-    #(relativeRepo.module "library/01-general/desktop/shell-env.nix")
+    #(relativeRepo.module "profiles/nixos/desktop/shell-env.nix")
     #./vm-settings.nix
     #./restart-container.nix
     #./network.nix

@@ -24,7 +24,7 @@ in
     profiles.nixos.sops.persist-root-ssh
     profiles.nixos.users.deadbeef-sops
 
-    (relativeRepo.module "library/01-general/desktop/shell-env.nix")
+    (relativeRepo.module "profiles/nixos/desktop/shell-env.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/debug-packages.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/ssh-auth.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix")
