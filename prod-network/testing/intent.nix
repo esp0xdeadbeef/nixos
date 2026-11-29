@@ -415,6 +415,13 @@ let
     providerNode = "core";
     addressAuthority = "model-allocated-service-prefix";
     trafficType = "dns";
+    # The HAT's core can reach the emulated ISP's resolver and nothing else (measured: dig @1.1.1.1
+    # and @8.8.8.8 from the core answer nothing, dig @10.0.2.3 answers), so a core resolver rendered
+    # as a pure iterator returns SERVFAIL for every name and the tenant has no DNS at all.
+    forwarders = [ "10.0.2.3" ];
+    # `iterative` + a forwarder is refused (DNS_RECURSION_MODE_INVALID): the mode has to say what the
+    # resolver does. Testing tree only.
+    recursionMode = "forwarding";
   };
 
   runtimeIpv6Prefix = tenant: slot: {
