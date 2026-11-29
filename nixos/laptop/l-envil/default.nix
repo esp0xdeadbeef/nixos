@@ -119,6 +119,24 @@ in
   nixpkgs.config = {
     cudaCapabilities = [ "8.9" ];
     cudaForwardCompat = true;
+
+    # Use this host's own (stable) ollama-cuda instead of `pkgs.unstable`'s.
+    #
+    # `cudaCapabilities` above makes the ollama derivation host-specific, so it
+    # can never be substituted -- it is always built here. That is fine while the
+    # package builds, but 2026-11-29 the unstable one stopped compiling:
+    #
+    #   ggml/src/ggml-cuda/ggml-cuda.cu:102:10: fatal error: nvml.h: No such file
+    #
+    # in the `ollama-llama-server-cuda_v13` target, which failed the whole
+    # auto-upgrade (`nixos-upgrade.service`) on this host. Nothing in this repo
+    # patches ollama; that is upstream's CUDA-13 build. Pinning to stable is the
+    # escape hatch the overlay already provides, and it trades a newer ollama for
+    # an upgrade that completes.
+    #
+    # Remove this once `unstable.ollama-cuda` builds again for cc 8.9 -- the pin
+    # is a workaround for a package bug, not a preference.
+    ollamaPinToStable = true;
   };
 
   users.users.deadbeef.extraGroups = [ "wheel" ];
