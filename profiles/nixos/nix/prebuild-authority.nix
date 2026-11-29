@@ -1,0 +1,195 @@
+# The fleet prebuild authority.
+#
+# The intended shape of build distribution: exactly one host warms the fleet's
+# closures on a timer and publishes them to a signed binary cache; every other
+# host, and every client, only *substitutes*. Hosts should not be rebuilding
+# each other's work on demand -- a builder is a fallback, a cache is the point.
+#
+# Which host is the authority is a per-site decision (`improvement.md`, "Multi-
+# site build coordination"): run this on one site only and make the other site a
+# pull mirror. Two independent timers would enumerate the same closure and start
+# the same derivations concurrently, and nothing in nix-serve offers a claim or
+# lock, so duplicate work would be the default rather than the exception.
+#
+# Off by default, because enabling it on two hosts at once is exactly that race,
+# and enabling it where there is no cache to publish into does nothing.
+{ config
+, lib
+, pkgs
+, ...
+}:
+let
+  cfg = config.local.nix.prebuild;
+
+  stampFile = "${cfg.stateDir}/last-built-flake-lock";
+in
+{
+  options.local.nix.prebuild = {
+    enable = lib.mkEnableOption ''
+      the fleet prebuild authority: warm every host's toplevel on a timer so the
+      binary cache is populated before a client asks for it
+    '';
+
+    flakeRef = lib.mkOption {
+      type = lib.types.str;
+      default = "github:esp0xdeadbeef/nixos";
+      description = ''
+        Flake to build. A remote ref rather than a local path: the authority
+        must build what clients will actually ask for, and a stale local
+        checkout would warm a closure nobody wants.
+      '';
+    };
+
+    stateDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/persist/var/lib/fleet-prebuild";
+      description = ''
+        Directory holding the "already built for this lock" stamp.
+
+        On persistent storage, because the stamp is the whole optimisation: on a
+        non-persistent path every boot would look like a new lock and rebuild
+        the fleet for nothing.
+      '';
+    };
+
+    schedule = lib.mkOption {
+      type = lib.types.str;
+      default = "Sun 03:30";
+      description = ''
+        When to run. Weekly rather than nightly because `flake.lock` is what
+        identifies the work: an unchanged lock means nothing to do, so a tick
+        with no change costs one hash comparison.
+      '';
+    };
+
+    cpuQuota = lib.mkOption {
+      type = lib.types.str;
+      default = "75%";
+      description = ''
+        Systemd `CPUQuota` for the build unit. The authority shares its machine
+        with router VMs and interactive use, so warming gradually is the point;
+        it must not saturate the host it runs on.
+      '';
+    };
+
+    powerOffWhenIdle = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Power the machine off when a run had nothing to do, or finished
+        successfully.
+
+        For a box that is switched on to build (the solar case): the early-out
+        is what makes "only run it when the sun shines" cheap. Off by default --
+        a server that shuts itself down is a surprise, so it is opt-in per host.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    systemd.services.fleet-prebuild = {
+      description = "Warm the fleet closure for the current flake.lock";
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      # Never restart-loop a build: a failed run is a signal to inspect, and the
+      # next timer tick retries with a fresh lock.
+      restartIfChanged = false;
+
+      path = [
+        pkgs.coreutils
+        pkgs.jq
+        pkgs.nix
+      ];
+
+      serviceConfig = {
+        Type = "oneshot";
+        # Yield to everything else on the host.
+        Nice = 19;
+        IOSchedulingClass = "idle";
+        CPUQuota = cfg.cpuQuota;
+      };
+
+      script = ''
+        set -euo pipefail
+
+        state=${lib.escapeShellArg cfg.stateDir}
+        stamp=${lib.escapeShellArg stampFile}
+        ref=${lib.escapeShellArg cfg.flakeRef}
+        mkdir -p "$state/logs"
+
+        # The lock IS the job identity. There is no database: a change to
+        # `flake.lock` is the only thing that creates new work, so one hash
+        # comparison decides whether this run has anything to do. `-S` sorts
+        # keys so the hash is stable across jq/JSON key ordering.
+        lock_hash="$(
+          ${pkgs.nix}/bin/nix flake metadata --json "$ref" \
+            | ${pkgs.jq}/bin/jq -cS '.locks // {}' \
+            | ${pkgs.coreutils}/bin/sha256sum \
+            | ${pkgs.coreutils}/bin/cut -d' ' -f1
+        )"
+
+        # The cheap early-out before the expensive thing. This is the feature.
+        if [ "$(${pkgs.coreutils}/bin/cat "$stamp" 2>/dev/null || true)" = "$lock_hash" ]; then
+          echo "fleet-prebuild: $ref already built for $lock_hash"
+          ${lib.optionalString cfg.powerOffWhenIdle ''
+            ${pkgs.systemd}/bin/systemctl poweroff
+          ''}
+          exit 0
+        fi
+
+        # Enumerate per host instead of one `nix eval --apply`. One broken
+        # configuration must not stop the other thirty from being warmed, and a
+        # single expression over every host aborts on the first error.
+        hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#nixosConfigurations" \
+          --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
+
+        built=0
+        failed=""
+        for host in $hosts; do
+          if drv="$(${pkgs.nix}/bin/nix eval --raw \
+              "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel.drvPath" 2>/dev/null)"; then
+            echo "fleet-prebuild: building $host"
+            # --keep-going so one failing host does not abandon the rest;
+            # --no-link so nothing is pinned by result symlinks.
+            if ${pkgs.nix}/bin/nix build --keep-going --no-link "$drv"; then
+              built=$((built + 1))
+            else
+              failed="$failed $host"
+            fi
+          else
+            echo "fleet-prebuild: $host has no evaluable toplevel, skipping" >&2
+            failed="$failed $host(eval)"
+          fi
+        done
+
+        echo "fleet-prebuild: warmed $built host(s)"
+
+        if [ -n "$failed" ]; then
+          # Do NOT stamp a partial run: the next tick retries the whole set,
+          # which is cheap because everything already built is in the store.
+          echo "fleet-prebuild: incomplete:$failed" >&2
+          exit 1
+        fi
+
+        # Written only on success, so a failed run never claims its work is done
+        # and never skips the retry.
+        ${pkgs.coreutils}/bin/printf '%s\n' "$lock_hash" > "$stamp"
+
+        ${lib.optionalString cfg.powerOffWhenIdle ''
+          ${pkgs.systemd}/bin/systemctl poweroff
+        ''}
+      '';
+    };
+
+    systemd.timers.fleet-prebuild = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = cfg.schedule;
+        Persistent = true;
+        # Spread the start so a reboot after a missed slot does not fire
+        # immediately, competing with everything else coming up.
+        RandomizedDelaySec = "30min";
+      };
+    };
+  };
+}
