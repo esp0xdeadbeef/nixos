@@ -86,11 +86,18 @@ in
               "$out/lib/systemd/system/libvirtd.service" \
               "$out/lib/systemd/system/virtsecretd.service"
             do
+              # --replace-warn, not --replace-fail: this overlay outlives the
+              # regression it patches. nixpkgs currently ships libvirt 12.2.0,
+              # whose units still carry both lines, so the substitution applies.
+              # A later base that carries the upstream fix drops them, and the
+              # overlay must then degrade to a no-op instead of failing every
+              # build that evaluates it -- a nixpkgs bump must not turn into a
+              # hard failure here.
               substituteInPlace "$unit" \
-                --replace-fail \
+                --replace-warn \
                   'Environment=SECRETS_ENCRYPTION_KEY=%d/secrets-encryption-key' \
                   'Environment=SECRETS_ENCRYPTION_KEY=/var/lib/libvirt/secrets/secrets-encryption-key' \
-                --replace-fail \
+                --replace-warn \
                   'LoadCredentialEncrypted=secrets-encryption-key:/var/lib/libvirt/secrets/secrets-encryption-key' \
                   ""
             done
