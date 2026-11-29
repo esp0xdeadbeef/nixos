@@ -1,0 +1,157 @@
+name: "Nix: changed-file check"
+
+# Push/PR gate for ordinary changes.
+#
+# Scope, and why it is deliberately narrower than `nix flake check`:
+#
+#   * Formatting and parse checks run over the `.nix` files a change touches.
+#     This is the same rule the pre-commit hook enforces locally, repeated where
+#     it cannot be skipped. It is cheap (seconds) and catches the drift that
+#     otherwise lands on main via a machine without the hook installed.
+#
+#   * The flake itself is evaluated (attribute names only, no configuration
+#     eval), which catches a broken `profiles/default.nix` registry, a renamed
+#     host directory, or a syntax error in the flake before merge.
+#
+#   * Full per-host configuration evaluation is intentionally NOT here. It is
+#     already covered nightly by `flake-lock-update-main.yml`, which shards one
+#     runner per host for a measured reason recorded there: a single toplevel
+#     evaluation can take ~15 minutes, and evaluating ~36 of them in one job
+#     overruns the runner budget and is killed mid-eval. `nix flake check
+#     --all-systems` additionally needs aarch64 (the board and the arm hosts),
+#     which a hosted x86 runner can only do through qemu-user, i.e. hours.
+#
+#     BLOCKED, therefore: making `nix flake check --all-systems` a PR gate
+#     requires aarch64 runners (or the fleet's own builders) attached to CI.
+#     That is an infrastructure decision, not something this workflow can fix,
+#     and until it exists a PR-time all-systems check is not runnable.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  changed-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The diff needs history on both sides of the change.
+          fetch-depth: 0
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Determine the base commit
+        id: base
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+
+          # A brand-new branch reports an all-zero `before`; there is no base to
+          # diff against, so fall back to the parent rather than treating every
+          # file in the tree as changed.
+          if [ -z "${base}" ] || [ "${base}" = "0000000000000000000000000000000000000000" ]; then
+            if git rev-parse --verify --quiet HEAD^ >/dev/null; then
+              base="$(git rev-parse HEAD^)"
+            else
+              base="$(git rev-list --max-parents=0 HEAD | tail -1)"
+            fi
+          fi
+
+          echo "base=${base}" >>"${GITHUB_OUTPUT}"
+          echo "Diffing against ${base}"
+
+      - name: Collect changed .nix files
+        id: changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${{ steps.base.outputs.base }}"
+
+          # --diff-filter excludes deletions: a removed file has nothing left to
+          # check, and `nixpkgs-fmt` would fail on a path that no longer exists.
+          mapfile -t files < <(
+            git diff --name-only --diff-filter=ACMR "${base}"...HEAD -- '*.nix'
+          )
+
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No .nix files changed; nothing to check."
+            echo "files=" >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          printf 'Checking %d file(s):\n' "${#files[@]}"
+          printf '  %s\n' "${files[@]}"
+
+          {
+            echo "files<<EOF"
+            printf '%s\n' "${files[@]}"
+            echo "EOF"
+          } >>"${GITHUB_OUTPUT}"
+
+      - name: Formatter is clean
+        if: steps.changed.outputs.files != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files <<<"${{ steps.changed.outputs.files }}"
+
+          # `--check` only reports; it never rewrites the tree, so this is safe
+          # to run over anything, including the protected prod-network trees.
+          #
+          # Via `nix run`: nixpkgs-fmt is not installed on the runner, and
+          # resolving it through the same flake input the hook uses keeps CI
+          # and the local gate on one formatter version.
+          if ! nix run nixpkgs#nixpkgs-fmt -- --check "${files[@]}"; then
+            echo "::error::Formatting drift. Fix with: nix fmt ${files[*]}"
+            exit 1
+          fi
+
+      - name: Modules parse
+        if: steps.changed.outputs.files != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files <<<"${{ steps.changed.outputs.files }}"
+          for f in "${files[@]}"; do
+            nix-instantiate --parse "${f}" >/dev/null
+          done
+
+  flake-evaluates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Host discovery and module registries evaluate
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Attribute names only: this forces the flake, the host scanner and
+          # every registry that builds the outputs to evaluate, without
+          # evaluating any single configuration (that is the nightly's job).
+          nix eval --raw '.#nixosConfigurations' \
+            --apply 'attrs:
+              if builtins.length (builtins.attrNames attrs) == 0
+              then throw "no nixosConfigurations discovered"
+              else builtins.toJSON (builtins.attrNames attrs)' >/dev/null
+
+          nix eval --raw '.#nixosModules' \
+            --apply 'attrs: builtins.toJSON (builtins.attrNames attrs)' >/dev/null
+
+          nix eval --raw '.#homeManagerModules' \
+            --apply 'attrs: builtins.toJSON (builtins.attrNames attrs)' >/dev/null
+
+          echo "Flake outputs evaluate."
