@@ -20,6 +20,7 @@ in
     profiles.nixos.llm-clients.cache
     profiles.nixos.network.nebula-mesh
     profiles.nixos.nix.cache-server
+    profiles.nixos.nix.prebuild-authority
     profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
 
@@ -63,6 +64,26 @@ in
     # signing key is ours.
     bindAddress = "100.64.0.16";
     secretKeyFile = config.sops.secrets.s-cache-signing-key.path;
+  };
+
+  # The single prebuild authority for the fleet.
+  #
+  # `improvement.md` ("Multi-site build coordination") requires exactly one
+  # authority: two independent timers enumerate the same closure and start the
+  # same derivations concurrently, and nothing in nix-serve offers a claim or
+  # lock, so duplicate work is the default rather than the exception. s-sigma is
+  # the authority because it is the host that already realises the aarch64
+  # closures and has the RAM to evaluate the router configs (measured: a normal
+  # guest costs ~1 GiB, a router config ~21 GiB, so this is not a job for a
+  # laptop or a 16 GiB CI runner).
+  #
+  # s-tau is deliberately NOT an authority: it is the mirror and the fallback
+  # builder. See `profiles/nixos/nix/prebuild-authority.nix`.
+  local.nix.prebuild = {
+    enable = true;
+    # Weekly, keyed by the flake.lock hash: a tick with no lock change exits
+    # after one hash comparison.
+    schedule = "Sun 03:30";
   };
 
   # Offload to the other R730.
