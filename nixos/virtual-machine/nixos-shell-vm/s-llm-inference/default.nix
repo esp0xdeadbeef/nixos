@@ -7,7 +7,7 @@
 
 {
   imports = [
-    (relativeRepo.module "library/01-general/password-cracking/default.nix")
+    profiles.nixos.workstation.password-cracking
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config/base.nix")
     (relativeRepo.module "modules/nixos/cuda-cache.nix")
     profiles.nixos.impermanence.default

@@ -164,6 +164,8 @@
       android-emulator = import ./nixos/workstation/android-emulator.nix;
       binary-exploitation = import ./nixos/workstation/binary-exploitation.nix;
       full = import ./nixos/workstation/full.nix;
+      password-cracking = import ./nixos/workstation/password-cracking.nix;
+      pentest-cleanup = import ./nixos/workstation/pentest-cleanup.nix;
       pentesting = import ./nixos/workstation/pentesting.nix;
     };
   };
