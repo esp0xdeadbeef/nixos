@@ -462,8 +462,14 @@ in
       # stations unable to get a route) and it failed forever on its restart
       # counter. Verified on s-nodus 2026-11-21: with this package on PATH the
       # unchanged script anchors all three planes and exits 0.
-      path = [ pkgs.iproute2 pkgs.gnugrep pkgs.coreutils pkgs.gawk
-               pkgs.nixos-container config.nix.package ];
+      path = [
+        pkgs.iproute2
+        pkgs.gnugrep
+        pkgs.coreutils
+        pkgs.gawk
+        pkgs.nixos-container
+        config.nix.package
+      ];
       script = ''
         set -euo pipefail
 

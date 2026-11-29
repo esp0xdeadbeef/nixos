@@ -1,9 +1,8 @@
-{
-  config,
-  pkgs,
-  lib,
-  vmRoot,
-  ...
+{ config
+, pkgs
+, lib
+, vmRoot
+, ...
 }:
 {
   systemd.services."container@${config.networking.hostName}-container".serviceConfig = {

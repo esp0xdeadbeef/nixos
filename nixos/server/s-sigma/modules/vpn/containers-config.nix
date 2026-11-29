@@ -1,9 +1,8 @@
-{
-  config,
-  lib,
-  pkgs,
-  inputs,
-  ...
+{ config
+, lib
+, pkgs
+, inputs
+, ...
 }:
 
 let
@@ -114,8 +113,10 @@ let
 in
 {
   config = mkMerge (
-    mapAttrsToList (
-      name: cfg: if cfg.enable then perInstance name cfg else { }
-    ) config.vpn.containers.instances
+    mapAttrsToList
+      (
+        name: cfg: if cfg.enable then perInstance name cfg else { }
+      )
+      config.vpn.containers.instances
   );
 }

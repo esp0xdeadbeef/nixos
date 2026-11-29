@@ -1,8 +1,7 @@
-{
-  config,
-  pkgs,
-  lib,
-  ...
+{ config
+, pkgs
+, lib
+, ...
 }:
 
 {
@@ -28,8 +27,7 @@
   ###### BRIDGE: NO IP, NO DHCP ######
   systemd.network.networks."10-vmbr1" = {
     matchConfig.Name = "vmbr1";
-    networkConfig = {
-    };
+    networkConfig = { };
   };
 
   ###### LIBVIRT ######

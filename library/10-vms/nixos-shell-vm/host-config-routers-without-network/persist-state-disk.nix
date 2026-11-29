@@ -1,9 +1,8 @@
 # ./persist-state-disk.nix
-{
-  lib,
-  pkgs,
-  config,
-  ...
+{ lib
+, pkgs
+, config
+, ...
 }:
 
 let

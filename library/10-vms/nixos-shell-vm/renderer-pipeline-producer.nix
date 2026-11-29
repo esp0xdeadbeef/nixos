@@ -134,8 +134,7 @@ let
     , vmNics
     , bundle
     , target ? "nixos"
-    ,
-      # The host's own deployment facts (eth0's uplinks, the management VLAN).
+    , # The host's own deployment facts (eth0's uplinks, the management VLAN).
       # Without them a container-hosted router has NO binding at all -- it has no VM
       # NICs -- and the renderer renders no uplink netdevs, which is exactly the
       # five assertions the router profiles fail:
@@ -184,13 +183,14 @@ let
           inherit target;
           requestScope = bundle.requestScope;
           categories.deployment =
-            lib.optionalAttrs (vmNics != [ ]) {
-              vmTargets.${hostName} = {
-                explicitNicSet = true;
-                expectedNicCount = builtins.length nics;
-                inherit nics;
-              };
-            }
+            lib.optionalAttrs (vmNics != [ ])
+              {
+                vmTargets.${hostName} = {
+                  explicitNicSet = true;
+                  expectedNicCount = builtins.length nics;
+                  inherit nics;
+                };
+              }
             // lib.optionalAttrs (deploymentHosts != { }) {
               hosts = deploymentHosts;
             };

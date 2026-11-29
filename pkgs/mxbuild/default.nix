@@ -1,11 +1,11 @@
-{
-  stdenv,
-  lib,
-  fetchurl,
-  patchelf,
-  makeWrapper,
-  icu,
-  openssl,
+{ stdenv
+, lib
+, fetchurl
+, patchelf
+, makeWrapper
+, icu
+, openssl
+,
 }:
 
 stdenv.mkDerivation rec {

@@ -1,6 +1,6 @@
-{pkgs, inputs, ...}:
+{ pkgs, inputs, ... }:
 {
-environment.systemPackages = with inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}; [
+  environment.systemPackages = with inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}; [
     claude-code
     opencode
     qwen-code

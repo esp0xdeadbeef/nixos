@@ -12,12 +12,11 @@
 #  <model type='virtio'/>
 #</interface>
 
-{
-  config,
-  pkgs,
-  lib,
-  sops,
-  ...
+{ config
+, pkgs
+, lib
+, sops
+, ...
 }:
 
 {

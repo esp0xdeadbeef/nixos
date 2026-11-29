@@ -1,3 +1,3 @@
-{ lib ? import <nixpkgs/lib> {} }:
+{ lib ? import <nixpkgs/lib> { } }:
 
 import ./intent.nix { inherit lib; }

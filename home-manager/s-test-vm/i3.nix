@@ -1,9 +1,8 @@
-{
-  config,
-  lib,
-  pkgs,
-  sopsSecrets,
-  ...
+{ config
+, lib
+, pkgs
+, sopsSecrets
+, ...
 }:
 
 {

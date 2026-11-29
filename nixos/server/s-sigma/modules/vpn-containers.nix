@@ -1,11 +1,10 @@
 # vpn-containers.nix — recursion-free version
 
-{
-  lib,
-  pkgs,
-  inputs,
-  config,
-  ...
+{ lib
+, pkgs
+, inputs
+, config
+, ...
 }:
 
 let
