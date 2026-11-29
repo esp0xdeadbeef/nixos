@@ -260,8 +260,24 @@
       url = "github:esp0xdeadbeef/network-renderer-containerlab-linux-backend";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.network-realization-model.follows = "network-realization-model";
-      inputs.network-compiler.follows = "network-compiler";
-      inputs.network-forwarding-model.follows = "network-forwarding-model";
+      # NO OVERRIDES FOR INPUTS THE DEPENDENCY DOES NOT HAVE.
+      #
+      # This entry also carried
+      #
+      #   inputs.network-compiler.follows = "network-compiler";
+      #   inputs.network-forwarding-model.follows = "network-forwarding-model";
+      #
+      # but `network-renderer-containerlab-linux-backend`'s flake declares only nixpkgs,
+      # network-control-plane-model, network-labs and network-realization-model. Nix warns
+      # for every one of them on every evaluation:
+      #
+      #   warning: input 'network-renderer-containerlab-linux-backend' has an override for a
+      #   non-existent input 'network-compiler'
+      #
+      # and an override that cannot apply cannot change a derivation -- so they were dead
+      # weight that made every consumer's output noisy. What a dependency's inputs FOLLOW is
+      # the consumer's decision; what inputs it HAS is its own, and this file may not invent
+      # them.
       inputs.network-control-plane-model.follows = "network-control-plane-model";
       inputs.network-labs.follows = "network-labs";
     };
@@ -498,7 +514,7 @@
       nixpkgsInputs = lib.filterAttrs
         (
           inputName: input:
-          inputName != "home-manager" && lib.isAttrs input && input ? lib && input ? legacyPackages
+            inputName != "home-manager" && lib.isAttrs input && input ? lib && input ? legacyPackages
         )
         inputs;
 
