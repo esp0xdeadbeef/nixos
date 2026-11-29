@@ -25,20 +25,28 @@ doing it right takes longer, take that time. In particular:
 The GAMP specs are the contract. "It renders / it works" is not evidence
 you placed a behavior in the right layer.
 
-- Before touching any network code or network config, READ
-  `~/github/canonical-gamp/GAMP/URS/README.md` and
-  `~/github/canonical-gamp/GAMP/FS/README.md` — the files themselves,
-  not a summary — and state in your plan which spec sentence assigns the
-  behavior to the layer you are about to edit (compiler / forwarding-model /
-  control-plane-model / realization-model / renderer).
+- There is no single GAMP repo. The canonical spec chain lives in
+  `~/github/network-codex-agent/GAMP/`, which owns the URS → FS → HDS → SDS →
+  SMS chain; before touching any network code or network config, READ
+  `~/github/network-codex-agent/GAMP/URS/README.md` and
+  `~/github/network-codex-agent/GAMP/FS/README.md` — the files themselves,
+  not a summary. Per-component GAMP trees also exist in
+  `~/github/network-site-esp/GAMP/` and `~/github/nixos-shell-vm-manager/GAMP/`.
+  The layer repos (`network-compiler`, `network-forwarding-model`,
+  `network-control-plane-model`, `network-realization-model`,
+  `network-renderer-*`) carry no GAMP tree of their own and trace their
+  requirements back to `network-codex-agent`.
+- State in your plan which spec sentence assigns the behavior to the layer
+  you are about to edit (compiler / forwarding-model / control-plane-model /
+  realization-model / renderer).
 - Verify the layer's real input contract from the code entry points (what it
   consumes and emits), not from the docs alone. Docs that contradict the code
   are a finding, not a license to follow the code.
 - If the URS/FS does not state the responsibility, or states it incorrectly:
-  ADD OR FIX THE REQUIREMENT IN THE URS/FS FIRST, in the same change, with
-  the descriptive-category sentence — then implement against it. Do not
-  invent layer behavior the spec does not assign, and do not "just make it
-  work" in the wrong layer because the spec is silent.
+  ADD OR FIX THE REQUIREMENT in `~/github/network-codex-agent/GAMP/` (URS/FS)
+  FIRST, in the same change, with the descriptive-category sentence — then
+  implement against it. Do not invent layer behavior the spec does not assign,
+  and do not "just make it work" in the wrong layer because the spec is silent.
 - Network meaning (routes, routing style, loopbacks, NAT/NAT66, DNS policy,
   firewall allows, prefixes) computed in a layer the spec assigns to another
   layer is a bug. Cite the authorizing FS/URS sentence in the commit message.
@@ -108,40 +116,59 @@ Conventional commits: `type(scope): description`
 ```
 .
 ├── home-manager/           # Home Manager user config per host
-│   ├── 01-general/         #   Shared feature modules (desktop, editors, etc.)
+│   ├── 01-general/         #   Shared feature modules (darkmode, editors, pdf-reader, …)
 │   ├── 02-window-manager-i3/
 │   ├── 03-window-manager-sway/
-│   ├── {hostname}/         #   Per-host config
+│   ├── 10-chat-programs/   #   Shared feature modules (matrix, …)
+│   ├── {hostname}/         #   Per-host config (only real hosts)
 │   │   ├── home.nix        #     Entry point
 │   │   └── ...
 ├── nixos/                  # NixOS host configs
-│   ├── laptop/             #   {l-hostname} hosts
+│   ├── laptop/             #   {l-hostname} hosts (l-envil, l-esp, l-portal, …)
 │   │   └── {hostname}/
 │   │       ├── default.nix
 │   │       └── hardware/
-│   ├── server/             #   {s-hostname} hosts
+│   ├── server/             #   {s-hostname} hosts (s-gamma, s-nodus, s-sigma, s-tau)
 │   │   └── {hostname}/
-│   └── virtual-machine/    #   VM hosts (nixos-shell-vm/, dedicated-vm/, etc.)
+│   └── virtual-machine/    #   VM hosts (nixos-shell-vm/, dedicated-vm/, nixos-anywhere/, …)
 │       └── {vm-name}/
 ├── library/                # Importable NixOS modules
-│   └── 01-general/         #   Feature modules (packages/, network/, desktop/, impermanence/, etc.)
-├── modules/                # Custom NixOS & HM modules (unused if using library/)
+│   ├── imports.nix         #   Directory-scanning enabledImports discovery
+│   ├── relative-repo.nix
+│   ├── 01-general/         #   Feature modules (packages/, network/, desktop/, impermanence/, …)
+│   ├── 02-window-manager-i3/
+│   ├── 03-window-manager-sway/
+│   ├── 10-vms/
+│   └── 100-fabric-routing/
+├── modules/                # Custom NixOS & HM modules; exported by flake.nix
+│                           #   (nixosModules/homeManagerModules) and imported directly
+│                           #   from profiles/ -- not "unused"
 ├── overlays/               # Package overlays and patches
 │   ├── default.nix         #   Aggregates all overlays
 │   ├── additions.nix       #   Custom packages from ./pkgs
 │   ├── modifications.nix   #   Patched packages (xlayoutdisplay, libvirt, etc.)
 │   ├── unstable-packages.nix  # pkgs.unstable with ollama/python workarounds
+│   ├── angr-nixpkgs-25_11-overwrite.nix
 │   └── nixpkgs-25_11-packages.nix  # pkgs.nixpkgs-25_11 for ruby 3.3 compat
 ├── pkgs/                   # Custom package derivations
 ├── patches/                # Patch files referenced by overlays
 ├── profiles/               # Composable config profiles
-│   ├── default.nix         #   Registry of all profiles
-│   ├── nixos/              #   NixOS profiles
-│   └── home-manager/       #   HM profiles
-├── secrets/                # SOPS-encrypted secrets
-│   ├── hosts/              #   Host-specific secrets
-│   └── common/             #   Shared secrets
-├── prod-network/           # Network prod-pin scripts
+│   ├── default.nix         #   Hand-maintained registry of all profiles
+│   ├── mail/               #   Mail inventory / mailbox sets
+│   ├── nixos/              #   NixOS profiles (base, boot, core, desktop, gaming, …)
+│   └── home-manager/       #   HM profiles (desktop, mail, agents, …)
+├── secrets/                # SOPS-encrypted secrets (FLAT: secrets/*.yaml, no subdirs)
+├── prod-network/           # Network intent/inventory trees + prod-pin scripts
+│   ├── prod/               #   Protected production surface
+│   ├── current/            #   Protected production surface
+│   ├── testing/            #   Testing model (intent*.nix, inventory*.nix)
+│   └── cobalt/             #   Cobalt model
+├── scripts/                # Guard scripts (check-prod-paths.sh, check-prod-pins.sh, …)
+├── ci/                     # CI-side pins (prod-pins.lock)
+├── docs/                   # Repo documentation
+├── dev-updaters/           # Update/deploy helper scripts
+├── hardware-tools/         # Hardware tools (dev-smc)
+├── ssh-keys/
 ├── .github/workflows/      # CI workflows
 ├── flake.nix               # Flake entry point
 └── .sops.yaml              # SOPS encryption keys
@@ -149,7 +176,11 @@ Conventional commits: `type(scope): description`
 
 ## Code Style
 
-- **Formatter**: nixpkgs-fmt (`nix fmt` to run). ALWAYS format after edits. Never format unmodified files.
+- **Formatter**: nixpkgs-fmt. Run `nix fmt` (the flake-provided `fmt-nix-only`
+  app, which invokes nixpkgs-fmt on `.` or on explicit `.nix` file args). The
+  pre-commit hook uses the same nixpkgs-fmt over the staged `.nix` files, so
+  `nix fmt <files>` and a commit agree. ALWAYS format after edits. Never format
+  unmodified files.
 - **Indentation**: 2 spaces, no tabs.
 - **Line endings**: LF, final newline, trimmed trailing whitespace.
 - **Nix conventions**:
@@ -163,10 +194,16 @@ Conventional commits: `type(scope): description`
 ## Secrets
 
 - Managed with **sops-nix**, keys defined in `.sops.yaml`.
-- Two types of secret files:
-  - `secrets/common/` -- shared across hosts, encrypted to all host age keys.
-  - `secrets/hosts/{hostname}/` -- per-host, encrypted to that host only.
-- Both are also encrypted to the PGP key `7088C7421873E0DB97FF17C2245CAB70B4C225E9`. It lives on misterio's yubikey.
+- `secrets/` is **flat** — there are no `common/` or `hosts/` subdirectories.
+  Per-host files are named `secrets/{hostname}-{purpose}.yaml` (file extension may
+  be `.env` or `.yaml`), e.g. `l-envil-default.yaml` or `s-tau-*.yaml`. Recipients
+  are selected by the `path_regex` entries in `.sops.yaml`, not by directory.
+  Shared-across-hosts files use the same flat layout (e.g. `mail-account-*.yaml`,
+  `mailbox-*.yaml`, `general-*.yaml`).
+- All recipients are **age** identities declared in `.sops.yaml` (derived from
+  SSH ed25519 keys via `ssh-to-age`, see `secrets/generate-sops-keys.sh`).
+  There are no PGP recipients; the identity for this machine lives in
+  `~/.config/sops/age/keys.txt`.
 - **Never** read secret values into context. Ask the user to read them, or use
   pipes and redirection so they do not appear in model-visible output, process
   arguments, or command history.

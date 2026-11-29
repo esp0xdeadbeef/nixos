@@ -31,19 +31,23 @@ mapfile -d '' changed < <(
 
 echo "[hook] formatting staged nix files..."
 
-nix shell nixpkgs#nixfmt nixpkgs#nix --command bash <<'EOF'
+# Use the same formatter as `nix fmt` (the flake's fmt-nix-only app, which
+# runs nixpkgs-fmt) so the hook and the documented formatter cannot disagree.
+# The staged paths are passed explicitly: nixpkgs-fmt formats only the files
+# it is given, and the parsed-file check runs over the same set.
+nix shell nixpkgs#nixpkgs-fmt nixpkgs#nix --command bash -s -- "${changed[@]}" <<'EOF'
 set -euo pipefail
 
-while IFS= read -r -d '' f; do
+for f in "$@"; do
     [ -f "$f" ] || continue
-    nixfmt "$f"
+    nixpkgs-fmt "$f"
 done
 
-git add -- "${files[@]}" 2>/dev/null || true
+git add -- "$@"
 
 echo "[hook] parsing staged nix files..."
 
-while IFS= read -r -d '' f; do
+for f in "$@"; do
     [ -f "$f" ] || continue
     nix-instantiate --parse "$f" >/dev/null
 done
