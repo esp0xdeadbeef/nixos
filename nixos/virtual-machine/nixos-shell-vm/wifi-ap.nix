@@ -37,9 +37,9 @@
 ,
 }:
 let
-  ssidList = relativeRepo.sourcePath "library/01-general/network/ssids.txt";
+  ssidList = relativeRepo.sourcePath "profiles/nixos/network/ssids.txt";
   deriveSsid = pkgs.writeShellScript "derive-ssid" (
-    builtins.readFile (relativeRepo.sourceModule "library/01-general/network/wifi-ssid-derive.sh")
+    builtins.readFile (relativeRepo.sourceModule "profiles/nixos/network/wifi-ssid-derive.sh")
   );
 
   ctrl = "/run/ap";

@@ -12,9 +12,6 @@
     (relativeRepo.module "modules/nixos/cuda-cache.nix")
     (relativeRepo.module "modules/nixos/local-users.nix")
 
-    ./network/firewall.nix
-    ./network/nat-lxc.nix
-    ./network/nmcli.nix
     ./packages/1-general/archive-tools.nix
     ./packages/1-general/tooling.nix
     ./packages/audio/packages.nix
