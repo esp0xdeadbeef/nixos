@@ -26,7 +26,7 @@ in
 
     (relativeRepo.module "library/01-general/system/garbage-collection.nix")
     (relativeRepo.module "library/01-general/system/autoupdate.nix")
-    (relativeRepo.module "library/02-window-manager-i3")
+    profiles.nixos.desktop.i3
     profiles.nixos.shell.zsh-prompt
     (relativeRepo.module "modules/nixos/local-users.nix")
 
