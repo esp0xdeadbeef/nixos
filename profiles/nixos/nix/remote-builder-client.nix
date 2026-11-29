@@ -154,57 +154,62 @@ in
           };
         }
       );
-      default = {
-        # The shared remote-builder fleet. s-sigma and s-tau are x86_64 and
-        # emulate aarch64 via binfmt, so they serve every client system in the
-        # herd. l-envil only serves x86_64: it is a laptop with fewer cores and
-        # keeps its aarch64 emulation off.
-        s-sigma-builder = {
-          address = "100.64.0.16";
-          class = "server";
-          systems = [ "x86_64-linux" "aarch64-linux" ];
-          supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
-        };
-        s-tau-builder = {
-          address = "100.64.0.17";
-          class = "server";
-          systems = [ "x86_64-linux" "aarch64-linux" ];
-          supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
-        };
-        l-envil-builder = {
-          address = "100.64.0.13";
-          class = "laptop";
-          systems = [ "x86_64-linux" ];
-          # i9-13900H: 14 cores / 20 threads, also used interactively and for
-          # local LLM workloads. Kept class = laptop so a laptop client never
-          # offloads here and deadlocks with it. No maxJobs cap: the FRITZ!SFP
-          # adapter whose current draw tripped the power supply is gone, so
-          # builds dispatched here use the default job count again.
-        };
-        l-esp-builder = {
-          address = "100.64.0.10";
-          class = "laptop";
-          systems = [ "x86_64-linux" ];
-          # i7-12850HX: 16 cores / 24 threads, interactive laptop. Capped so
-          # locals and offloaded builds cannot fully throttle the machine.
-          maxJobs = 4;
-        };
-        l-portal-builder = {
-          address = "100.64.0.14";
-          class = "laptop";
-          # The only native aarch64 builder (ThinkPad X13s). It does not emulate,
-          # so it serves aarch64 only. Weakest host: 8 cores / 14 GiB, capped to
-          # 2 jobs; speedFactor 1 so clients prefer the emulating servers.
-          systems = [ "aarch64-linux" ];
-          maxJobs = 2;
-          speedFactor = 1;
-        };
-      };
       description = "Remote builders to offload to, keyed by an SSH alias.";
     };
   };
 
   config = lib.mkIf cfg.enable {
+    # The fleet is a plain definition, not the option's `default`, so a host
+    # can override one field of one builder. With a `default`, any nested
+    # definition (e.g. `builders.s-tau-builder.maxJobs = 64`) discards the
+    # entire default block, and the builder is left with `systems = [ ]` --
+    # which silently disables offloading instead of failing.
+    local.nix.remoteBuilderClient.builders = {
+      # The shared remote-builder fleet. s-sigma and s-tau are x86_64 and
+      # emulate aarch64 via binfmt, so they serve every client system in the
+      # herd. l-envil only serves x86_64: it is a laptop with fewer cores and
+      # keeps its aarch64 emulation off.
+      s-sigma-builder = {
+        address = "100.64.0.16";
+        class = "server";
+        systems = [ "x86_64-linux" "aarch64-linux" ];
+        supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
+      };
+      s-tau-builder = {
+        address = "100.64.0.17";
+        class = "server";
+        systems = [ "x86_64-linux" "aarch64-linux" ];
+        supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
+      };
+      l-envil-builder = {
+        address = "100.64.0.13";
+        class = "laptop";
+        systems = [ "x86_64-linux" ];
+        # i9-13900H: 14 cores / 20 threads, also used interactively and for
+        # local LLM workloads. Kept class = laptop so a laptop client never
+        # offloads here and deadlocks with it. No maxJobs cap: the FRITZ!SFP
+        # adapter whose current draw tripped the power supply is gone, so
+        # builds dispatched here use the default job count again.
+      };
+      l-esp-builder = {
+        address = "100.64.0.10";
+        class = "laptop";
+        systems = [ "x86_64-linux" ];
+        # i7-12850HX: 16 cores / 24 threads, interactive laptop. Capped so
+        # locals and offloaded builds cannot fully throttle the machine.
+        maxJobs = 4;
+      };
+      l-portal-builder = {
+        address = "100.64.0.14";
+        class = "laptop";
+        # The only native aarch64 builder (ThinkPad X13s). It does not emulate,
+        # so it serves aarch64 only. Weakest host: 8 cores / 14 GiB, capped to
+        # 2 jobs; speedFactor 1 so clients prefer the emulating servers.
+        systems = [ "aarch64-linux" ];
+        maxJobs = 2;
+        speedFactor = 1;
+      };
+    };
     nix = {
       inherit buildMachines;
 
