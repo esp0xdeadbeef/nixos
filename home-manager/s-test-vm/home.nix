@@ -69,8 +69,8 @@
     # netexec
     ffuf
     #exploitdb
-    inputs.nixpkgs-unstable.legacyPackages.x86_64-linux.exploitdb
-    # (inputs.nixpkgs-unstable.legacyPackages.x86_64-linux.burpsuite.override { iconName = "pro"; })
+    pkgs.unstable.exploitdb
+    # (pkgs.unstable.burpsuite.override { iconName = "pro"; })
   ];
   # Enable home-manager and git
   programs.home-manager.enable = true;

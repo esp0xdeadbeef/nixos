@@ -1,3 +1,11 @@
+# Defines `pkgs.unstable` and `pkgs.ollamaForHost`.
+#
+# This is the ONE place allowed to `import inputs.nixpkgs-unstable`. Everything
+# else -- NixOS modules and Home Manager modules alike -- must reach the
+# unstable set as `pkgs.unstable.<package>`, so provenance is one attribute
+# lookup instead of an ad-hoc import whose config/overlays may differ per call
+# site. Anything that needs a package from this set should extend this overlay
+# instead of importing the tree itself.
 { inputs }: final: prev:
 let
   pynfsclientMetadataVersion = _unstableFinal: unstablePrev: {
