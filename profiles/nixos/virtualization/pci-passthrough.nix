@@ -586,6 +586,32 @@ in
       options vfio_iommu_type1 dma_entry_limit=${toString cfg.dmaEntryLimit}
     '';
 
+    # Reserve every passthrough device for vfio-pci at bus-probe time, before an
+    # in-tree display driver can claim it.
+    #
+    # The runtime `pci-passthrough bind` script can only unbind a device that
+    # *some* driver currently owns. That is too late for a device an in-tree
+    # driver binds eagerly during boot -- and worse, some of those drivers wedge
+    # the device instead of failing cleanly (nouveau on a GP100 Tesla logs
+    # `MMIO read FAULT` / `PRIVRING` and leaves a half-bound device whose
+    # `driver/unbind` attribute is gone, so the later unbind returns EACCES and
+    # the VM the device exists for never starts).
+    #
+    # `driver_override` is written by udev as the device is added, so vfio-pci
+    # (loaded from initrd, so it exists by then) is the only driver the kernel
+    # will probe. The bind script already treats an already-vfio-pci device as a
+    # no-op (it skips the unbind when the current driver is vfio-pci), so this
+    # composes with the runtime path rather than replacing it.
+    boot.initrd.kernelModules = [ "vfio-pci" ];
+    boot.kernelModules = [ "vfio-pci" ];
+    services.udev.extraRules = lib.concatMapStringsSep "\n"
+      (name:
+        let
+          device = enabledDevices.${name};
+        in
+        ''SUBSYSTEM=="pci", ACTION=="add", KERNEL=="${device.pciAddress}", ATTR{driver_override}="vfio-pci"'')
+      deviceNames;
+
     environment.systemPackages = [ passthrough ];
 
     services.nixosShellVmManager.instances = lib.mapAttrs
