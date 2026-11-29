@@ -43,6 +43,7 @@
     };
     nix = {
       binary-cache = import ./nixos/nix/binary-cache.nix;
+      cache-server = import ./nixos/nix/cache-server.nix;
       flake-inputs = import ./nixos/nix/flake-inputs.nix;
       prebuild-authority = import ./nixos/nix/prebuild-authority.nix;
       remote-builder-server = import ./nixos/nix/remote-builder-server.nix;

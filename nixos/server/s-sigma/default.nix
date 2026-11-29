@@ -19,6 +19,7 @@ in
     profiles.nixos.server.weekly-auto-upgrade
     profiles.nixos.llm-clients.cache
     profiles.nixos.network.nebula-mesh
+    profiles.nixos.nix.cache-server
     profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
 
@@ -37,6 +38,31 @@ in
     owner = "root";
     group = "root";
     mode = "0400";
+  };
+
+  # The fleet binary cache. s-sigma is the natural host for it: it already has a
+  # nebula identity, SOPS access, and the 64 cores that realise the closures.
+  #
+  # The signing key is generated ONCE (`nix-store --generate-binary-cache-key
+  # s-cache-1`) and stored encrypted in
+  # `secrets/general-binary-cache-signing-key.yaml`. It must never be
+  # regenerated per boot: paths signed by a previous key become untrusted, so a
+  # per-boot key invalidates the whole cache and poisons clients with signatures
+  # they cannot verify.
+  sops.secrets.s-cache-signing-key = {
+    sopsFile = relativeRepo.sourcePath "secrets/general-binary-cache-signing-key.yaml";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
+  local.nix.cacheServer = {
+    enable = true;
+    # Nebula address of this host. Binding to 0.0.0.0 would put an
+    # HTTP store on the LAN, and clients would trust paths from it because the
+    # signing key is ours.
+    bindAddress = "100.64.0.16";
+    secretKeyFile = config.sops.secrets.s-cache-signing-key.path;
   };
 
   # Offload to the other R730.
