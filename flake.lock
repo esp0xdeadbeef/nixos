@@ -394,11 +394,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795928031,
-        "narHash": "sha256-3dcRZ4d+jG14faQWrObDnDecak1agxldHVZt4a1Aeag=",
+        "lastModified": 1795982221,
+        "narHash": "sha256-m6GxbJYgBYSLnzRCPm9uJJXTQLvh7OY2yjvKNy0XM6s=",
         "owner": "esp0xdeadbeef",
         "repo": "network-compiler",
-        "rev": "ec3038bd62ad0a14f888ca59ce5ae897e9685217",
+        "rev": "eafe64d454905c2a89a42bc47dd25547d08ea393",
         "type": "github"
       },
       "original": {
