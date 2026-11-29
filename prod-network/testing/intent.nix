@@ -415,6 +415,17 @@ let
     providerNode = "core";
     addressAuthority = "model-allocated-service-prefix";
     trafficType = "dns";
+    # THE SITE'S ONE WORKING RESOLVER, DECLARED.
+    #
+    # The HAT's core can reach the emulated ISP's resolver and nothing else (measured: `dig @1.1.1.1`
+    # and `@8.8.8.8` from the core answer nothing, `dig @10.0.2.3` answers), so a core resolver
+    # rendered as a pure iterator produces SERVFAIL for every name -- which is what the tenant saw.
+    # This fixture renders from prod-network/testing (nixos/virtual-machine/nixos-shell-vm/
+    # s-router-cobalt-new: modelSource = "prod-network/testing"), so the declaration belongs here.
+    #
+    # The producer flags a static provider-bound upstream as DNS_CORE_UPSTREAM_HARDCODED; a fixture
+    # with no delegation path has to name the resolver it has. Testing tree only.
+    forwarders = [ "10.0.2.3" ];
   };
 
   runtimeIpv6Prefix = tenant: slot: {
