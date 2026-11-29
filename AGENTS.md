@@ -352,7 +352,8 @@ highest layer that first deviates, not the renderer that finally reports it.
 
 When a fetchurl-based derivation fails because the upstream URL 404s (Dell, etc.):
 
-1. Find the new version:\n   - For a directory listing: `curl -fsSL "<base-url>/" | grep -oP '<pattern>' | sort -V | tail -5`
+1. Find the new version:
+   - For a directory listing: `curl -fsSL "<base-url>/" | rg -o '<pattern>' | sort -V | tail -5`
 2. Get the new hash: `nix-prefetch-url "<new-url>"`
    - The second line of output is the base32 Nix hash.
    - Convert to SRI: `nix hash to-sri --type sha256 <base32-hash>`
