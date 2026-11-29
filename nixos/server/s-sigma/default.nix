@@ -51,7 +51,14 @@ in
   # per-boot key invalidates the whole cache and poisons clients with signatures
   # they cannot verify.
   sops.secrets.s-cache-signing-key = {
-    sopsFile = relativeRepo.sourcePath "secrets/general-binary-cache-signing-key.yaml";
+    sopsFile = relativeRepo.sourcePath "secrets/s-cache-signing-key.yaml";
+    # sops-nix derives the lookup key from the ATTRIBUTE name by default, which
+    # is `s-cache-signing-key`. The file's key is
+    # `nix-binary-cache-secret-key`, so without this the whole manifest fails to
+    # build with "the key 's-cache-signing-key' cannot be found" -- which is an
+    # evaluation-time-green, build-time-red failure that blocked the 2026-11-29
+    # auto-upgrade on this host.
+    key = "nix-binary-cache-secret-key";
     owner = "root";
     group = "root";
     mode = "0400";

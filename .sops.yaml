@@ -98,6 +98,18 @@ creation_rules:
           - *l-esp-deadbeef
           - *s-gamma
 
+  # The fleet binary-cache signing key. Its own rule rather than a `general-*`
+  # file: only the host that serves the cache needs it, and widening the general
+  # rule would let every general-secret reader sign cache paths. `l-esp-deadbeef`
+  # is an admin recipient so the key can be rotated or re-encrypted from a
+  # workstation without going through s-sigma.
+  - path_regex: '^(secrets/)*s-cache-signing-key\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-sigma
+          - *l-esp-deadbeef
+
   - path_regex: '^(secrets/)*general-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
