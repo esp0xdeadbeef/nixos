@@ -1150,24 +1150,35 @@ BLOCKED, and each blocked item says why.
   `system/garbage-collection.nix` are folded into
   `profiles/nixos/base/maintenance.nix`, which the two jail hosts now import.
 
+- **`library/01-general` split — complete.** `desktop/`, `network/` (including
+  the SSID seed data and its derive script), `password-cracking/`, the whole
+  `packages/` tree, `impermanence/`, `virtualization-as-host/` and
+  `system/{locale,autoupdate,garbage-collection}` + `time/` + `terminals/tmux/`
+  now live in their owning profiles. The unreachable leaves and the bundle
+  itself are deleted; the directory is gone. Neutrality was checked per slice,
+  and for the last batch `l-esp`, `l-envil` and `l-portal` produced byte-identical
+  toplevel derivations before and after (evaluated on s-sigma at pinned clean
+  revisions with an unchanged `flake.lock`).
+- **PR-time check.** `.github/workflows/nix-check.yml` checks formatting and
+  parsing of the `.nix` files a change touches and evaluates the flake's host
+  discovery and module registries. Full `--all-systems` is documented there as
+  not runnable on a hosted runner.
+- **Fleet binary cache — server, clients and authority.** The signing key is
+  generated once and stored encrypted
+  (`secrets/general-binary-cache-signing-key.yaml`), `profiles/nixos/nix/cache-server.nix`
+  serves it from s-sigma on `100.64.0.16:5000`, `profiles/nixos/nix/binary-cache.nix`
+  is the client subscriber (off until the cache is activated), and
+  `profiles/nixos/nix/prebuild-authority.nix` is the single cron authority,
+  enabled on s-sigma.
+- **Build offload.** s-sigma dispatches to s-tau (`builders.s-tau-builder`,
+  `ssh-ng`, `maxJobs = 64`), and the profile's builder fleet is now a real
+  definition so a per-builder override no longer discards the rest.
+
 ### Remaining: ordinary work
 
-1. Finish the `library/01-general` split. Still imported by owner:
-   - `network/ssids.txt` + `network/wifi-ssid-derive.sh` — also read from
-     `nixos/virtual-machine/nixos-shell-vm/wifi-ap.nix` and both `l-portal`
-     bootloaders; wants a `profiles/nixos/network` owner that owns the data.
-   - `password-cracking/` — also imported by `s-llm-inference` and its
-     container; wants to fold into `profiles/nixos/workstation`.
-   - `desktop/shell-env.nix` and `desktop/fonts.nix` — want
-     `profiles/nixos/desktop`.
-   - the `packages/*` leaves — want `profiles/nixos/packages`.
-   Do these one bounded piece at a time: the tree spans VMs and jail hosts, and
-   a half-migrated import graph is worse than the current one. Delete
-   `library/01-general/default.nix` with the last import.
-
-2. Add a PR-time `nix flake check` workflow. Independent of the formatter gate
-   below if it only checks evaluation; wiring it to *fail* on formatting depends
-   on that gate existing.
+None. The `library/01-general` split is complete (`library/01-general` no longer
+exists) and the PR-time check workflow is in place, so everything still open in
+this plan is blocked for a reason stated below rather than merely unstarted.
 
 ### Remaining: BLOCKED
 
@@ -1190,12 +1201,17 @@ BLOCKED, and each blocked item says why.
    change to a live site, needs explicit per-session permission for protected
    paths, and belongs in a from-scratch rebuild with a rollback path.
 
-6. **Build distribution and the cache VM — BLOCKED on hardware and protected
-   inputs.** Steps 12/13/13a/13b need a maintenance window on s-sigma, changes
-   to the R730s' `nix.settings`, and (for the authoritative cache) a decision
-   that touches protected network inputs. 13a is the cheapest piece and is
-   independent of the rest: point `s-sigma`'s `buildMachines` at `s-tau`, whose
-   target side is already wired and simply unused.
+6. **Build distribution — configured, BLOCKED on activation.** The code side is
+   done: the cache server, the client subscriber and the single prebuild
+   authority exist as profiles, the signing key is generated once and stored in
+   SOPS, and s-sigma offloads to s-tau. What remains is not code:
+   `nixos-rebuild` on s-sigma to activate `nix-serve` and the timer, and then
+   enabling `local.nix.binaryCache` on the hosts. Subscribing before activation
+   would give every host a substituter that times out before falling back to a
+   local build. The dedicated `.99` guest is separately BLOCKED on identity: a
+   guest needs its own age key (first boot) and a CA-signed nebula certificate,
+   both of which need the CA material. Serving from s-sigma uses the identity it
+   already has, so the cache could exist without that.
 
 7. **s-nodus re-activation — BLOCKED on deploy and build time.** Generation 72
    still predates `mtk-eth-tso-off`. Confirming it needs a `nixos-rebuild` to
@@ -1207,6 +1223,25 @@ BLOCKED, and each blocked item says why.
    realization content is absent" and the sections after it: canonical
    routes/targets and the dropped equal-cost-multipath member set must come from
    the producer before any renderer can consume them without inventing meaning.
+
+   A second, independent blocker surfaced while fixing CI: evaluating one
+   router VM's configuration costs ~21 GiB of RSS, which no hosted runner has.
+   Measured on s-sigma (503 GiB), forcing a single trivial attribute:
+
+     s-infra.config.networking.hostName            1 081 MiB   (normal guest)
+     s-router-clab.config.networking.hostName        1 236 MiB
+     s-router-nixos.config.networking.hostName       1 443 MiB
+     s-router-prod...toplevel                          7 707 MiB
+     s-router-cobalt.config.networking.hostName     18 538 MiB
+     s-router-neon-new.config.networking.hostName   20 891 MiB
+
+   The cost is in instantiating the rendered configuration, not in any one
+   attribute: asking for `networking.hostName` and asking for an (empty)
+   `networking.nftables.ruleset` both cost ~21 GiB. So `nix derivation show
+   .#nixosConfigurations.s-router-neon-new...toplevel` dies on a 16 GiB GitHub
+   runner with `error: arena ran out of space`, and it dies for the nightly
+   per-host check too. This is a renderer-size problem, not a CI-tuning problem,
+   and it cannot be fixed from this repo.
 
 ## Validation Strategy
 
