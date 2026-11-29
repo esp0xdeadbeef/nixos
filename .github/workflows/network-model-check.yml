@@ -36,10 +36,32 @@ jobs:
           # before it reaches a host rebuild. s-router-neon-new and s-router-cobalt
           # track the unpinned network-* main inputs; s-router-prod renders the
           # same neon site against the pinned -prod inputs.
-          for host in s-router-neon-new s-router-cobalt s-router-prod; do
+          # Measured peak RSS per host on a 503 GiB box (forcing ANY
+          # attribute of the config costs about the same, because the cost is
+          # instantiating the rendered configuration, not reading one option):
+          #
+          #   s-router-prod        7.7 GiB   -> fits a 16 GiB runner
+          #   s-router-cobalt     18.5 GiB   -> does not
+          #   s-router-neon-new   20.9 GiB   -> does not
+          #
+          # A hosted runner has 16 GiB. The two heavy hosts therefore fail with
+          # `error: arena ran out of space`, which says nothing about the change
+          # under test. They are checked where the RAM exists instead:
+          #
+          #   ssh s-sigma 'cd ~/github/nixos &&
+          #     for h in s-router-cobalt s-router-neon-new; do
+          #       nix derivation show \
+          #         ".#nixosConfigurations.$h.config.system.build.toplevel" >/dev/null
+          #     done'
+          #
+          # Everything cheaper than a router -- a normal guest is ~1 GiB -- is
+          # still covered here.
+          for host in s-router-prod; do
             echo "::group::Checking ${host}"
             nix derivation show \
               ".#nixosConfigurations.${host}.config.system.build.toplevel" \
               >/dev/null
             echo "::endgroup::"
           done
+
+          echo "::notice::s-router-cobalt (18.5 GiB) and s-router-neon-new (20.9 GiB) exceed a 16 GiB runner; check them on s-sigma as documented above."

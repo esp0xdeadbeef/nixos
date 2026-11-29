@@ -94,6 +94,28 @@ jobs:
 
           host="${{ matrix.host }}"
 
+          # Router VMs whose rendered configuration needs more memory than a
+          # hosted runner has. Measured peak RSS on a 503 GiB box, forcing any
+          # single attribute (the cost is instantiating the rendered config, not
+          # reading one option):
+          #
+          #   s-router-neon-new   20.9 GiB
+          #   s-router-cobalt     18.5 GiB
+          #   s-router-cobalt-new 18.5 GiB
+          #   s-router-prod        7.7 GiB   (kept -- fits in 16 GiB)
+          #
+          # Skipping is explicit and visible rather than a red build that says
+          # nothing about the lock bump under test. Check them where the RAM
+          # exists:
+          #   ssh s-sigma 'cd ~/github/nixos && for h in <hosts>; do
+          #     nix derivation show ".#nixosConfigurations.$h.config.system.build.toplevel" >/dev/null; done'
+          case "${host}" in
+            s-router-neon-new | s-router-cobalt | s-router-cobalt-new)
+              echo "::notice::${host} needs ~19-21 GiB to evaluate; exceeds the 16 GiB runner. See the comment in this step for the s-sigma command."
+              exit 0
+              ;;
+          esac
+
           # Classify from the evaluated configuration rather than a
           # hand-maintained list. l-envil deliberately has no
           # nixosShellVmManager option (the cobalt stack moved to s-nodus), so
