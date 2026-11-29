@@ -1,7 +1,7 @@
 { lib, ... }:
 
 {
-  # The shared autoupdate module (library/01-general/system/autoupdate.nix)
+  # The shared autoupdate module (profiles/nixos/base/maintenance.nix)
   # upgrades daily.  Hosts that also reboot on upgrade (operation = "switch",
   # allowReboot = true) can opt into a weekly cadence instead, so upgrades —
   # and the reboots they imply — are less disruptive.

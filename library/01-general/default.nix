@@ -43,9 +43,7 @@
     ./packages/virtualization/packages.nix
     ./security
     ./secrets/import-secrets.nix
-    ./system/autoupdate.nix
     ./system/locale.nix
-    ./system/garbage-collection.nix
     ./terminals/tmux/settings.nix
     ./time/timezone.nix
     ./virtualization-as-host/general.nix

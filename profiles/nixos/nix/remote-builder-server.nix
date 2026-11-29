@@ -79,7 +79,7 @@ in
     };
 
     # Keep alive what this builder realised for its clients, until the 30-day
-    # retention in library/01-general/system/garbage-collection.nix expires it.
+    # retention in profiles/nixos/base/maintenance.nix expires it.
     #
     # A CLIENT's `nixos-rebuild --target-host` creates its profile on the
     # CLIENT, not here; the closure this builder produced is referenced by

@@ -24,8 +24,7 @@ in
     inputs.disko.nixosModules.disko
     inputs.sops-nix.nixosModules.sops
 
-    (relativeRepo.module "library/01-general/system/garbage-collection.nix")
-    (relativeRepo.module "library/01-general/system/autoupdate.nix")
+    profiles.nixos.base.maintenance
     profiles.nixos.desktop.i3
     profiles.nixos.shell.zsh-prompt
     (relativeRepo.module "modules/nixos/local-users.nix")
