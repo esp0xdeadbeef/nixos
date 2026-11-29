@@ -116,6 +116,16 @@ in
     (inputs.network-renderer-access-endpoint-nixos.libBySystem.${system}.renderer.canonical.hostModule {
       inherit hostName labSource platformBinding;
 
+      # FS-310-HDS-030-SDS-010-SMS-110 (renderer canonical fail-closed): the
+      # bundle path has no defaulted `mode`, and the renderer must reject a
+      # missing required field (`RR_CANONICAL_FIELD_MISSING`) rather than repair
+      # it with a renderer-local `or` default (`RR_BEHAVIORAL_DEFAULT_REJECTED`).
+      # So the caller states the materialisation it is asking for. This is the
+      # `s-router-test-clients` lab fixture -- an access-endpoint target that
+      # exists to assert DHCP/DNS/recursive lanes against the access-local Kea
+      # and resolver -- so the materialisation it asks for is `test`.
+      mode = "test";
+
       bundle = canonicalBundle;
       inventory = inventoryPath;
       clients = clientsPath;
