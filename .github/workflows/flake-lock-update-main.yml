@@ -29,6 +29,42 @@ jobs:
       - name: Update flake.lock
         run: nix flake update
 
+      # ONE REPOSITORY IS ONE NODE.
+      #
+      # `nix flake update` moves the node the root declares, but the lock accumulates a
+      # node per repository per distinct revision every time a follows chain is
+      # re-resolved. Measured on this repository: fourteen nodes for
+      # `network-renderer-containerlab-linux-backend` at four revisions, where the root
+      # declares `_13` at the current one and `network-labs` follows the unsuffixed node at
+      # an older one -- so updating the renderer looked like a no-op while the labs graph
+      # kept the old revision.
+      #
+      # The prune runs only AFTER the bumped lock evaluates, and the lock is evaluated
+      # again after pruning, so a merge that broke the graph fails here instead of landing
+      # on main. Production aliases (`*-prod`, `*-legacy-prod`) and `nixpkgs` are left
+      # alone by the script -- see its docstring.
+      - name: Evaluate the bumped lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix eval --raw '.#nixosConfigurations' \
+            --apply 'attrs: builtins.toJSON (builtins.attrNames attrs)' >/dev/null
+          echo "bumped lock evaluates"
+
+      - name: Collapse duplicate lock nodes to one per repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp flake.lock flake.lock.before-prune
+          python3 scripts/prune-flake-lock.py flake.lock
+          if git diff --quiet -- flake.lock; then
+            echo "no duplicate nodes to collapse"
+            exit 0
+          fi
+          nix eval --raw '.#nixosConfigurations' \
+            --apply 'attrs: builtins.toJSON (builtins.attrNames attrs)' >/dev/null
+          echo "pruned lock evaluates"
+
       - name: Derive the host matrix
         id: hosts
         shell: bash
