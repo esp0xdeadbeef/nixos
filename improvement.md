@@ -993,9 +993,13 @@ Do not use overlays for normal local packages. Put those in `pkgs/`.
 Add a comment to every non-empty overlay stating what it changes, why it exists,
 the upstream issue/PR if any, and the removal condition. `overlays/default.nix`
 already aggregates through `additions`, `modifications`, `unstable-packages`,
-and `nixpkgs-25_11-packages`; the two live workarounds emit their own runtime
-warnings (`libvirt` credential overlay, `angr` from `pkgs.nixpkgs-25_11`), so
-each needs an explicit removal condition.
+and the remaining live workaround emits its own runtime warning (`libvirt`
+credential overlay), so it needs an explicit removal condition. The `angr` and
+`evil-winrm` workarounds were removed: angr 10.0.7
+(26.11/unstable) installs but crashes on import against pycparser 3.12
+(`TypeError: 'CLexer' object is not callable`) and 9.2.193 (26.05) does not
+build, so `angr` is dropped; `evil-winrm` is available from mainline
+(`pkgs.evil-winrm`, verified working) and no longer needs the extra tree.
 
 ### Unstable Package Set
 
