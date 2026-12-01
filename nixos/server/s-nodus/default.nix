@@ -235,6 +235,15 @@ in
     (builderCacheKeyFor "s-sigma")
   ];
 
+  # s-sigma substitutes from cache.numtide.com, so the closure it hands us
+  # contains paths it never built (e.g. tzdata, signed by `niks3.numtide.com-1`
+  # rather than by `s-sigma-builder-1`). Trust in Nix is per-path signature,
+  # never per-peer, so trusting the builder does not cover a path it only
+  # relayed. Name the cache; the key comes from
+  # library/binary-cache-identities.nix, the same entry
+  # profiles.nixos.llm-clients.cache (imported by s-sigma) uses.
+  local.nix.remoteBuilderClient.trustedSubstituterCaches = [ "numtide" ];
+
   # Persistent SSH host identity, shared with sops (`persist-root-ssh` uses
   # this key as the age identity) -- same arrangement as s-gamma.
   services.openssh.hostKeys = [

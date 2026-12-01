@@ -1,8 +1,10 @@
 { config
 , lib
+, relativeRepo
 , ...
 }:
 let
+  cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
   cfg = config.local.nix.remoteBuilderClient;
 
   # A laptop client must never offload to another laptop builder: the laptops
@@ -105,6 +107,31 @@ in
         itself: `require-sigs` defaults to true, so a path whose signature this
         host does not trust is rejected with "cannot add path ... because it
         lacks a signature by a trusted key".
+      '';
+    };
+
+    trustedSubstituterCaches = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (builtins.attrNames cacheIdentities.caches));
+      default = [ ];
+      example = [ "numtide" ];
+      description = ''
+        Binary caches (by name in `library/binary-cache-identities.nix`) that
+        the `builders` substitute from.
+
+        `trustedBuilderKeys` only covers paths a builder signed ITSELF. A copy
+        of a builder's realisation also transfers the paths that builder
+        SUBSTITUTED rather than built, and those carry the signature of the
+        cache they came from, not the builder's. `require-sigs` then rejects
+        them -- "cannot add path ... because it lacks a signature by a trusted
+        key" -- even though the sending builder is fully trusted.
+
+        Measured 2026-12-01: s-sigma substitutes from `numtide`
+        (`profiles.nixos.llm-clients.cache`) and handed s-nodus a `tzdata` path
+        carrying `niks3.numtide.com-1`; s-nodus rejected it while
+        `s-sigma-builder-1` was already in its `trusted-public-keys`.
+
+        Derived from the cache-identity registry, not a copied key string, so
+        the URL, the key and the trust entry cannot drift apart.
       '';
     };
 
@@ -220,8 +247,10 @@ in
         fallback = true;
         # Signatures the builders' outputs carry. Without these, copying a
         # builder's realisation here fails (`require-sigs` is on). Additive:
-        # `cache.nixos.org-1` stays trusted.
-        extra-trusted-public-keys = cfg.trustedBuilderKeys;
+        # `cache.nixos.org-1` stays trusted. `trustedSubstituterCaches` covers
+        # the other half: paths the builder substituted instead of building.
+        extra-trusted-public-keys = cfg.trustedBuilderKeys
+          ++ (map (name: cacheIdentities.caches.${name}.publicKey) cfg.trustedSubstituterCaches);
         # Substituter (curl) connect timeout only; it does NOT bound ssh-ng
         # builder connections. That is `ConnectTimeout` in the generated
         # /root/.ssh/config, see sshConfigText above.

@@ -1,7 +1,13 @@
-{ ... }:
+{ relativeRepo, ... }:
+let
+  # Derive both sides from the single cache-identity registry, so the
+  # substituter and the key that verifies it can never drift apart. See
+  # library/binary-cache-identities.nix for why that matters.
+  identities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
+in
 {
   nix.settings = {
-    extra-substituters = [ "https://cache.numtide.com" ];
-    extra-trusted-public-keys = [ "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=" ];
+    extra-substituters = [ identities.caches.numtide.url ];
+    extra-trusted-public-keys = [ identities.caches.numtide.publicKey ];
   };
 }
