@@ -110,6 +110,10 @@ in
     # and reboots back to the default entry when the window ends.
     ./router-new-test.nix
 
+    # Host-side attachment of a container's WAN veth to the provider bridge.
+    # Disabled by default; only the container shape (router-new-test) enables it.
+    ./wan-anchor.nix
+
     # The board's USB-serial console adapter (04d9:b534) needs an explicit
     # driver bind; without it no /dev/ttyUSB* is created.
     ./usb-serial-console.nix

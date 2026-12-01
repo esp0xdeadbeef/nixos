@@ -541,6 +541,31 @@ in
 
       local.routerCapture.enable = true;
 
+      # The core's WAN veth must be on the provider bridge.
+      #
+      # This is the host half of the pair whose container half the renderer
+      # configures. Measured on s-nodus 2026-12-01: the host link came up as
+      # `cor-wan-eca` with `qdisc noop`, `state DOWN`, NO master and
+      # `networkctl` reporting `State: off (unmanaged)` / `Network File: n/a`,
+      # while `grep -rl cor-wan /etc/systemd/network/` was empty. The container's
+      # `wan` therefore had NO-CARRIER, no address and no default route: the
+      # site had no provider at all, and every unit still said healthy.
+      #
+      # The renderer's own attachment unit is `40-<hostveth>.network`
+      # (network-renderer-nixos container-bridges.nix) and it was NOT installed
+      # here -- the renderer-side gap is tracked as a platform issue. This unit
+      # attaches it from the host side instead, and it discovers the veth by
+      # iflink rather than by name, so it keeps working when the renderer's
+      # hash suffix (`-eca`) changes. Running it when already anchored is a
+      # no-op, which is required: it MOVES the link, so its own output has to
+      # count as success (AGENTS.md defect 14).
+      local.sNodusWanAnchor = {
+        enable = true;
+        bridge = "br-cobalt-wan";
+        container = "core";
+        interface = "wan";
+      };
+
       # The WAN side needs no override at all any more.
       #
       # It used to need three, one after another, and each was a symptom of the
@@ -576,7 +601,9 @@ in
       #
       #   eth1        -> br-cobalt-wan  (10-eth1, raw L2, unaddressed)
       #   eth1.300    -> br-cobalt-wan  (21-eth1.300, the provider tag)
-      #   cor-wan-eca -> br-cobalt-wan  (40-cor-wan-eca, the core's WAN veth)
+      #   cor-wan-eca -> br-cobalt-wan  (local.sNodusWanAnchor, see above --
+      #                                  the rendered 40-cor-wan-eca unit was
+      #                                  NOT installed on the 2026-12-01 boot)
       #
       # One bridge, one L2 domain. No br-wan anywhere.
       #
