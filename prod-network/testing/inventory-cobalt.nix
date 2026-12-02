@@ -80,14 +80,31 @@ let
     };
   };
 
+  # AN ACCESS RESOLVER THAT RECURSES TO THE CORE SOURCES FROM ITS IDENTITY.
+  #
+  # This used to pin `outgoingInterfaces` to the tenant-facing addresses, so the
+  # access resolver's upstream queries went to the core from e.g. 10.2.30.1. The
+  # core answers (measured on the cobalt HAT 2026-12-02, host-side capture), and
+  # the reply is then sent out the WAN because no hop routes back to the
+  # requester's fabric address -- every public name SERVFAILs while local names
+  # resolve:
+  #
+  #   10.1.0.40 -> 10.1.1.8:53   reaches the core; the core answers
+  #   10.1.1.8  -> 10.1.0.40:53  reply leaves by cor-wan-eca (the WAN)
+  #
+  # FS-540-HDS-010-SDS-010-SMS-045 D1: the resolver's runtime identity is its
+  # node-stable service identity, and that identity keeps the modelled internal
+  # return path. `addressAuthority = "model-allocated-service-prefix"` gives the
+  # resolver its loopback address; the fabric routes those /32s on every hop. So
+  # this helper leaves the source to the model, which pins the identity for a
+  # named-core upstream. Local-authority resolvers (unlock) keep their explicit
+  # list.
   accessDns =
-    { addresses
+    { addresses ? [ ]
     , localRecords ? [ ]
     ,
     }:
     {
-      outgoingInterfaces = addresses;
-      roles.recursion.outgoingInterfaces = addresses;
       inherit localRecords;
     };
 
