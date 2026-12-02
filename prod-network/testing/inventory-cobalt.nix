@@ -251,6 +251,13 @@ let
     // {
       services = {
         dns = {
+          # FS-540-HDS-010-SDS-010-SMS-045: the provider's resolver address is a
+          # runtime fact. The DNS renderer materializes this file into unbound's
+          # forwarding zones at boot (`dns-provider-forwarders.service`), so the
+          # model names WHERE the upstream is published, never the address.
+          # The HAT's fake ISP writes it (GAMP/HAT/egress-chain/isp/cobalt.nix);
+          # production writes it from the provider's DHCP answer.
+          dnsFile = "/run/secrets/isp-dns";
           allowFrom = [
             dnsRuntime.requesters.access-clients.clientIpv4
             dnsRuntime.requesters.access-clients.clientIpv6

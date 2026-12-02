@@ -415,12 +415,15 @@ let
     providerNode = "core";
     addressAuthority = "model-allocated-service-prefix";
     trafficType = "dns";
-    # The HAT's core can reach the emulated ISP's resolver and nothing else (measured: dig @1.1.1.1
-    # and @8.8.8.8 from the core answer nothing, dig @10.0.2.3 answers), so a core resolver rendered
-    # as a pure iterator returns SERVFAIL for every name and the tenant has no DNS at all.
-    forwarders = [ "10.0.2.3" ];
     # `iterative` + a forwarder is refused (DNS_RECURSION_MODE_INVALID): the mode has to say what the
-    # resolver does. Testing tree only.
+    # resolver does. The core forwards to the PROVIDER's resolver, which is a runtime fact, not an
+    # address in this model: FS-540-HDS-010-SDS-010-SMS-045 fails closed on "core service addresses
+    # or public resolver addresses hardcoded", and the renderer accepts a forwarding resolver only
+    # with one of
+    #   upstreamResolvers[kind = "named-core-resolver"], registeredUpstreams, or a provider DNS file.
+    # The provider DNS file is inventory (`services.dns.dnsFile`), materialized at boot from the
+    # provider's DHCP answer -- `/run/secrets/isp-dns` for the HAT's fake ISP. A literal here made the
+    # core forward to a QEMU slirp address that no site owns.
     recursionMode = "forwarding";
   };
 
