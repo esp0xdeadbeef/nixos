@@ -226,8 +226,8 @@
       vlan2 = 2;
     };
   };
-  s-router-prod = {
-    hostname = "s-router-prod";
+  s-router-neon-prod = {
+    hostname = "s-router-neon-prod";
     scopes = {
       vlan2 = 24;
     };
