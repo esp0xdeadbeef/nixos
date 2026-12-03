@@ -336,11 +336,6 @@ let
       description = "s-test (nixos-shell)";
     }
     {
-      name = "s-router-cobalt";
-      description = "cobalt site router (nixos-shell)";
-      storageSize = "20G";
-    }
-    {
       name = "s-nebula-cobalt";
       description = "cobalt nebula lighthouse (nixos-shell)";
       storageSize = "4G";

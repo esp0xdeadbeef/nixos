@@ -2,8 +2,9 @@
 # injects, so the network renderers own the full network realization and can
 # set plain values without fighting `mkDefault`/`mkForce` priorities.
 #
-# Applied explicitly by the router hosts (s-router-cobalt / s-router-neon-new) so
-# the override is visible and opt-in, and the stock container defaults stay
+# Applied explicitly by the router hosts (s-router-neon-prod, s-router-neon-new,
+# s-router-cobalt-prod, s-router-cobalt-new, s-router-legacy-prod) so the
+# override is visible and opt-in, and the stock container defaults stay
 # available for everything else.
 #
 # Removed:

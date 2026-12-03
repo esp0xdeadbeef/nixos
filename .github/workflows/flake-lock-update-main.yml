@@ -136,7 +136,6 @@ jobs:
           # reading one option):
           #
           #   s-router-neon-new   20.9 GiB
-          #   s-router-cobalt     18.5 GiB
           #   s-router-cobalt-new 18.5 GiB
           #   s-router-neon-prod   7.7 GiB   (kept -- fits in 16 GiB)
           #
