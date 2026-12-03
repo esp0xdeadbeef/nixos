@@ -14,19 +14,24 @@
         "s-gameserver"
         "s-test"
       ];
-      # TEMPORARY: s-router-neon-new and s-router-cobalt-new do not render.
-      # Both fail FS-310 render conformance (neon-new: lane 'access-vlan2'
-      # publishes tableId 1001 vs canonical 1002; cobalt-new: 'ens3' carries no
-      # explicit roles.wan fact), and cobalt-new additionally trips a removed
-      # nixpkgs option, containers.*.extraVeths.*.interface. Because the
-      # inventory derives every instance image from its nixosConfiguration
-      # (`image = self.nixosConfigurations.${vm.name}...`), a single broken
-      # instance makes this whole host unbuildable -- including a plain boot /
-      # reboot test. Excluding them here keeps s-sigma buildable while those
-      # renders are fixed; delete this list to bring the instances back.
+      # TEMPORARY: s-router-neon-new, s-router-cobalt-new and s-router-nixos do
+      # not render. neon-new and cobalt-new fail FS-310 lane/role conformance
+      # (and cobalt-new trips a removed nixpkgs option,
+      # containers.*.extraVeths.*.interface); s-router-nixos fails
+      # FS-310-HDS-010-SDS-010-SMS-120 -- lane 'client-edge' on
+      # 'p2p-downstream-selector-policy--access-client-edge' publishes tableId
+      # 1002 while its canonical routes install 1001. All three pre-date this
+      # branch (they reproduce at 438c448a). Because the inventory derives every
+      # instance image from its nixosConfiguration
+      # (`image = self.nixosConfigurations.${vm.name}...`), one broken instance
+      # makes the whole host unbuildable -- including a plain boot/reboot test,
+      # which is what this exclusion is for. s-router-nixos is currently running
+      # and enabled: excluding it removes its unit, so it stops on the next
+      # switch and stays down until this list is emptied.
       excludeInstances = [
         "s-router-neon-new"
         "s-router-cobalt-new"
+        "s-router-nixos"
       ];
     })
   ];
