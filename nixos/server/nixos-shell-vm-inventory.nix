@@ -264,17 +264,13 @@ let
     }
     {
       name = "s-router-neon-prod";
-      description = "Neon prod router copy VM (nixos-shell) — inert, never auto-starts";
-    }
-    {
-      name = "s-router-prod";
       description = "Production router canary VM (nixos-shell)";
       activation.rolloutCandidateOnGuestShutdown = true;
       healthCheck = {
         command = lib.escapeShellArgs (
           [
             (lib.getExe guestAgentHealth)
-            (qgaSocketFor "s-router-prod")
+            (qgaSocketFor "s-router-neon-prod")
             "/run/current-system/sw/bin/bash"
             "-c"
             routerHealthCommand
