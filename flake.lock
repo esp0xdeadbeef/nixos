@@ -8970,11 +8970,11 @@
     "pin-refresh-source": {
       "flake": false,
       "locked": {
-        "lastModified": 1796299987,
-        "narHash": "sha256-9y5J1Gb/8gJWaiFK7iFrJB6MFUGUOQlLjv3DWexpJ/g=",
+        "lastModified": 1796302402,
+        "narHash": "sha256-6rOHizTsZ+EyBbsS6STV0gw07Qj/MRDkZPdAFxrI74M=",
         "owner": "esp0xdeadbeef",
         "repo": "nixos",
-        "rev": "ac876f5f205ef13ba3ffa25561c35a90e7ba96be",
+        "rev": "88f4e0071d1298f9d78933ca48dd0cbcb5fb67a3",
         "type": "github"
       },
       "original": {
