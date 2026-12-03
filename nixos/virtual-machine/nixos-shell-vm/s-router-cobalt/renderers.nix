@@ -10,7 +10,7 @@
 , nixosRendererInput ? inputs.network-renderer-nixos
 , wireguardRendererInput
 , nebulaRendererInput ? inputs.network-renderer-nebula
-, hostName ? "s-router-prod"
+, hostName ? "s-router-cobalt"
 , inventoryFileName ? "inventory.nix"
 , intentFileName ? "intent.nix"
 , vmNics ? [ ]

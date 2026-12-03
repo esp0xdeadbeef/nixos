@@ -81,7 +81,7 @@ in
         ;
 
       hostName = "s-router-cobalt";
-      # Cobalt tracks the latest network-* main branches; s-router-prod stays
+      # Cobalt tracks the latest network-* main branches; s-router-neon-prod stays
       # pinned to the -prod inputs in flake.lock for stability.
       controlPlaneModelInput = inputs.network-control-plane-model;
       networkRealizationModelInput = inputs.network-realization-model;

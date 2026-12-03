@@ -9,7 +9,7 @@
 , controlPlaneTransform ? cpm: cpm
 , nixosRendererInput ? inputs.network-renderer-nixos
 , wireguardRendererInput
-, hostName ? "s-router-prod"
+, hostName ? "s-router-neon-prod"
 , inventoryFileName ? "inventory.nix"
 , intentFileName ? "intent.nix"
 , vmNics ? [ ]

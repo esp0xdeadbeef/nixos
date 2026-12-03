@@ -393,7 +393,7 @@ in
           modelSource = relativeRepo.sourceModule "prod-network/testing";
           selectorFile = "nixos/virtual-machine/nixos-shell-vm/s-router-cobalt-new/default.nix";
           # Same model the VM used: cobalt site, testing (latest network-*)
-          # inputs. Cobalt-specific filenames, not the s-router-prod defaults.
+          # inputs. Cobalt-specific filenames, not the neon prod defaults.
           intentFileName = "intent-cobalt.nix";
           inventoryFileName = "inventory-cobalt.nix";
         })

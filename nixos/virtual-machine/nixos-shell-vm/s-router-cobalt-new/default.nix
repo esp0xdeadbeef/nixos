@@ -172,7 +172,7 @@ in
   # No per-VM secrets/<host>.yaml: this VM reuses the cobalt site's existing
   # secret files (same site, same devices), so opt out of the sops-provisioned
   # deadbeef password the nixos-shell-host base would otherwise expect at
-  # secrets/s-router-cobalt-new.yaml.  Matches s-router-prod/neon/legacy-prod.
+  # secrets/s-router-cobalt-new.yaml.  Matches neon-prod/legacy-prod.
   local.users.deadbeefSops.enable = false;
 
   users.users.deadbeef = {
@@ -196,7 +196,7 @@ in
         ;
 
       hostName = "s-router-cobalt-new";
-      # Cobalt tracks the latest network-* main branches; s-router-prod stays
+      # Cobalt tracks the latest network-* main branches; s-router-neon-prod stays
       # pinned to the -prod inputs in flake.lock for stability.
       controlPlaneModelInput = inputs.network-control-plane-model;
       networkRealizationModelInput = inputs.network-realization-model;

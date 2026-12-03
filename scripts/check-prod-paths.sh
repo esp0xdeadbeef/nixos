@@ -50,18 +50,16 @@ is_protected() {
     prod-network/prod/* | prod-network/current/*) return 0 ;;
     # Host configs and their secrets for the prod / legacy-prod routers.
     #
-    # s-router-neon-prod is the *live* production router: the rollout
-    # candidate and prod health gate moved onto it from s-router-prod. It is
-    # listed alongside s-router-prod deliberately -- retiring the old name must
-    # not open a window where neither router is gated.
-    nixos/*/s-router-prod | nixos/*/s-router-prod/*) return 0 ;;
-    nixos/*/s-router-prod-* | nixos/*/s-router-prod-*/*) return 0 ;;
+    # s-router-neon-prod is the *live* production router: it carries the
+    # rollout candidate and the prod health gate. s-router-prod was retired and
+    # deleted. Its network device identity (prod-device-s-router-prod in
+    # prod-network/) is deliberately still in use by the live router, and stays
+    # covered by the prod-network/prod and prod-network/current rules above.
     nixos/*/s-router-neon-prod | nixos/*/s-router-neon-prod/*) return 0 ;;
     nixos/*/s-router-neon-prod-* | nixos/*/s-router-neon-prod-*/*) return 0 ;;
     nixos/*/s-router-legacy-prod | nixos/*/s-router-legacy-prod/*) return 0 ;;
     nixos/*/s-router-legacy-prod-* | nixos/*/s-router-legacy-prod-*/*) return 0 ;;
-    secrets/s-router-prod* | secrets/s-router-legacy-prod*) return 0 ;;
-    secrets/s-router-neon-prod*) return 0 ;;
+    secrets/s-router-neon-prod* | secrets/s-router-legacy-prod*) return 0 ;;
     # The flake inputs and pins themselves.
     flake.nix | flake.lock) return 0 ;;
   esac

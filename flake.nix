@@ -106,7 +106,7 @@
     };
 
     # Pinned production stack (frozen: never advanced by `nix flake update`).
-    # s-router-prod consumes these; s-router-neon-new tracks the same model on main.
+    # s-router-neon-prod consumes these; s-router-neon-new tracks the same model on main.
     #
     # The prod compilers and models declare their own `network-labs` input; pin
     # it explicitly so a non-prod `network-labs` bump can never be dragged into
@@ -194,7 +194,7 @@
       inputs.network-realization-model.follows = "network-realization-model-prod";
     };
 
-    # Frozen legacy production stack: the previous s-router-prod render
+    # Frozen legacy production stack: the previous production render
     # (prod-network/current), retained as s-router-legacy-prod.
     network-labs-legacy-prod = {
       url = "github:esp0xdeadbeef/network-labs/11ac8629278d255dcc0c353858a75bf59e918bd3";

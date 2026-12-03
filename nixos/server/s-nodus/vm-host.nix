@@ -8,7 +8,7 @@
 # It is NOT the shared
 # server/nixos-shell-vm-inventory.nix: that imports prod-network/current/
 # inventory-neon.nix (a protected production path) to derive one VLAN3 DNS
-# record for an s-router-prod health check and then enumerates the whole
+# record for an s-router-neon-prod health check and then enumerates the whole
 # fleet's VMs.  s-nodus runs its own instances, so pulling in the entire fleet
 # inventory (and the protected tree) would be both unnecessary and out of
 # bounds.
@@ -254,7 +254,7 @@ in
     # WAN transceiver is seated, which `containers.*` autoStart guarantees.
 
     # Start the cobalt router only while the WAN transceiver is present, the
-    # same shape as s-sigma's `eno1-router-vms` rule on s-router-prod.
+    # same shape as s-sigma's `eno1-router-vms` rule on s-router-neon-prod.
     # --- vhost tap attachment (host side) -------------------------------
     #
     # vhost NICs render as `-netdev tap,ifname=tap-<nicId>,vhost=on,queues=N`
