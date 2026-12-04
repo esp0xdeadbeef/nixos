@@ -51,9 +51,15 @@
   };
 
   users.users.root.openssh.authorizedKeys.keys = lib.mkForce [ ];
-  users.users.deadbeef.shell = pkgs.fish;
+  # The login shell is intentionally left unset so the account inherits
+  # users.defaultUserShell, which profiles/nixos/desktop/shell-env.nix pins to
+  # zsh. profiles/nixos/shell/zsh-prompt.nix (via the nixos-shell-host common
+  # profile) owns the interactive zsh config and oh-my-zsh. Setting
+  # users.users.deadbeef.shell here would shadow both with a second opinion.
 
-  programs.fish.enable = true;
+  # This host is zsh-only; fish is not installed or enabled. Stated explicitly
+  # so a future profile import cannot quietly bring it back.
+  programs.fish.enable = false;
 
   local.llmClients.agents.packageNames = [
     "claude-code"
@@ -172,7 +178,6 @@
         age.keyFile = "/persist/home/deadbeef/.config/sops/age/keys.txt";
       };
 
-      programs.fish.enable = true;
       programs.zsh.enable = true;
       home.stateVersion = "26.05";
     };
