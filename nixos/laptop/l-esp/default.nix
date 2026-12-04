@@ -13,6 +13,7 @@ let
 in
 {
   imports = [
+    profiles.nixos.boot.lanzaboote
     profiles.nixos.laptop.intel-workstation
     profiles.nixos.gaming.steam
     profiles.nixos.network.cobalt-wifi-client
@@ -86,6 +87,16 @@ in
 
   services.autorandr.enable = lib.mkForce false;
   local.laptop.autorandrDefault.enable = false;
+
+  # Lanzaboote/Secure Boot is shared with l-envil, s-tau and s-sigma. Only the
+  # per-machine facts are stated here; the PKI bundle takes the profile default
+  # (/persist/var/lib/sbctl). Verified on l-envil that /persist/var/lib/sbctl is
+  # the only bundle that exists -- /etc/secureboot and /persist/etc/secureboot
+  # are legacy spellings that nothing creates on the laptops.
+  local.boot.lanzaboote = {
+    enable = true;
+    autoGenerateKeys = true;
+  };
 
   local.laptop.monitorLayouts.samsungLu28r55Desk = {
     enable = true;

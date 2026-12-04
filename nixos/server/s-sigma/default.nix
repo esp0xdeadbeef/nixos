@@ -13,6 +13,7 @@ let
 in
 {
   imports = [
+    profiles.nixos.boot.lanzaboote
     profiles.nixos.server.dell-vm-host
     profiles.nixos.users.sudo-nopasswd
     profiles.nixos.server.no-sleep
@@ -145,6 +146,22 @@ in
       # Peer servers rebuild each other, so each trusts the other's remote-builder identity.
       s-tau.key = remoteBuilderKeyFor "s-tau";
     };
+  };
+
+  # Lanzaboote/Secure Boot is shared with the laptops via
+  # profiles.nixos.boot.lanzaboote (which also owns the systemd initrd and the
+  # "stock systemd-boot must not install itself" guard).
+  #
+  # pkiBundle takes the profile default, /persist/var/lib/sbctl -- the path
+  # sbctl itself writes. This host previously pinned /persist/etc/secureboot,
+  # which provisioning populated by *copying* /persist/var/lib/sbctl into it;
+  # on s-sigma the two trees were verified byte-identical (`diff -rq` clean), so
+  # either path signs correctly and the duplicate copy can be dropped.
+  #
+  # No autoGenerateKeys: the bundle is imported with the firmware policy already
+  # enrolled, not generated on first boot.
+  local.boot.lanzaboote = {
+    enable = true;
   };
 
   system.stateVersion = "25.11";

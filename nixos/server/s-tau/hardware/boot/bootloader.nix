@@ -1,10 +1,8 @@
 { ... }:
 
 {
-  boot.loader.efi.canTouchEfiVariables = true;
-
-  # No `boot.initrd.systemd.enable` here: the scripted initrd was removed in
-  # nixos-unstable (26.11), where the systemd initrd is the only implementation
-  # and setting the option is a hard evaluation error. This host tracks the
-  # 26.11 release channel (see ../../nixpkgs.nix), so the option must not be set.
+  # `boot.loader.efi.canTouchEfiVariables` and the systemd initrd come from
+  # profiles.nixos.boot.lanzaboote (see ../../default.nix), which sets
+  # `boot.initrd.systemd.enable` only on releases that still have it -- on 26.11
+  # the scripted initrd is gone and defining the option is a hard error.
 }

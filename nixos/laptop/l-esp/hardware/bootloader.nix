@@ -19,14 +19,13 @@
   #     fsType = "btrfs";
   #     options = [ "subvol=root" ];
   # };
-  # Set systemd-boot configuration limit
-  boot.loader.systemd-boot.configurationLimit = 15;
 
-  # # Force disable systemd-boot as Lanzaboote replaces it
-  # boot.loader.systemd-boot.enable = lib.mkForce false;
+  # Lanzaboote (signed UKIs, replacing stock systemd-boot) and the systemd initrd
+  # come from profiles.nixos.boot.lanzaboote; see ../default.nix for the stanza.
+  # This host used to repeat `boot.loader.systemd-boot.enable = lib.mkForce
+  # false` here (commented out) while hardware/lanzaboote.nix set it again live.
 
   # Allow modifying EFI variables
-  boot.loader.efi.canTouchEfiVariables = true;
   fileSystems."/boot".options = lib.mkForce [
     "fmask=0077"
     "dmask=0077"
@@ -34,9 +33,5 @@
 
   # allow nesting in vms:
   # boot.extraModprobeConfig = "options kvm_intel nested=1";
-
-  # Initrd settings
-  boot.initrd.systemd.enable = true;
-  # boot.initrd.systemd.enableTpm2 = true;
 
 }

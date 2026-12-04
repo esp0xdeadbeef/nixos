@@ -39,7 +39,9 @@
     (relativeRepo.module "modules/nixos/local-users.nix")
   ];
 
-  boot.loader.systemd-boot.configurationLimit = 12;
+  # `boot.loader.systemd-boot.configurationLimit` is not set here: this profile
+  # is imported only by the two Dell Lanzaboote hosts (s-tau, s-sigma), and
+  # profiles.nixos.boot.lanzaboote owns that number for the whole fleet.
 
   # Dell iDRAC exposes an Avocent USB keyboard/mouse device on these R730 hosts.
   # Loading the matching input modules early avoids late udev module autoloading

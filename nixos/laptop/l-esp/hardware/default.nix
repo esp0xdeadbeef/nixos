@@ -8,7 +8,6 @@
     ./btrfs-scrub.nix
     ./hardware-configuration.nix
     ./impermanence.nix
-    ./lanzaboote.nix
     ./memory.nix
     ./nvidia.nix
     ./suspend-to-disk.nix

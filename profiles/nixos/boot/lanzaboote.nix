@@ -48,24 +48,32 @@ in
 
     configurationLimit = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
-      default = null;
+      default = 12;
       description = ''
         Generations kept in the boot menu, forwarded to
         `boot.loader.systemd-boot.configurationLimit` (Lanzaboote's own limit
         defaults to it).
 
-        `null` leaves whatever the host already chose. Hosts differ for real
-        reasons: the laptops keep 15 rollback generations, the Dell servers 12
-        via `profiles.nixos.server.dell-vm-host`, and a non-null default here
-        would collide with both.
+        12 is one fleet-wide number, chosen against the *smallest* ESP in the
+        fleet rather than the largest: l-envil has a 1 GiB ESP where each
+        generation costs ~55 MiB of kernel+initrd. Measured after clearing the
+        pre-Lanzaboote orphans from l-envil's /boot (591 MiB of dead
+        `/boot/kernels` plus a GRUB leftover): 12 generations occupy ~420 MiB,
+        leaving ~600 MiB free. The Dell servers have 2 GiB ESPs and would take
+        far more, but a single number beats two that must be kept in sync.
+
+        `null` leaves whatever the host already chose.
       '';
     };
   };
 
   config = lib.mkIf cfg.enable {
     # nixpkgs' option is `nullOr int` where null means "no limit", so this
-    # forwards the host's choice and leaves a host that set 12 alone.
-    boot.loader.systemd-boot.configurationLimit = cfg.configurationLimit;
+    # forwards the host's choice -- but only when it made one. Assigning `null`
+    # unconditionally would be a *definition*, and `profiles.nixos.server.dell-vm-host`
+    # already defines 12 for the Dell servers: "defined both null and not null".
+    boot.loader.systemd-boot.configurationLimit =
+      lib.mkIf (cfg.configurationLimit != null) cfg.configurationLimit;
 
     # Guard, not a no-op that merely happens to be false today.
     #
@@ -94,5 +102,21 @@ in
       # -- not bare booleans, so the profile's bool cannot be assigned directly.
       autoGenerateKeys.enable = cfg.autoGenerateKeys;
     };
+
+    # The systemd initrd is mandatory from 26.11 on: the scripted implementation
+    # was removed, so `boot.initrd.systemd.enable` became a
+    # `mkRemovedOptionModule` stub whose option object still exists but whose
+    # *definition* is a hard evaluation error. On 26.05 and earlier it must be
+    # set for the systemd initrd to be used at all.
+    #
+    # Gated on `lib.trivial.release` rather than `options ? ...`, because the
+    # stub defeats introspection: `boot.initrd.systemd.enable` is still present
+    # as an option on 26.11, it just cannot be assigned. (Same reasoning as
+    # `profiles/nixos/impermanence/nixos.nix`.)
+    #
+    # This lives here because every Lanzaboote host needs the systemd initrd for
+    # its signed UKIs; hosts must not repeat it, and must not have to rediscover
+    # the 26.11 removal when they move release.
+    boot.initrd.systemd.enable = lib.mkIf (lib.versionOlder lib.trivial.release "26.11") true;
   };
 }
