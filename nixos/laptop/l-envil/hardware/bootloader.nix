@@ -1,6 +1,5 @@
 { config
 , pkgs
-, lib
 , ...
 }:
 {
@@ -9,26 +8,29 @@
   # Bootloader and Kernel Options
   #############################
 
-  # Set systemd-boot configuration limit
-  boot.loader.systemd-boot.configurationLimit = 15;
-
-  # Force disable systemd-boot as Lanzaboote replaces it
-  boot.loader.systemd-boot.enable = lib.mkForce false;
-
-  # Allow modifying EFI variables
-  boot.loader.efi.canTouchEfiVariables = true;
-
-  # Lanzaboote configuration
-  boot.lanzaboote = {
+  # Lanzaboote (signed UKIs, replacing stock systemd-boot) is owned by
+  # profiles.nixos.boot.lanzaboote: the enable/guard/canTouchEfiVariables trio and
+  # the PKI bundle path are shared with l-esp, s-tau and s-sigma, so only what
+  # belongs to this machine is stated here.
+  #
+  # configurationLimit = 15 matches the /boot this host was installed with;
+  # lowering it would start pruning rollback targets that the impermanence
+  # rollback notes rely on.
+  local.boot.lanzaboote = {
     enable = true;
-    autoGenerateKeys.enable = true;
-    pkiBundle = "/persist/var/lib/sbctl";
+    autoGenerateKeys = true;
+    configurationLimit = 15;
   };
+
   # allow nesting in vms:
   boot.extraModprobeConfig = "options kvm_intel nested=1";
 
-  # Initrd settings
-  boot.initrd.systemd.enable = true;
+  # Initrd settings.
+  #
+  # No `boot.initrd.systemd.enable` here: the scripted initrd was removed in
+  # 26.11, the systemd initrd is the only implementation and setting the option
+  # is a hard evaluation error. This host tracks the 26.11 release channel (see
+  # ../nixpkgs.nix), so the option must not be set.
   boot.initrd.systemd.tpm2.enable = true;
   systemd.tpm2.enable = true;
 

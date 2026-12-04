@@ -237,11 +237,25 @@ in
         "vm.watermark_scale_factor" = cfg.watermarkScaleFactor;
         "vm.watermark_boost_factor" = cfg.watermarkBoostFactor;
       };
+    }
 
+    # The journal bound is spelled per nixpkgs generation: 26.11 replaced
+    # `services.journald.extraConfig` (a freeform `lines` blob) with the
+    # structured `services.journald.settings.Journal`. On 26.11 `extraConfig` is
+    # a `mkRemovedOptionModule` stub -- it still *exists* as an option, so
+    # `options ? ...` cannot detect it, but defining it is an evaluation error --
+    # while `settings` does not exist at all on 26.05. Both spellings carry the
+    # same `journald.conf` key, so the policy is identical and only the syntax
+    # follows the tree.
+    (lib.optionalAttrs (lib.versionAtLeast lib.trivial.release "26.11") {
+      services.journald.settings.Journal.SystemMaxUse = cfg.journald.systemMaxUse;
+    })
+
+    (lib.optionalAttrs (lib.versionOlder lib.trivial.release "26.11") {
       services.journald.extraConfig = ''
         SystemMaxUse=${cfg.journald.systemMaxUse}
       '';
-    }
+    })
 
     # Wrapped whole rather than per-attribute: `lib.mkIf` around a bare
     # `fileSystems."/tmp"` attribute would leave the mount defined with every
