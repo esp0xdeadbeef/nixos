@@ -179,7 +179,8 @@ moves the ambiguity.
 
 ### Per-host duplication instead of profiles (full-fleet migration)
 
-**Status: open, one host migrated as the worked example.**
+**Status: open. Boot/Secure Boot is done for all four Lanzaboote hosts
+(2026-12-04); the category sweep below is not.**
 
 Everything a machine shares with its siblings should come from a profile; a host
 file should state only the facts that belong to that machine. The tree does not
@@ -207,33 +208,81 @@ Worked example, done for `l-envil` (`profiles/nixos/boot/lanzaboote.nix`):
   three locations exist to satisfy a string. The profile now defaults to the
   real one.
 - Net effect for `l-envil`: enabled, guard, EFI-variable and bundle path moved
-  to the profile; the host keeps only `configurationLimit = 15` and
-  `autoGenerateKeys = true`. Every effective value is unchanged — verified by
-  evaluating before/after, not by reading.
+  to the profile; the host keeps only `autoGenerateKeys = true`. Every effective
+  value is unchanged — verified by evaluating before/after, not by reading.
+  `configurationLimit` then followed into the profile as one fleet-wide 12
+  (`dell-vm-host`'s 12 absorbed, the laptops' 15 dropped), chosen against the
+  smallest ESP rather than the largest.
 
-**Do this for the rest of the fleet.** The pattern repeats:
+**Scope: the four Lanzaboote hosts, all migrated (2026-12-04).** `l-envil`,
+`l-esp`, `s-tau`, `s-sigma`. The other hosts in this list were checked and are
+**correctly out of scope**, which is why the "full fleet" version of this task
+is smaller than it looks:
 
-1. **The other three Lanzaboote hosts.** Import
-   `profiles.nixos.boot.lanzaboote` from `l-esp`, `s-tau` and `s-sigma`, delete
-   `nixos/laptop/l-esp/hardware/lanzaboote.nix`,
-   `nixos/server/{s-tau,s-sigma}/hardware/disks/lanzaboote.nix`, and the stray
-   commented-out guard. Then **stop copying the bundle**: drop the
-   `/persist/etc/secureboot` duplicate from the s-tau/s-sigma READMEs and let
-   `pkiBundle` take the profile default. Do not do this blind — each host must
-   be checked for which path actually has the enrolled keys on disk.
-2. **`boot.initrd.systemd.enable`.** Same class of problem and the same fix:
-   `l-esp`, `l-portal` and `s-sigma` still set it, which is a hard evaluation
-   error on ≥26.11 (`mkRemovedOptionModule`). It should live in the boot profile,
-   gated on `lib.versionAtLeast lib.trivial.release "26.11"`, so those three can
-   move to 26.11 later without rediscovering it. This is the blocker that had to
-   be hand-removed for `l-envil`.
+| host | boots via | why not in the Lanzaboote profile |
+| --- | --- | --- |
+| `l-portal` | stock systemd-boot | **aarch64** (X13s). Lanzaboote is x86-only. Unlocks root with a Clevis `sss` chain, t=2 over a Tang share + a PCR-7 TPM2 share — stronger than the x86 TPM-only scheme, and a wholly different mechanism. |
+| `l-portal-unstable` | stock systemd-boot | same host on 27.05; already correct. |
+| `s-gamma` | stock systemd-boot | no Secure Boot. |
+| `s-nodus` | stock systemd-boot | no Secure Boot. |
+
+**Also verified while migrating (do not re-derive):** the s-tau and s-sigma
+motherboards have **no TPM** (`bootctl status` on s-sigma: `TPM2 Support: no`,
+`Measured UKI: no`, but `Secure Boot: enabled (user)`). They sign UKIs and
+enforce Secure Boot without a TPM, which is why `autoGenerateKeys = false` is
+correct there — there is nothing to seal and the bundle is pre-provisioned.
+
+**The `pkiBundle` switch was checked on disk, not assumed.** All four now take
+`/persist/var/lib/sbctl`. Evidence per host:
+
+- `l-envil`: `/persist/var/lib/sbctl` is the only bundle that exists;
+  `/etc/secureboot` does not exist.
+- `s-sigma`: both paths present and byte-identical (`diff -rq` clean).
+- `s-tau`: both present, every key byte-identical **but**
+  `/persist/etc/secureboot/files.json` is *empty* while
+  `/persist/var/lib/sbctl/files.json` is the live sbctl signing ledger. The old
+  path was never the one signing; the duplicate under `/persist/etc/secureboot`
+  can be deleted from the s-tau and s-sigma README provisioning steps.
+- `l-esp`: follows the laptop convention; not individually reachable (its
+  sibling `l-envil` was checked).
+
+**ESP sizing is the real constraint, not the generation number.** Measured
+2026-12-04 on l-envil: Lanzaboote writes **two UKIs per generation** (the main
+one plus each specialisation, e.g. `upgrade-firmware`) but each UKI is only
+~194 KiB — it is the *kernel + initrd* behind it that costs ~55 MiB per
+generation. A 1 GiB ESP therefore holds ~12-15 generations and no more. l-envil
+was found at 100% full (7.8 MiB free) with 15 generations, of which **591 MiB
+was not Lanzaboote at all**: `/boot/kernels` held 16 stray bzImage/initrd pairs
+(kernels 6.18.38-6.18.44) plus `grub/`, `background.png` and
+`converted-font.pf2`, all left from the pre-Lanzaboote era and all dated 15 Aug.
+Nothing referenced them — no `loader/entries` exist, the running system booted a
+UKI, and UKIs are self-contained. Clearing them and growing the ESP to 2 GiB
+(moving the 72 GiB LUKS swap, which sits at the ESP's exact end with a
+zero-sector gap and holds no data) left `/boot` at 422 MiB used / 1.6 GiB free.
+
+Two lessons for the rest of the fleet: **check `/boot` for pre-Lanzaboote
+orphans before trusting a "boot is full" symptom**, and size the ESP at 2 GiB —
+the Dell servers already are, which is why they never hit this.
+
+Remaining work in this area:
+
+1. **`boot.initrd.systemd.enable` has no owner on non-Lanzaboote hosts.**
+   `l-portal` still sets it (line 68 of its `hardware/bootloader.nix`), and it
+   is a hard evaluation error on ≥26.11 — the exact line that had to be removed
+   by hand for `l-envil`. The Lanzaboote profile now owns it for its four hosts,
+   gated on `lib.versionOlder lib.trivial.release "26.11"`, but `l-portal` is not
+   a Lanzaboote host and needs its own owner before it can move release. The
+   working example is `l-portal-unstable` (27.05), which correctly omits the
+   line. `s-gamma` and `s-nodus` do not set it at all.
+2. **Stop copying the bundle in provisioning docs.** The s-tau and s-sigma
+   READMEs still create `/persist/etc/secureboot` and copy the keys into it.
+   Nothing reads that path any more; the step should be dropped so a fresh
+   install does not recreate the duplicate.
 3. **Sweep category by category**, not file by file: for each `hardware/*.nix`
    in a host directory, ask whether two or more hosts of that category set the
-   same thing. Bootloader/Secure Boot, TPM2, `fileSystems."/".options`,
-   `boot.extraModprobeConfig`, and `configurationLimit` are the obvious
-   candidates. Verified for `l-envil` / `l-esp`: both set
-   `boot.initrd.systemd.tpm2.enable`, `systemd.tpm2.enable` and
-   `configurationLimit = 15` independently, and `l-envil` additionally carries
+   same thing. Verified still duplicated after the Lanzaboote work:
+   `boot.initrd.systemd.tpm2.enable` and `systemd.tpm2.enable` are set
+   independently by both `l-envil` and `l-esp`; `l-envil` also carries
    `fileSystems."/".options` and `boot.extraModprobeConfig` inline with no
    shared owner.
 
@@ -1156,8 +1205,10 @@ into Home Manager. The unresolved ones remain open work.
   `boot.lanzaboote.enable`; key enrollment stays an explicit per-machine action.
   **Done:** `profiles/nixos/boot/secure-boot-tools.nix` owns `pkgs.sbctl` and is
   the only importer of it, reached from `profiles/nixos/laptop/intel-workstation.nix`
-  and `profiles/nixos/server/dell-vm-host.nix`. (`pkiBundle` paths remain in
-  host `hardware/` files, which is correct.) Do not re-add `sbctl` to core.
+  and `profiles/nixos/server/dell-vm-host.nix`. Do not re-add `sbctl` to core.
+  **Superseded:** `pkiBundle` no longer belongs in host `hardware/` files —
+  `profiles/nixos/boot/lanzaboote.nix` owns it (see the profile-duplication
+  section above); the three spellings it had drifted into were all one path.
 - Rich Neovim/LSP setup stays an editor profile, not a core dependency. `core`
   is imported by nixos-shell VM host configs, so editor-heavy profiles must
   attach only to interactive hosts that want them. Keep plain `vim` in core
