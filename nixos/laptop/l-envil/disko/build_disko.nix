@@ -5,7 +5,6 @@
 }:
 
 let
-  laptopHibernateSwapSize = import (relativeRepo.module "library/disko/laptop-hibernate-swap-size.nix");
   rootLuksDevice = "/dev/disk/by-partlabel/disk-vda-luks";
   rootMapper = "crypted";
   swapLuksDevice = "/dev/disk/by-partlabel/disk-vda-swap";
@@ -163,7 +162,21 @@ in
               priority = 1; # Needs to be first partition
             };
             ESP = {
-              size = "1G";
+              # 2 GiB, not the original 1 GiB. Lanzaboote writes two UKIs per
+              # generation (the main one plus each specialisation, e.g.
+              # `upgrade-firmware`) and the *kernel + initrd* behind them costs
+              # ~55 MiB per generation, so a 1 GiB ESP fills up at ~12
+              # generations -- which is exactly what happened here (100% full,
+              # 7.8 MiB free) before the pre-Lanzaboote orphans in /boot/kernels
+              # were cleared. 2 GiB matches the Dell servers and leaves room for
+              # twenty-odd generations.
+              #
+              # Growing this partition means moving `swap`, which sits at p2's
+              # exact end with no gap; the 72 GiB LUKS swap was therefore shrunk
+              # to 71 GiB and recreated one GiB later (swap holds no data, and
+              # the initrd's unlockCryptswapFromRoot re-formats it when the
+              # header does not match the stored key).
+              size = "2G";
               type = "EF00";
               content = {
                 type = "filesystem";
@@ -175,7 +188,13 @@ in
               };
             };
             swap = {
-              size = laptopHibernateSwapSize { ramGiB = 64; };
+              # 71G, not the helper's 72G (ramGiB 64 + extraGiB 8): the extra
+              # gigabyte went to the 2 GiB ESP, which has to sit before this
+              # partition. Hibernation still has slack -- the kernel caps the
+              # image at /sys/power/image_size (~25 GiB here) and the swap is
+              # 71 GiB against ~62 GiB of RAM, which is the `ram + margin` rule
+              # the helper encodes, minus one gigabyte.
+              size = "71G";
               content = {
                 type = "luks";
                 name = "cryptswap";
