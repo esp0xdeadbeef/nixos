@@ -149,6 +149,17 @@ let
       null
     else
       let
+        # AN ADAPTER NAME IS A REALIZATION FACT, AND THE HOST OWNS IT.
+        #
+        # The renderer used to compose these two names itself (`tap-${nicId}` for
+        # the host tap, `vnic-${nicId}` for the QEMU netdev id) and to default the
+        # device model to `virtio-net-pci`. A name that the binding does not state
+        # is a name the renderer invented -- the realization layer is name-free for
+        # exactly this reason. Both adapters are stated here, by the side that
+        # creates them, and `model` is stated only when the VM declaration does:
+        #
+        #   hostAdapter      the tap device the host creates and enslaves
+        #   containerAdapter the id QEMU attaches the device to
         vmNicForBinding =
           nic:
           {
@@ -157,7 +168,11 @@ let
               kind = "bridge";
               name = nic.bridge;
             };
-            model = nic.model or "virtio-net-pci";
+            hostAdapter = nic.hostAdapter or "tap-${nic.nicId}";
+            containerAdapter = nic.containerAdapter or "vnic-${nic.nicId}";
+          }
+          // lib.optionalAttrs (builtins.isString (nic.model or null)) {
+            inherit (nic) model;
           }
           // lib.optionalAttrs (nic.vhost or false) {
             # vhost-net / multiqueue request. The renderer turns this into
