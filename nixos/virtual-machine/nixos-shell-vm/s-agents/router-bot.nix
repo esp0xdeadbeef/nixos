@@ -16,14 +16,14 @@
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_MODEL=deepseek/deepseek-flash"
-        "ROUTER_MAX_ATTEMPTS=2"
+        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+        "ROUTER_MAX_ATTEMPTS=1"
         "ROUTER_CI_TIMEOUT=3600"
         "ROUTER_AGENT_TIMEOUT=3600"
       ];
       StandardInput = "null";
       KillMode = "process";
-      TimeoutStartSec = "180";
+      TimeoutStartSec = "300";
       Nice = 10;
       ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-service.sh";
     };
@@ -34,6 +34,40 @@
     timerConfig = {
       OnBootSec = "3min";
       OnUnitActiveSec = "10min";
+      Persistent = true;
+    };
+  };
+
+  # Once a week, audit the bot's own git history and implementation, and let
+  # it improve the loop/job/prompt. It may not edit the gate or its own trigger.
+  systemd.services.router-self-audit = {
+    description = "Weekly router bot self-audit";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+        "ROUTER_THINKING=max"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-self-audit.sh";
+    };
+  };
+
+  systemd.timers.router-self-audit = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "Mon 04:00";
       Persistent = true;
     };
   };
