@@ -159,7 +159,11 @@ let
         # creates them, and `model` is stated only when the VM declaration does:
         #
         #   hostAdapter      the tap device the host creates and enslaves
-        #   containerAdapter the id QEMU attaches the device to
+        #
+        # The QEMU netdev `id=` is deliberately NOT a binding fact: it is a local
+        # token inside one argument list, and making it a realization fact would
+        # bake a QEMU-only concept into a contract the NixOS renderer (physical
+        # interfaces, VRFs) must also satisfy.
         vmNicForBinding =
           nic:
           {
@@ -169,7 +173,6 @@ let
               name = nic.bridge;
             };
             hostAdapter = nic.hostAdapter or "tap-${nic.nicId}";
-            containerAdapter = nic.containerAdapter or "vnic-${nic.nicId}";
           }
           // lib.optionalAttrs (builtins.isString (nic.model or null)) {
             inherit (nic) model;
