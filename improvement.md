@@ -177,6 +177,75 @@ moves the ambiguity.
   consumer merges. `profiles/nixos/impermanence/default.nix` no longer guesses
   Steam presence; `profiles/nixos/gaming/steam.nix` owns that contract.
 
+### Per-host duplication instead of profiles (full-fleet migration)
+
+**Status: open, one host migrated as the worked example.**
+
+Everything a machine shares with its siblings should come from a profile; a host
+file should state only the facts that belong to that machine. The tree does not
+follow this, and the drift is not cosmetic — it produces settings that are
+contradictory or inert, and copies of the same value that disagree.
+
+Worked example, done for `l-envil` (`profiles/nixos/boot/lanzaboote.nix`):
+
+- Four hosts wired Lanzaboote by hand — `l-envil`, `l-esp`, `s-tau`, `s-sigma`
+  — in four files that repeated `boot.lanzaboote.enable`,
+  `boot.loader.efi.canTouchEfiVariables`, and a "stock systemd-boot must not
+  also install itself" guard.
+- `l-esp` carried the guard **twice**: live in `hardware/lanzaboote.nix`, and
+  commented out in `hardware/bootloader.nix`. Dead copy.
+- The guard was `boot.loader.systemd-boot.enable = lib.mkForce false`, which
+  turned out to be `mkForce` over an option whose own default is already
+  `false`, with exactly one definition in the whole tree. It was preserving
+  nothing. Kept as a plain `false` in the profile so a future conflict fails
+  loudly rather than being silently overridden on a bootloader.
+- `pkiBundle` had drifted into three spellings: `/etc/secureboot` (`l-esp`
+  README), `/persist/var/lib/sbctl` (laptops), `/persist/etc/secureboot`
+  (servers). It was never a decision — `/var/lib/sbctl` is where sbctl writes,
+  and the server provisioning docs create that path and then **copy** it to
+  `/persist/etc/secureboot` purely so the old config line finds it. Two of the
+  three locations exist to satisfy a string. The profile now defaults to the
+  real one.
+- Net effect for `l-envil`: enabled, guard, EFI-variable and bundle path moved
+  to the profile; the host keeps only `configurationLimit = 15` and
+  `autoGenerateKeys = true`. Every effective value is unchanged — verified by
+  evaluating before/after, not by reading.
+
+**Do this for the rest of the fleet.** The pattern repeats:
+
+1. **The other three Lanzaboote hosts.** Import
+   `profiles.nixos.boot.lanzaboote` from `l-esp`, `s-tau` and `s-sigma`, delete
+   `nixos/laptop/l-esp/hardware/lanzaboote.nix`,
+   `nixos/server/{s-tau,s-sigma}/hardware/disks/lanzaboote.nix`, and the stray
+   commented-out guard. Then **stop copying the bundle**: drop the
+   `/persist/etc/secureboot` duplicate from the s-tau/s-sigma READMEs and let
+   `pkiBundle` take the profile default. Do not do this blind — each host must
+   be checked for which path actually has the enrolled keys on disk.
+2. **`boot.initrd.systemd.enable`.** Same class of problem and the same fix:
+   `l-esp`, `l-portal` and `s-sigma` still set it, which is a hard evaluation
+   error on ≥26.11 (`mkRemovedOptionModule`). It should live in the boot profile,
+   gated on `lib.versionAtLeast lib.trivial.release "26.11"`, so those three can
+   move to 26.11 later without rediscovering it. This is the blocker that had to
+   be hand-removed for `l-envil`.
+3. **Sweep category by category**, not file by file: for each `hardware/*.nix`
+   in a host directory, ask whether two or more hosts of that category set the
+   same thing. Bootloader/Secure Boot, TPM2, `fileSystems."/".options`,
+   `boot.extraModprobeConfig`, and `configurationLimit` are the obvious
+   candidates. Verified for `l-envil` / `l-esp`: both set
+   `boot.initrd.systemd.tpm2.enable`, `systemd.tpm2.enable` and
+   `configurationLimit = 15` independently, and `l-envil` additionally carries
+   `fileSystems."/".options` and `boot.extraModprobeConfig` inline with no
+   shared owner.
+
+Two rules to keep this from becoming churn:
+
+- A host keeps anything that is genuinely per machine: key paths that differ
+  because the *disk* differs, generation counts tied to an installed `/boot`,
+  hardware-specific modules. Migrate only what two siblings already duplicate.
+- Migrate one host per commit, with a before/after evaluation of the affected
+  options in the message. "It builds" is not verification that the fleet did not
+  shift.
+
 ### The dendritic pattern: not used here (evaluated, deliberately deferred)
 
 **Status: NOT in use.** Verified 2026-11-11 against the tree, not against

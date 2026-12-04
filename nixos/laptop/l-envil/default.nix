@@ -14,6 +14,7 @@ let
 in
 {
   imports = [
+    profiles.nixos.boot.lanzaboote
     profiles.nixos.laptop.intel-workstation
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh

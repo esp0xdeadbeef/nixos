@@ -14,6 +14,7 @@
     core = import ./nixos/core;
     boot = {
       clevis-tang-unlock = import ./nixos/boot/clevis-tang-unlock.nix;
+      lanzaboote = import ./nixos/boot/lanzaboote.nix;
       secure-boot-tools = import ./nixos/boot/secure-boot-tools.nix;
       usb-removable = import ./nixos/boot/usb-removable.nix;
     };
