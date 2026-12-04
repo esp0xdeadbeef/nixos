@@ -299,6 +299,20 @@ let
     // {
       services = {
         dns = {
+          # FS-540-HDS-010-SDS-010-SMS-045: the provider's resolver address is a
+          # runtime fact. The core resolver is a forwarder (`recursionMode =
+          # "forwarding"` in the shared intent), and the renderer accepts a
+          # forwarding mode only with a named-core resolver, a registered
+          # upstream, or the provider DNS FILE. Cobalt's inventory already
+          # names the file; neon's did not, so every neon render failed closed
+          # with DNS_RENDERER_CONTRACT_DIVERGENCE and s-router-neon-new could
+          # not be instantiated on s-sigma.
+          #
+          # The PPPoE peer publishes the provider's resolver address; the site
+          # materializes it in this file at boot, exactly as cobalt does from
+          # its DHCP answer. The model names WHERE the upstream is published,
+          # never the address.
+          dnsFile = "/run/secrets/isp-dns";
           allowFrom = [
             dnsRuntime.requesters.access-vlan2.clientIpv4
             dnsRuntime.requesters.access-vlan2.clientIpv6
