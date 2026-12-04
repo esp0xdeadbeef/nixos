@@ -10,6 +10,11 @@
       url = "github:nixos/nixpkgs/nixos-26.05";
     };
 
+    # The 26.11 release channel, selectable per host via `<host>/nixpkgs.nix`.
+    nixpkgs-26-11 = {
+      url = "github:nixos/nixpkgs/nixos-26.11";
+    };
+
     nixos-router-vpn-gateway = {
       url = "github:esp0xdeadbeef/nixos-router-vpn-gateway";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
