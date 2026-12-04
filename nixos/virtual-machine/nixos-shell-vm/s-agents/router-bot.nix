@@ -19,7 +19,7 @@
         "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
         "ROUTER_MAX_ATTEMPTS=1"
         "ROUTER_CI_TIMEOUT=3600"
-        "ROUTER_AGENT_TIMEOUT=3600"
+        "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
       KillMode = "process";
@@ -55,6 +55,7 @@
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
         "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
         "ROUTER_THINKING=max"
+        "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
       KillMode = "process";
@@ -68,6 +69,42 @@
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnCalendar = "Mon 04:00";
+      Persistent = true;
+    };
+  };
+
+  # Weekly test-integrity audit: only tests changed since the last seen main
+  # commit are audited. It may patch tests/fixtures and push main; it may not
+  # change implementation code.
+  systemd.services.router-test-audit = {
+    description = "Weekly router test-integrity audit";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+        "ROUTER_THINKING=max"
+        "ROUTER_AGENT_TIMEOUT=86400"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-test-audit.sh";
+    };
+  };
+
+  systemd.timers.router-test-audit = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "Sun 05:00";
       Persistent = true;
     };
   };
