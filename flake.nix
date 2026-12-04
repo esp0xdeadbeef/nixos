@@ -411,17 +411,25 @@
     # integrated:
     # nix run github:Mic92/nixos-shell -- --flake .#vm
     #
-    # Pinned to the latest stable release tag. Upstream `main` migrated to
-    # virtiofs (59c2a95) and requires `virtualisation.sharedDirectories.*.writable`,
-    # which only exists in nixos-unstable. The primary `nixpkgs` input tracks
-    # the stable nixos-26.05 branch, whose qemu-vm still shares via 9p, so the
-    # newer module cannot evaluate here. Move back to `main` once the primary
-    # nixpkgs reaches 26.11; the guard in
-    # library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix fails on
-    # 26.11, so the migration cannot be forgotten.
+    # The 9p nixos-shell for guests on nixpkgs 26.05 and older. Upstream migrated
+    # to virtiofs in 2.3.0 (59c2a95), which sets
+    # `virtualisation.sharedDirectories.{writable,cache}`. Those options land in
+    # nixpkgs 26.11: the 26.05 option of the same name is the older 9p shape
+    # (source/target/securityModel), so the 2.3.0 module cannot evaluate against
+    # 26.05. Guests still on 26.05 therefore keep this pin; guests moved to 26.11
+    # use `nixos-shell-virtiofs` below, chosen per guest by
+    # library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix.
     nixos-shell = {
       url = "github:Mic92/nixos-shell/2.2.0";
     };
+
+    # The virtiofs nixos-shell (2.3.0, upstream 59c2a95). Required by any guest on
+    # nixpkgs 26.11 or newer: 2.3.0 sets `virtualisation.sharedDirectories.{writable,cache}`,
+    # which only exist on 26.11+. Kept as a separate input so individual guests can
+    # be trialled on virtiofs without moving every other VM off 9p.
+    # library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix selects
+    # between this and `nixos-shell` from the guest's own release.
+    nixos-shell-virtiofs.url = "github:Mic92/nixos-shell/2.3.0";
 
     nixos-shell-vm-manager = {
       url = "github:esp0xdeadbeef/nixos-shell-vm-manager";

@@ -8115,6 +8115,25 @@
         "type": "github"
       }
     },
+    "nixos-shell-virtiofs": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_27"
+      },
+      "locked": {
+        "lastModified": 1795631594,
+        "narHash": "sha256-oeUc3lTr0PtqHYX0Kwt5GwA3ZToIlDniR0LLSKGh2KQ=",
+        "owner": "Mic92",
+        "repo": "nixos-shell",
+        "rev": "d581dc9b2bb7dcd78086c2e067427e19612c9fc2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Mic92",
+        "ref": "2.3.0",
+        "repo": "nixos-shell",
+        "type": "github"
+      }
+    },
     "nixos-shell-vm-manager": {
       "inputs": {
         "nixpkgs": [
@@ -8633,6 +8652,21 @@
     },
     "nixpkgs_27": {
       "locked": {
+        "lastModified": 1795234589,
+        "narHash": "sha256-f/VVvxf5RsQgWVhUtefoca5ktVg0DA2bnkMOcmSnozo=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2786a2a72088ecf32aea5b3ec52099e6a7cff78f",
+        "type": "github"
+      },
+      "original": {
+        "id": "nixpkgs",
+        "ref": "nixos-unstable",
+        "type": "indirect"
+      }
+    },
+    "nixpkgs_28": {
+      "locked": {
         "lastModified": 1796214477,
         "narHash": "sha256-3bA0YD6HvigPzB3zsjIM2Q7KxflxFDV/+CqQG3n7F08=",
         "owner": "nixos",
@@ -9069,9 +9103,10 @@
         "nixos-network-compiler-prod": "nixos-network-compiler-prod",
         "nixos-router-vpn-gateway": "nixos-router-vpn-gateway",
         "nixos-shell": "nixos-shell",
+        "nixos-shell-virtiofs": "nixos-shell-virtiofs",
         "nixos-shell-vm-manager": "nixos-shell-vm-manager",
         "nixos-winddk": "nixos-winddk",
-        "nixpkgs": "nixpkgs_27",
+        "nixpkgs": "nixpkgs_28",
         "nixpkgs-26-11": "nixpkgs-26-11",
         "nixpkgs-unstable": "nixpkgs-unstable",
         "pin-refresh-source": "pin-refresh-source",

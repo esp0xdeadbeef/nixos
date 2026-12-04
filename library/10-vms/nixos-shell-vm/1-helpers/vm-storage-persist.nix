@@ -5,33 +5,34 @@
 , ...
 }:
 let
-  # Upstream nixos-shell `main` migrated from 9p to virtiofs and now requires
-  # `virtualisation.sharedDirectories.*.writable`, which only exists on nixpkgs
-  # branches that carry the virtiofs share implementation. The primary `nixpkgs`
-  # input is on stable nixos-26.05, which still shares via 9p, so the
-  # `nixos-shell` input is pinned to the 9p release (2.2.0) in flake.nix.
+  # nixos-shell migrated from 9p to virtiofs in 2.3.0 (upstream commit 59c2a95),
+  # and that release requires `virtualisation.sharedDirectories.{writable,cache}`.
+  # Those options exist on nixpkgs 26.11 and newer; the 26.05 option of the same
+  # name is the older 9p-shaped one (source/target/securityModel only), so the
+  # 2.3.0 module cannot evaluate against it.
   #
-  # That pin is only valid while the primary nixpkgs is on 26.05. As soon as we
-  # move to 26.11 (which carries the virtiofs option and drops the 9p path),
-  # these guests must switch back to upstream `main`.
-  nixpkgsNeedsVirtiofsNixosShell = lib.versionAtLeast lib.trivial.release "26.11";
+  # The choice therefore follows *this guest's* nixpkgs release, not the host's.
+  # A guest stays on 9p until it is itself moved to 26.11 via its own
+  # `<guest>/nixpkgs.nix`; moving a hypervisor to 26.11 does not change how the
+  # VMs it runs share files, because each VM is an independent NixOS config.
+  guestUsesVirtiofs = lib.versionAtLeast lib.trivial.release "26.11";
+
+  # Two inputs, selected per guest, so a virtiofs guest can be trialled on one
+  # hypervisor without forcing every other nixos-shell guest onto 26.11.
+  nixosShellInput =
+    if guestUsesVirtiofs
+    then inputs.nixos-shell-virtiofs
+    else inputs.nixos-shell;
 in
 {
   imports = [
-    inputs.nixos-shell.nixosModules.nixos-shell
+    nixosShellInput.nixosModules.nixos-shell
   ];
 
-  assertions = [
-    {
-      assertion = !nixpkgsNeedsVirtiofsNixosShell;
-      message = ''
-        The primary `nixpkgs` is now on release ${lib.trivial.release}, which
-        provides virtiofs `virtualisation.sharedDirectories`. The `nixos-shell`
-        input is still pinned to the 9p release (2.2.0) in flake.nix. Switch it
-        back to `github:Mic92/nixos-shell` (no tag) and remove this guard.
-      '';
-    }
-  ];
+  # No assertion is needed for the pin pairing: `nixosShellInput` above selects
+  # the 2.2.0 module for every guest below 26.11 and the 2.3.0 module for every
+  # guest at or above it, so the virtiofs-only options are never referenced by a
+  # tree that lacks them. flake.nix pins both inputs.
 
   nixos-shell.mounts = {
     mountHome = false;
