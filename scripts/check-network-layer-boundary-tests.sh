@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # GAMP-ID: FS-173-HDS-010-SDS-010
+# GAMP-ID: FS-465-HDS-010-SDS-010
 # GAMP-SCOPE: cross-repository presence gate; not validation evidence
 #
 # FS-173 Layer Boundary Contract: every layer in the network-* chain states one
@@ -39,7 +40,11 @@ for document in \
   GAMP/SMS/FS-173-HDS-010-SDS-010-SMS-040.md \
   GAMP/SMS/FS-173-HDS-010-SDS-010-SMS-050.md \
   GAMP/SMS/FS-173-HDS-010-SDS-010-SMS-060.md \
-  GAMP/SMS/FS-173-HDS-010-SDS-010-SMS-070.md
+  GAMP/SMS/FS-173-HDS-010-SDS-010-SMS-070.md \
+  GAMP/HDS/FS-465-HDS-010.md \
+  GAMP/SDS/FS-465-HDS-010-SDS-010.md \
+  GAMP/SMS/FS-465-HDS-010-SDS-010-SMS-010.md \
+  GAMP/SMS/FS-465-HDS-010-SDS-010-SMS-020.md
 do
   [[ -f "${controlled}/${document}" ]] || fail "${controlled}/${document} is missing; the boundary has no specification"
 done
@@ -95,6 +100,10 @@ do
 done
 check_case network-labs FS-173-HDS-010-SDS-010-SMS-070
 
+# FS-465: the overlay transport contract applies to every selected technology.
+check_case network-control-plane-model FS-465-HDS-010-SDS-010-SMS-010
+check_case network-renderer-nixos FS-465-HDS-010-SDS-010-SMS-020
+
 if ((failures > 0)); then
   printf 'FAIL FS-173-HDS-010-SDS-010: %s missing or incomplete boundary case(s) under %s\n' \
     "${failures}" "${workspace}" >&2
@@ -102,4 +111,6 @@ if ((failures > 0)); then
 fi
 
 printf 'PASS FS-173-HDS-010-SDS-010: every layer declares its boundary and carries one focused case under %s\n' \
+  "${workspace}"
+printf 'PASS FS-465-HDS-010-SDS-010: the overlay transport contract carries its focused cases under %s\n' \
   "${workspace}"

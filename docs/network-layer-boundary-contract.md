@@ -69,3 +69,20 @@ NETWORK_WORKSPACE_ROOT=~/github bash scripts/check-network-layer-boundary-tests.
 Each case is executed by its own repository's runner
 (`tests/run-one.sh <case>`), which is the same entrypoint that repository's CI
 matrix uses.
+
+## Overlay transport technology independence (FS-465)
+
+FS-465 applies one overlay transport contract to every selected overlay
+technology, and its MTU clause requires the source access space to advertise the
+path's effective MTU through the IPv4 DHCP interface-MTU option and the IPv6
+Router Advertisement AdvLinkMTU option. The control-plane resolver and the
+renderer advertisement consumers each carry a focused case:
+
+| Repository | Focused case | Direction |
+| --- | --- | --- |
+| `network-control-plane-model` | `tests/FS-465-HDS-010-SDS-010-SMS-010.sh` | per-technology MTU source, technology-named contract, ambiguity diagnostic, no default |
+| `network-renderer-nixos` | `tests/FS-465-HDS-010-SDS-010-SMS-020.sh` | both advertisement surfaces for `wireguard` and `nebula`, unnamed-source rejection, no default, diagnostic warning |
+
+The Nebula overlay models its tun MTU but not yet a source-prefix selector
+equivalent to a provider contract's source CIDRs; that gap is recorded in the
+service module specification rather than filled with a default.
