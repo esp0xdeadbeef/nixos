@@ -195,9 +195,83 @@ def add_ip_candidate(secret_ips: set[ipaddress._BaseAddress], value: str) -> Non
             secret_ips.add(address)
 
 
+def denylist_from_plaintext(
+    plaintext: str,
+    patterns: set[str],
+    secret_ips: set[ipaddress._BaseAddress],
+) -> None:
+    """Fold one decrypted SOPS document into the denylist.
+
+    This is the only part of the gate that needs plaintext, so it is per-file:
+    whether the push can proceed depends on how many privacy sources decrypt,
+    not on a single all-or-nothing run.
+    """
+    for line in plaintext.splitlines():
+        assignment = ASSIGNMENT_RE.match(line)
+        if assignment is None:
+            continue
+        key, value = assignment.groups()
+        value = value.strip().strip("'\"").strip()
+        if not value or value in {"|", ">", "{}", "[]"}:
+            continue
+
+        add_ip_candidate(secret_ips, value)
+        if IDENTITY_KEY_RE.search(key):
+            add_pattern(patterns, value, split_words=True)
+            for domain in DOMAIN_RE.findall(value):
+                add_pattern(patterns, domain)
+            for localpart, domain in EMAIL_RE.findall(value):
+                add_pattern(patterns, localpart)
+                add_pattern(patterns, domain)
+                add_pattern(patterns, f"{localpart}@{domain}")
+        if SECRET_KEY_RE.search(key):
+            add_pattern(patterns, value)
+
+
 def derive_private_denylist(
     repo: Path,
-) -> tuple[set[str], set[ipaddress._BaseAddress]]:
+) -> tuple[set[str], set[ipaddress._BaseAddress], list[str], list[str]]:
+    """Build the denylist from the privacy sources this host can decrypt.
+
+    A host can only decrypt the SOPS files it is a recipient of -- that is the
+    point of SOPS, and this repository deliberately spreads mail and router
+    identity across disjoint recipient sets. Treating an unreadable source as
+    "the scan could not complete" therefore made the push impossible from any
+    host that is not a recipient, so the values it would contribute were never
+    checkable, and the guard became something to work around.
+
+    Batch by readability instead: decrypt every privacy source, build the
+    denylist from those that opened, and only *refuse* when the gate learned
+    nothing -- ``patterns`` empty or every source unreadable. Partially
+    readable sources are a weaker but real check, and the push reports the
+    unreadable set so it stays visible that the scan was incomplete.
+    """
+    patterns: set[str] = set()
+    secret_ips: set[ipaddress._BaseAddress] = set()
+    readable: list[str] = []
+    unreadable: list[str] = []
+
+    for relative_path in privacy_sources_to_scan(repo):
+        decrypted = run(["sops", "decrypt", relative_path], cwd=repo)
+        if decrypted.returncode != 0:
+            unreadable.append(relative_path)
+            continue
+        readable.append(relative_path)
+        denylist_from_plaintext(
+            decrypted.stdout.decode("utf-8", errors="ignore"), patterns, secret_ips
+        )
+
+    if not readable:
+        raise PrivacyCheckError(
+            "no SOPS privacy source could be decrypted by this host"
+        )
+
+    if not patterns:
+        raise PrivacyCheckError("the private denylist is empty")
+    return patterns, secret_ips, readable, unreadable
+
+
+def privacy_sources_to_scan(repo: Path) -> list[str]:
     tracked = git(repo, "ls-files", "-z", "--", "secrets").decode(
         "utf-8", errors="surrogateescape"
     )
@@ -221,9 +295,6 @@ def derive_private_denylist(
     if not sops_files:
         raise PrivacyCheckError("no tracked SOPS files were found")
 
-    patterns: set[str] = set()
-    secret_ips: set[ipaddress._BaseAddress] = set()
-
     for relative_path in sops_files:
         status = run(["sops", "filestatus", relative_path], cwd=repo)
         if status.returncode != 0:
@@ -238,37 +309,7 @@ def derive_private_denylist(
     privacy_sources = [path for path in sops_files if is_privacy_source(path)]
     if not privacy_sources:
         raise PrivacyCheckError("no SOPS privacy sources were found")
-
-    for relative_path in privacy_sources:
-        decrypted = run(["sops", "decrypt", relative_path], cwd=repo)
-        if decrypted.returncode != 0:
-            raise PrivacyCheckError(f"SOPS privacy-source decryption failed: {relative_path}")
-        plaintext = decrypted.stdout.decode("utf-8", errors="ignore")
-
-        for line in plaintext.splitlines():
-            assignment = ASSIGNMENT_RE.match(line)
-            if assignment is None:
-                continue
-            key, value = assignment.groups()
-            value = value.strip().strip("'\"").strip()
-            if not value or value in {"|", ">", "{}", "[]"}:
-                continue
-
-            add_ip_candidate(secret_ips, value)
-            if IDENTITY_KEY_RE.search(key):
-                add_pattern(patterns, value, split_words=True)
-                for domain in DOMAIN_RE.findall(value):
-                    add_pattern(patterns, domain)
-                for localpart, domain in EMAIL_RE.findall(value):
-                    add_pattern(patterns, localpart)
-                    add_pattern(patterns, domain)
-                    add_pattern(patterns, f"{localpart}@{domain}")
-            if SECRET_KEY_RE.search(key):
-                add_pattern(patterns, value)
-
-    if not patterns:
-        raise PrivacyCheckError("the private denylist is empty")
-    return patterns, secret_ips
+    return privacy_sources
 
 
 def line_number(text: str, offset: int) -> int:
@@ -548,7 +589,9 @@ def main() -> int:
             public_ipv6_network = ipaddress.ip_network(f"{public_ipv6}/64", strict=False)
         except Exception:
             public_ipv6_network = None
-        patterns, secret_ips = derive_private_denylist(repo)
+        patterns, secret_ips, readable_sources, unreadable_sources = (
+            derive_private_denylist(repo)
+        )
         commits = commits_to_scan(repo, updates)
 
         findings: set[tuple[str, int, str]] = set()
@@ -619,7 +662,22 @@ def main() -> int:
                 print("  additional findings omitted", file=sys.stderr)
             return 1
 
-        print("pre-push privacy scan passed (case-insensitive; values redacted)")
+        # Coverage is stated, never implied: a scan built from 61 of 65 sources
+        # is materially weaker than one built from all of them, and the push
+        # must not read as if the unreadable set had been checked.
+        coverage = f"{len(readable_sources)}/{len(readable_sources) + len(unreadable_sources)}"
+        print(
+            f"pre-push privacy scan passed (case-insensitive; values redacted; "
+            f"sources {coverage})"
+        )
+        if unreadable_sources:
+            print(
+                "pre-push privacy scan: this host is not a recipient of these "
+                "privacy sources, their values were NOT scanned:",
+                file=sys.stderr,
+            )
+            for path in unreadable_sources:
+                print(f"  {path}", file=sys.stderr)
         return 0
     except PrivacyCheckError as error:
         print(f"pre-push privacy scan could not complete: {error}", file=sys.stderr)
