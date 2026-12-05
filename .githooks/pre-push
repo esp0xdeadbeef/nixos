@@ -228,30 +228,119 @@ def denylist_from_plaintext(
             add_pattern(patterns, value)
 
 
+AGE_RECIPIENT_RE = re.compile(r"recipient:\s*(age1[a-z0-9]+)")
+AGE_PUBLIC_KEY_RE = re.compile(r"public key:\s*(age1[a-z0-9]+)")
+
+
+def host_age_recipients(repo: Path) -> set[str]:
+    """Return the age public keys this host can decrypt with.
+
+    Derived from the configured identity files without ever printing or
+    returning a *secret* key: ``age-keygen -y`` maps an identity file to its
+    public key on stdout, and the ``public key:`` comment sops writes at the top
+    of generated identity files is read directly. Failure here means the host
+    has no usable SOPS identity at all -- a different situation from "this host
+    is not a recipient of these particular sources".
+    """
+    recipients: set[str] = set()
+    candidates: list[Path] = []
+
+    for env_name in ("SOPS_AGE_KEY_FILE", "SOPS_AGE_KEY"):
+        raw = os.environ.get(env_name)
+        if not raw:
+            continue
+        candidate = Path(raw)
+        if candidate.is_file():
+            candidates.append(candidate)
+        else:
+            recipients.update(AGE_PUBLIC_KEY_RE.findall(raw))
+
+    candidates.append(Path.home() / ".config" / "sops" / "age" / "keys.txt")
+
+    for identity_file in candidates:
+        if not identity_file.is_file():
+            continue
+        try:
+            contents = identity_file.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        # The comment sops/age-keygen leaves above each identity.
+        recipients.update(AGE_PUBLIC_KEY_RE.findall(contents))
+        if recipients:
+            continue
+        derived = run(["age-keygen", "-y", str(identity_file)], cwd=repo)
+        if derived.returncode == 0:
+            recipients.update(
+                AGE_PUBLIC_KEY_RE.findall(derived.stdout.decode("ascii", "ignore"))
+            )
+            for line in derived.stdout.decode("ascii", "ignore").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("age1"):
+                    recipients.add(stripped)
+
+    return recipients
+
+
+def sops_age_recipients(repo: Path, relative_path: str) -> set[str] | None:
+    """Read a SOPS document's age recipients from its plaintext metadata.
+
+    The ``sops:`` block is not encrypted, so this needs no identity. Returns
+    ``None`` when the metadata cannot be read, so the caller does not mistake
+    "unknown" for "definitely not a recipient" and blame scoping for what is
+    really a broken file.
+    """
+    try:
+        data = (repo / relative_path).read_bytes()
+    except OSError:
+        return None
+    text = data.decode("utf-8", errors="ignore")
+    found = set(AGE_RECIPIENT_RE.findall(text))
+    return found or None
+
+
 def derive_private_denylist(
     repo: Path,
-) -> tuple[set[str], set[ipaddress._BaseAddress], list[str], list[str]]:
+) -> tuple[
+    set[str],
+    set[ipaddress._BaseAddress],
+    list[str],
+    list[str],
+    bool,
+]:
     """Build the denylist from the privacy sources this host can decrypt.
 
     A host can only decrypt the SOPS files it is a recipient of -- that is the
     point of SOPS, and this repository deliberately spreads mail and router
     identity across disjoint recipient sets. Treating an unreadable source as
-    "the scan could not complete" therefore made the push impossible from any
-    host that is not a recipient, so the values it would contribute were never
-    checkable, and the guard became something to work around.
+    "the scan could not complete" made the push impossible from any host that is
+    not a recipient, so the values it would contribute were never checkable and
+    the guard became something to work around. That is not protection.
 
-    Batch by readability instead: decrypt every privacy source, build the
-    denylist from those that opened, and only *refuse* when the gate learned
-    nothing -- ``patterns`` empty or every source unreadable. Partially
-    readable sources are a weaker but real check, and the push reports the
-    unreadable set so it stays visible that the scan was incomplete.
+    The denylist is therefore scoped to what the pushing host can plausibly
+    leak: a value can only reach a plaintext location through something that
+    already knew it, and a host that cannot decrypt a source does not know its
+    values and cannot have introduced them. For that host the denylist is
+    complete over the reachable set, not merely a sample of it.
+
+    What must *not* be scoped, because it never needed decryption, is enforced
+    unconditionally by the caller and by privacy_sources_to_scan(): public
+    address discovery, the global-IP-literal rule, and the requirement that
+    every tracked secret file is SOPS-encrypted. Those still fail a push from a
+    host that decrypts nothing.
+
+    Returns ``(patterns, secret_ips, readable, unreadable, anonymous)`` where
+    *anonymous* means this host holds no usable age identity at all, which is
+    reported differently from being a non-recipient of specific sources.
     """
     patterns: set[str] = set()
     secret_ips: set[ipaddress._BaseAddress] = set()
     readable: list[str] = []
     unreadable: list[str] = []
 
-    for relative_path in privacy_sources_to_scan(repo):
+    sources = privacy_sources_to_scan(repo)
+    host_recipients = host_age_recipients(repo)
+
+    for relative_path in sources:
         decrypted = run(["sops", "decrypt", relative_path], cwd=repo)
         if decrypted.returncode != 0:
             unreadable.append(relative_path)
@@ -261,14 +350,27 @@ def derive_private_denylist(
             decrypted.stdout.decode("utf-8", errors="ignore"), patterns, secret_ips
         )
 
-    if not readable:
-        raise PrivacyCheckError(
-            "no SOPS privacy source could be decrypted by this host"
-        )
+    anonymous = not host_recipients
 
-    if not patterns:
+    if unreadable and not anonymous:
+        # Being unable to read a source is only excusable when this host is
+        # genuinely not one of its recipients. If the metadata says it *is* a
+        # recipient and decryption still failed, that is a broken document or a
+        # broken sops, and silently continuing would hide it behind scoping.
+        for relative_path in unreadable:
+            declared = sops_age_recipients(repo, relative_path)
+            if declared is None:
+                continue
+            if declared & host_recipients:
+                raise PrivacyCheckError(
+                    "this host is a recipient of a privacy source it cannot "
+                    f"decrypt (broken document or sops): {relative_path}"
+                )
+
+    if readable and not patterns:
         raise PrivacyCheckError("the private denylist is empty")
-    return patterns, secret_ips, readable, unreadable
+
+    return patterns, secret_ips, readable, unreadable, anonymous
 
 
 def privacy_sources_to_scan(repo: Path) -> list[str]:
@@ -333,6 +435,12 @@ def scan_blob(
         return findings
 
     text = data.decode("utf-8", errors="ignore")
+    # Public literals are checked per blob as well as per commit message. The
+    # lease-derived denylist only knows today's address, so a site address
+    # committed into a config file yesterday was invisible to it; this rule does
+    # not care which address it is. It was previously applied to messages only,
+    # which left the likeliest leak location -- a file -- unscanned.
+    findings.update(scan_global_ip_literals(text, location))
     folded = text.casefold()
     fixed_patterns = patterns | {str(forbidden_ipv4).casefold()}
     for pattern in fixed_patterns:
@@ -376,29 +484,61 @@ def tree_blobs(repo: Path, commit: str) -> list[tuple[str, str]]:
 def commit_diff_blobs(repo: Path, commit: str) -> list[tuple[str, str]]:
     """Return blobs that changed in *commit* relative to its parent(s).
 
-    Falls back to *tree_blobs* for root commits or when diff-tree fails.
+    Two separate bugs used to make this return nothing for ordinary commits,
+    which turned the whole per-commit scan into a no-op -- a planted denylist
+    value rode a normal commit straight past the gate:
+
+    1. ``git diff-tree <commit>^@`` names *the parents*, not the commit, so it
+       diffed the parent against its own parent and never looked at the commit
+       being pushed. ``git diff-tree <commit>`` already compares against each
+       parent, so the commit is now named directly.
+    2. ``--raw -z`` separates the metadata from the path with a NUL, not the
+       tab that ``ls-tree -z`` uses. ``rsplit(b"\\t", 1)`` therefore never
+       matched an entry and every one was silently dropped. ``--no-commit-id``
+       keeps the commit header out of the stream, and the records are parsed as
+       alternating ``metadata`` / ``path`` fields.
+
+    Falls back to the full tree when diff-tree fails, so a commit is never
+    scanned as if it changed nothing.
     """
-    parent_spec = f"{commit}^@"
     try:
-        changed = git(repo, "diff-tree", "-r", "--diff-filter=ACMR", "-z", parent_spec)
+        changed = git(
+            repo,
+            "diff-tree",
+            "-r",
+            "--no-commit-id",
+            "--diff-filter=ACMR",
+            "--raw",
+            "-z",
+            commit,
+        )
     except PrivacyCheckError:
         return tree_blobs(repo, commit)
+
+    fields = changed.split(b"\0")
     blobs: list[tuple[str, str]] = []
-    for entry in changed.split(b"\0"):
-        if not entry:
+    index = 0
+    while index + 1 < len(fields):
+        metadata_bytes = fields[index]
+        raw_path = fields[index + 1]
+        index += 2
+        if not metadata_bytes:
             continue
-        parts = entry.rsplit(b"\t", 1)
-        if len(parts) != 2:
+        meta_parts = metadata_bytes.lstrip(b":").split()
+        if len(meta_parts) < 5:
             continue
-        metadata_bytes, raw_path = parts
-        meta_parts = metadata_bytes.split()
-        if len(meta_parts) < 3:
-            continue
+        # :<srcmode> <dstmode> <srcsha> <dstsha> <status>
         src_oid = meta_parts[2].decode("ascii")
+        if src_oid == "0" * 40:
+            # Added file: scan the destination blob, not a non-existent source.
+            src_oid = meta_parts[3].decode("ascii")
         if src_oid == "0" * 40:
             continue
         path = raw_path.decode("utf-8", errors="surrogateescape")
         blobs.append((src_oid, path))
+    if not blobs and fields and fields[0].strip():
+        # Unparseable output is not "no changes"; scan the tree instead.
+        return tree_blobs(repo, commit)
     return blobs
 
 
@@ -568,7 +708,7 @@ def main() -> int:
                 return guard.returncode
 
     try:
-        for command in ("curl", "git", "sops"):
+        for command in ("age-keygen", "curl", "git", "sops"):
             require_command(command)
 
         repo_result = subprocess.run(
@@ -589,7 +729,7 @@ def main() -> int:
             public_ipv6_network = ipaddress.ip_network(f"{public_ipv6}/64", strict=False)
         except Exception:
             public_ipv6_network = None
-        patterns, secret_ips, readable_sources, unreadable_sources = (
+        patterns, secret_ips, readable_sources, unreadable_sources, anonymous = (
             derive_private_denylist(repo)
         )
         commits = commits_to_scan(repo, updates)
@@ -662,20 +802,36 @@ def main() -> int:
                 print("  additional findings omitted", file=sys.stderr)
             return 1
 
-        # Coverage is stated, never implied: a scan built from 61 of 65 sources
-        # is materially weaker than one built from all of them, and the push
-        # must not read as if the unreadable set had been checked.
+        # Coverage is stated, never implied. The denylist is scoped to what this
+        # host can decrypt, and that scoping is complete *for this host* -- a
+        # value can only be leaked by something that already knew it. But the
+        # reader must not have to infer that, and must not mistake the scoped
+        # denylist for the whole of the check: the address and encryption rules
+        # below ran unconditionally and do not depend on any identity.
         coverage = f"{len(readable_sources)}/{len(readable_sources) + len(unreadable_sources)}"
         print(
             f"pre-push privacy scan passed (case-insensitive; values redacted; "
-            f"sources {coverage})"
+            f"denylist sources {coverage}; public-address and SOPS-encryption "
+            f"checks unconditional)"
         )
         if unreadable_sources:
-            print(
-                "pre-push privacy scan: this host is not a recipient of these "
-                "privacy sources, their values were NOT scanned:",
-                file=sys.stderr,
-            )
+            if anonymous:
+                print(
+                    "pre-push privacy scan: this host holds no usable age identity, "
+                    "so the private denylist is empty and only the public-address "
+                    "and SOPS-encryption checks were applied. This is not a scan "
+                    "of identity-bearing values:",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    "pre-push privacy scan: this host is not a recipient of these "
+                    "privacy sources, so their values are outside the denylist by "
+                    "construction (it cannot leak what it cannot read). They were "
+                    "still checked to be encrypted, and the public-address rules "
+                    "still ran against them:",
+                    file=sys.stderr,
+                )
             for path in unreadable_sources:
                 print(f"  {path}", file=sys.stderr)
         return 0

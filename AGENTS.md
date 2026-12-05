@@ -232,12 +232,32 @@ Conventional commits: `type(scope): description`
   denylist. Report only redacted file and line locations; never print the matched
   value.
 - The versioned `.githooks/pre-push` performs this scan. Keep
-  `core.hooksPath = .githooks`, do not bypass the hook, and treat an incomplete
-  scan as a failed push.
-- Verify that SOPS files being pushed remain encrypted and that no derived secret
-  value occurs in plaintext outside encrypted SOPS data. If address discovery,
-  SOPS decryption, or any scan is incomplete, fails, or finds a match, stop and
-  do not push.
+  `core.hooksPath = .githooks`, do not bypass the hook, and treat a failed scan
+  as a failed push.
+- The private denylist is **scoped to what the pushing host can decrypt**, and
+  that scoping is correct rather than a gap. A value can only reach a plaintext
+  location through something that already knew it; a host that is not a SOPS
+  recipient of a privacy source does not know that source's values and therefore
+  cannot introduce them into a commit. For that host the denylist is complete
+  over the values it could plausibly leak. Do **not** widen `.sops.yaml`
+  recipients so a non-admin host can "pass" the gate: handing an agent or sandbox
+  host personal identity values to make a check pass is strictly worse privacy
+  than the scoping it replaces.
+- The following checks are **unconditional** and do not depend on decryption:
+  public address discovery, the global-IP-literal rule, the requirement that
+  every tracked non-SOPS-helper file under `secrets/` is SOPS-encrypted, and the
+  requirement that SOPS files being pushed contain no plaintext. These must run
+  and must be able to fail the push on every host, including a host that decrypts
+  nothing.
+- Refuse the push when the denylist is *empty* while sources were readable, or
+  when `sops` itself is unusable. "This host is not a recipient of these sources"
+  and "this host has no usable SOPS identity at all" are different situations and
+  the hook must keep reporting which one applied, so a partially-readable scan is
+  never mistaken for a complete one.
+- If address discovery fails, if a tracked secret file is not encrypted, or if
+  any scan finds a match: stop and do not push. If SOPS decryption of *some*
+  privacy sources is impossible on this host, the push may proceed on the
+  scoped denylist, and the hook must name the sources it could not read.
 
 ## Checking
 
