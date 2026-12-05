@@ -180,6 +180,23 @@
 
       programs.zsh.enable = true;
       home.stateVersion = "26.05";
+
+      # The eval watcher rebases this host's checkout (`git pull --rebase
+      # --autostash origin main`), so a local commit that has not been pushed
+      # must be re-created by git. Without a committer identity that commit
+      # fails -- "Committer identity unknown" -- and git leaves CHERRY_PICK_HEAD
+      # plus staged changes behind, which then makes every later pull die with
+      # "You have not concluded your cherry-pick". Own the identity here, the
+      # same way home-manager/l-esp does, so it survives a rebuild and is not
+      # left to whichever script happened to pass `-c user.name`.
+      programs.git = {
+        enable = true;
+        signing.format = null;
+        settings.user = {
+          name = "esp0xdeadbeef";
+          email = "esp0xdeadbeef@gmail.com";
+        };
+      };
     };
   };
 
