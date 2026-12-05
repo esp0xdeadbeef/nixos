@@ -84,8 +84,17 @@ in
 
             for unit in \
               "$out/lib/systemd/system/libvirtd.service" \
-              "$out/lib/systemd/system/virtsecretd.service"
+              "$out/lib/systemd/system/virtsecretd.service" \
+              "$out/lib/systemd/system/libvirtd.service.d/10-secret.conf" \
+              "$out/lib/systemd/system/virtsecretd.service.d/10-secret.conf"
             do
+              # 26.11 moved both lines out of the unit files and into the
+              # `10-secret.conf` drop-in, so patching only the units left the
+              # drop-in's `%d` credential reference in place. systemd then failed
+              # the unit with "Failed to set up credentials: Invalid argument"
+              # (status=243/CREDENTIALS) -- measured on l-envil, 2026-12-04.
+              # Skip drop-ins a given release does not ship.
+              [ -f "$unit" ] || continue
               # --replace-warn, not --replace-fail: the overlay is evaluated
               # against two libvirt bases at once, and only one of them still
               # carries the regression.
