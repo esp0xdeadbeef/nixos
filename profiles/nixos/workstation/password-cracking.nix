@@ -17,6 +17,17 @@
 
 let
   cudaCapabilities = config.nixpkgs.config.cudaCapabilities or [ ];
+
+  # CUDA 13 dropped Pascal (compute capability 6.x) and its backendStdenv
+  # asserts on those capabilities, so this second instance must not be handed a
+  # pre-Volta capability together with the default 13.x toolkit -- that is an
+  # evaluation error, which takes down the whole host, not just hashcat. Pass
+  # the capability only to a toolkit that supports it, and fall back to the 12.x
+  # line (still shipped in 26.11) when the host asked for Pascal.
+  pascalCudaCapabilities = [ "3.5" "5.0" "6.0" "6.1" "6.2" "7.0" ];
+  needsLegacyCuda =
+    (lib.intersectLists cudaCapabilities pascalCudaCapabilities) != [ ];
+
   pkgsCuda = import pkgs.path {
     system = pkgs.stdenv.hostPlatform.system;
     config =
@@ -24,10 +35,18 @@ let
         allowUnfree = true;
         cudaSupport = true;
       }
-      // lib.optionalAttrs (cudaCapabilities != [ ]) {
+      // lib.optionalAttrs (cudaCapabilities != [ ] && !needsLegacyCuda) {
         inherit cudaCapabilities;
         cudaForwardCompat = config.nixpkgs.config.cudaForwardCompat or false;
       };
+    overlays = [
+      # `pkgs.path` is a fresh instantiation without the flake's overlays, so
+      # the host's `cudaPackages` override does not reach it.
+      (final: prev: {
+        cudaPackages =
+          if needsLegacyCuda then final.cudaPackages_12 else prev.cudaPackages;
+      })
+    ];
   };
 in
 {

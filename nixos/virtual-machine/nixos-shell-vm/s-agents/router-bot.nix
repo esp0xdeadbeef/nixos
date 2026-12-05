@@ -108,4 +108,33 @@
       Persistent = true;
     };
   };
+
+  # Always-on NixOS eval watcher. It does not use an LLM to evaluate; it runs
+  # the host eval loop and hands every checkout/eval error to one fixer agent.
+  systemd.services.router-nixos-eval-watch = {
+    description = "NixOS eval watcher and fixer";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "simple";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+        "ROUTER_AGENT_TIMEOUT=86400"
+        "ROUTER_THINKING=max"
+        "ROUTER_EVAL_HOSTS=s-tau s-gamma l-envil l-esp s-sigma s-nodus"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      Restart = "always";
+      RestartSec = 30;
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-nixos-eval-watch.sh";
+    };
+  };
 }

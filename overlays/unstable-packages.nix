@@ -60,8 +60,36 @@ let
   # So: a host that sets `cudaCapabilities` should also set
   # `ollamaPinToStable = true` until that upstream build works again.
   pinOllama = prev.config.ollamaPinToStable or false;
+
+  # CUDA 13 dropped Pascal (compute capability 6.x): its backendStdenv asserts
+  # that every requested capability is still supported, so a host asking for
+  # "6.0" fails to evaluate at all on 26.11 --
+  #
+  #   cudaPackages_13_5.backendStdenv has failed assertions:
+  #   - Requested CUDA capabilities which are too old for CUDA 13.5: ["6.0"]
+  #
+  # That is an evaluation error, so it takes the whole configuration with it,
+  # not just the CUDA package. nixpkgs 26.11 still carries the 12.x line, which
+  # supports Pascal. Requesting a pre-Volta capability is the signal: no CUDA 13
+  # build can serve such a GPU, so this is not a preference guess.
+  #
+  # `cudaPackages` is hard-wired to `cudaPackages_13_5` at the top level and
+  # 26.11 removed the old `config.cudaVersion` knob, so a package-set override
+  # is the remaining lever. It must cover `cudaPackages` itself, because the
+  # assertion fires wherever the 13.x stdenv is forced -- ollama is not the only
+  # consumer.
+  pascalCudaCapabilities = [ "3.5" "5.0" "6.0" "6.1" "6.2" "7.0" ];
+  requestedCudaCapabilities = prev.config.cudaCapabilities or [ ];
+  needsLegacyCuda =
+    (prev.lib.intersectLists requestedCudaCapabilities pascalCudaCapabilities) != [ ];
 in
 {
+  cudaPackages =
+    if needsLegacyCuda then
+      final.cudaPackages_12
+    else
+      prev.cudaPackages;
+
   unstable = import inputs.nixpkgs-unstable {
     system = final.stdenv.hostPlatform.system;
     config = {
