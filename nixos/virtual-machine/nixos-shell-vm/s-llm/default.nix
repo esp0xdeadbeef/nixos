@@ -15,7 +15,7 @@ in
   imports = [
     (modulesPath + "/profiles/qemu-guest.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/l-envil-host-config-nixos-shell-vm")
-    inputs.nixos-shell.nixosModules.nixos-shell
+    (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/nixos-shell-select.nix")
     ./gnome.nix
 
   ];

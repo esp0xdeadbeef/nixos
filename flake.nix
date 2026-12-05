@@ -10,11 +10,6 @@
       url = "github:nixos/nixpkgs/nixos-26.11";
     };
 
-    # The 26.11 release channel, selectable per host via `<host>/nixpkgs.nix`.
-    nixpkgs-26-11 = {
-      url = "github:nixos/nixpkgs/nixos-26.11";
-    };
-
     nixos-router-vpn-gateway = {
       url = "github:esp0xdeadbeef/nixos-router-vpn-gateway";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
@@ -303,7 +298,7 @@
 
     # Home manager
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -411,24 +406,18 @@
     # integrated:
     # nix run github:Mic92/nixos-shell -- --flake .#vm
     #
-    # The 9p nixos-shell for guests on nixpkgs 26.05 and older. Upstream migrated
-    # to virtiofs in 2.3.0 (59c2a95), which sets
-    # `virtualisation.sharedDirectories.{writable,cache}`. Those options land in
-    # nixpkgs 26.11: the 26.05 option of the same name is the older 9p shape
-    # (source/target/securityModel), so the 2.3.0 module cannot evaluate against
-    # 26.05. Guests still on 26.05 therefore keep this pin; guests moved to 26.11
-    # use `nixos-shell-virtiofs` below, chosen per guest by
-    # library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix.
-    nixos-shell = {
-      url = "github:Mic92/nixos-shell/2.2.0";
-    };
-
-    # The virtiofs nixos-shell (2.3.0, upstream 59c2a95). Required by any guest on
-    # nixpkgs 26.11 or newer: 2.3.0 sets `virtualisation.sharedDirectories.{writable,cache}`,
-    # which only exist on 26.11+. Kept as a separate input so individual guests can
-    # be trialled on virtiofs without moving every other VM off 9p.
-    # library/10-vms/nixos-shell-vm/1-helpers/vm-storage-persist.nix selects
-    # between this and `nixos-shell` from the guest's own release.
+    # nixos-shell 2.3.0 (upstream 59c2a95) replaced 9p with virtiofs and sets
+    # `virtualisation.sharedDirectories.{writable,cache}`, which only exist on
+    # nixpkgs 26.11+. The 26.05 option of the same name is the older 9p shape
+    # (source/target/securityModel), so only this module evaluates here.
+    #
+    # The 2.2.0 (9p) input is deliberately gone: 2.2.0 defines
+    # `boot.initrd.systemd.enable` (nixos-shell-config.nix), which 26.11
+    # removed, so importing it into any guest of this flake is a hard
+    # evaluation error. Every guest builds from the flake's 26.11 `nixpkgs`.
+    # Guests on an older tree again would need it reintroduced deliberately.
+    # library/10-vms/nixos-shell-vm/1-helpers/nixos-shell-select.nix is the one
+    # place that module is chosen.
     nixos-shell-virtiofs.url = "github:Mic92/nixos-shell/2.3.0";
 
     nixos-shell-vm-manager = {
@@ -505,7 +494,11 @@
       #
       #   <host>/nixpkgs.nix   { nixpkgs = "nixpkgs-unstable"; }
       #
-      # Optional; the default is the flake's release-pinned `nixpkgs`.
+      # Optional; the default is the flake's `nixpkgs` input. Only hosts that
+      # deliberately run a *different* tree need one -- today that is
+      # l-portal-unstable alone. Hosts on the default release need no file: a
+      # per-host `nixpkgs.nix` restating what `inputs.nixpkgs` already is only
+      # creates a second place to keep in sync.
       hostDecl =
         file:
         path:

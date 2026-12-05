@@ -12,7 +12,7 @@ let
 in
 {
   imports = [
-    inputs.nixos-shell.nixosModules.nixos-shell
+    (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/nixos-shell-select.nix")
     profiles.nixos.nix.flake-inputs
     profiles.nixos.nixpkgs.allow-unfree
     profiles.nixos.nixpkgs.local-overlays

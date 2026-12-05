@@ -67,56 +67,66 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    # nixpkgs' option is `nullOr int` where null means "no limit", so this
-    # forwards the host's choice -- but only when it made one. Assigning `null`
-    # unconditionally would be a *definition*, and `profiles.nixos.server.dell-vm-host`
-    # already defines 12 for the Dell servers: "defined both null and not null".
-    boot.loader.systemd-boot.configurationLimit =
-      lib.mkIf (cfg.configurationLimit != null) cfg.configurationLimit;
+  config = lib.mkIf cfg.enable
+    {
+      # nixpkgs' option is `nullOr int` where null means "no limit", so this
+      # forwards the host's choice -- but only when it made one. Assigning `null`
+      # unconditionally would be a *definition*, and `profiles.nixos.server.dell-vm-host`
+      # already defines 12 for the Dell servers: "defined both null and not null".
+      boot.loader.systemd-boot.configurationLimit =
+        lib.mkIf (cfg.configurationLimit != null) cfg.configurationLimit;
 
-    # Guard, not a no-op that merely happens to be false today.
-    #
-    # Lanzaboote only *reads* the systemd-boot loader config (`consoleMode`,
-    # `editor`, `configurationLimit`); it never forces `enable` itself. Nothing
-    # in this tree enables stock systemd-boot, so this currently evaluates to
-    # the option's own `false` default. It is kept so that a future profile
-    # turning systemd-boot on cannot make both builders write the same ESP
-    # paths: stock systemd-boot writes /boot/loader/entries/*.conf and its own
-    # /boot/EFI/systemd/systemd-bootx64.efi, while Lanzaboote writes UKIs to
-    # /boot/EFI/Linux and replaces that binary with its own signed build.
-    #
-    # Plain `false` rather than `mkForce false`: there is no competing
-    # definition to outrank, and a future conflict should surface as an
-    # evaluation error naming both sides instead of being silently overridden
-    # on a bootloader.
-    boot.loader.systemd-boot.enable = false;
+      # Guard, not a no-op that merely happens to be false today.
+      #
+      # Lanzaboote only *reads* the systemd-boot loader config (`consoleMode`,
+      # `editor`, `configurationLimit`); it never forces `enable` itself. Nothing
+      # in this tree enables stock systemd-boot, so this currently evaluates to
+      # the option's own `false` default. It is kept so that a future profile
+      # turning systemd-boot on cannot make both builders write the same ESP
+      # paths: stock systemd-boot writes /boot/loader/entries/*.conf and its own
+      # /boot/EFI/systemd/systemd-bootx64.efi, while Lanzaboote writes UKIs to
+      # /boot/EFI/Linux and replaces that binary with its own signed build.
+      #
+      # Plain `false` rather than `mkForce false`: there is no competing
+      # definition to outrank, and a future conflict should surface as an
+      # evaluation error naming both sides instead of being silently overridden
+      # on a bootloader.
+      boot.loader.systemd-boot.enable = false;
 
-    boot.loader.efi.canTouchEfiVariables = true;
+      boot.loader.efi.canTouchEfiVariables = true;
 
-    boot.lanzaboote = {
-      enable = true;
-      inherit (cfg) pkiBundle;
+      boot.lanzaboote = {
+        enable = true;
+        inherit (cfg) pkiBundle;
 
-      # nixpkgs' Lanzaboote module spells these as submodules -- `{ enable = ...; }`
-      # -- not bare booleans, so the profile's bool cannot be assigned directly.
-      autoGenerateKeys.enable = cfg.autoGenerateKeys;
-    };
+        # nixpkgs' Lanzaboote module spells these as submodules -- `{ enable = ...; }`
+        # -- not bare booleans, so the profile's bool cannot be assigned directly.
+        autoGenerateKeys.enable = cfg.autoGenerateKeys;
+      };
 
-    # The systemd initrd is mandatory from 26.11 on: the scripted implementation
-    # was removed, so `boot.initrd.systemd.enable` became a
-    # `mkRemovedOptionModule` stub whose option object still exists but whose
-    # *definition* is a hard evaluation error. On 26.05 and earlier it must be
-    # set for the systemd initrd to be used at all.
-    #
-    # Gated on `lib.trivial.release` rather than `options ? ...`, because the
-    # stub defeats introspection: `boot.initrd.systemd.enable` is still present
-    # as an option on 26.11, it just cannot be assigned. (Same reasoning as
-    # `profiles/nixos/impermanence/nixos.nix`.)
-    #
-    # This lives here because every Lanzaboote host needs the systemd initrd for
-    # its signed UKIs; hosts must not repeat it, and must not have to rediscover
-    # the 26.11 removal when they move release.
-    boot.initrd.systemd.enable = lib.mkIf (lib.versionOlder lib.trivial.release "26.11") true;
+      # The systemd initrd is mandatory from 26.11 on: the scripted implementation
+      # was removed, so `boot.initrd.systemd.enable` became a
+      # `mkRemovedOptionModule` stub whose option object still exists but whose
+      # *definition* is a hard evaluation error. On 26.05 and earlier it must be
+      # set for the systemd initrd to be used at all.
+      #
+      # Gated on `lib.trivial.release` rather than `options ? ...`, because the
+      # stub defeats introspection: `boot.initrd.systemd.enable` is still present
+      # as an option on 26.11, it just cannot be assigned. (Same reasoning as
+      # `profiles/nixos/impermanence/nixos.nix`.)
+      #
+      # The gate must emit NO definition at all on 26.11, not `mkIf false true`:
+      # `mkRemovedOptionModule` throws on the mere presence of a definition, and a
+      # disabled `mkIf` is still a definition. `mkIf false` used to be tolerated
+      # because the removed-option stub only rejected *eager* values; on 26.11 it
+      # rejects the definition itself, which is why every Lanzaboote host failed
+      # with "Scripted initrd has been removed" until this became `optionalAttrs`.
+      #
+      # This lives here because every Lanzaboote host needs the systemd initrd for
+      # its signed UKIs; hosts must not repeat it, and must not have to rediscover
+      # the 26.11 removal when they move release.
+    }
+  // lib.optionalAttrs (lib.versionOlder lib.trivial.release "26.11") {
+    boot.initrd.systemd.enable = true;
   };
 }

@@ -18,7 +18,11 @@ in
     boot.initrd = {
       kernelModules = [ "virtio_console" ];
       systemd = {
-        enable = true;
+        # `boot.initrd.systemd.enable` was removed in 26.11: the scripted initrd
+        # is gone, so the systemd initrd is unconditional. Assigning it there is
+        # a hard evaluation error (an `mkRemovedOptionModule` stub), not a no-op,
+        # so it is defined only on releases that still have scripted initrd.
+        # The `services.*` options below stay valid on both.
         services.pci-passthrough-ready = {
           description = "Signal that the guest kernel is ready for PCI hotplug";
           wantedBy = [ "initrd.target" ];
@@ -43,6 +47,9 @@ in
           '';
         };
       };
+    }
+    // lib.optionalAttrs (lib.versionOlder lib.trivial.release "26.11") {
+      systemd.enable = true;
     };
 
     virtualisation.qemu.options = lib.mkAfter [

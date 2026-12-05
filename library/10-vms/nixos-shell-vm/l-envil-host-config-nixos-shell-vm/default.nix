@@ -83,8 +83,12 @@
     in
     {
       settings = {
-        # Enable flakes and new 'nix' command
-        experimental-features = "nix-command flakes";
+        # Enable flakes and new 'nix' command. 26.11 types this as a list of
+        # strings and rejects the older string form; the list parses on both.
+        experimental-features = [
+          "nix-command"
+          "flakes"
+        ];
         # Opinionated: disable global registry
         flake-registry = "";
         # Workaround for https://github.com/NixOS/nix/issues/9574
