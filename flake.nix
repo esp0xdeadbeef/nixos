@@ -7,7 +7,7 @@
     };
 
     nixpkgs = {
-      url = "github:nixos/nixpkgs/nixos-26.05";
+      url = "github:nixos/nixpkgs/nixos-26.11";
     };
 
     # The 26.11 release channel, selectable per host via `<host>/nixpkgs.nix`.
@@ -26,7 +26,7 @@
     # tracks this repository rather than a removed upstream capture.
 
     nixos-mailserver = {
-      url = "gitlab:simple-nixos-mailserver/nixos-mailserver/nixos-26.05";
+      url = "gitlab:simple-nixos-mailserver/nixos-mailserver/nixos-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
