@@ -18,7 +18,11 @@
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
         "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
         "ROUTER_MAX_ATTEMPTS=1"
-        "ROUTER_CI_TIMEOUT=3600"
+        # Measured, not guessed: network-control-plane-model run 47498162281 took
+        # 1h59m from created to updated on a cold cache, so the previous 3600s
+        # gave up while CI was still running and recorded a green commit as a
+        # failed repair. Three hours covers that suite plus queue time.
+        "ROUTER_CI_TIMEOUT=10800"
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
