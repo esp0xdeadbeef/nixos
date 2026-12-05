@@ -22,7 +22,7 @@
 #
 # WHICH trunk those VLANs come off is realization data, not a constant: prod
 # terminates the access VLANs off `br-cobalt-lan` (fed by the router VM's vhost
-# tap), while the container shapes (router-new-test) hand the physical trunk
+# tap), while the container shapes (cobalt-router-new) hand the physical trunk
 # jack `mxl_lan0` to `br-lan-trunk` instead (prod-network inventory
 # `uplinks.trunk.bridge`) and leave `br-cobalt-lan` with no member at all.
 # Building the AP VLAN children on `br-cobalt-lan` there yields NO-CARRIER
@@ -422,7 +422,7 @@ in
     #
     # This unit exists to connect the AP planes to the *router trial's*
     # containers (`access-clients`, `access-clients-vpn`, `access-mgmt`). Those
-    # containers are defined by `router-new-test.nix`'s specialisation, NOT by
+    # containers are defined by `cobalt-router-new.nix`'s specialisation, NOT by
     # this host module -- but a specialisation is `base // delta`, so anything
     # written here also lands on the PROD boot. That is how a prod boot came to
     # start (and fail) router containers: the test path was leaking into prod.

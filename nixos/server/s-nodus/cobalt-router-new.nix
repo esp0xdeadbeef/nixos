@@ -81,7 +81,7 @@
 # RESOLVED (render side): with the CPM fix pinned (46cffa4) the cobalt trial
 # render EVALUATES. Proof on .16 and on .18: the derivation for the candidate is
 # produced instead of an FS-270 abort
-#   /nix/store/zigf1zb96n1727dmaraz4swfix1qjv67-nixos-system-s-nodus-router-new-test-...drv
+#   /nix/store/zigf1zb96n1727dmaraz4swfix1qjv67-nixos-system-s-nodus-cobalt-router-new-...drv
 # where before the same command failed with
 #   error: FS-270-HDS-010-SDS-010-SMS-020: route selector lacks its exact CPM
 #          policy-table reachability route
@@ -118,7 +118,7 @@
 # the trial with the guard marker set (the marker freeze was fixed in 08e6e50f),
 # then probe the SAT rows.
 #
-# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only (GRUB -> "router-new-test"), so a
+# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only# Selecting it happens at boot time only (GRUB -> "cobalt-router-new"), so a
 # reboot always returns to the production shape. That is what makes the trial
 # self-healing: whatever goes wrong -- no forwarding, no lease, a wedged guest
 # the host cannot even reach -- the reboot restores production without anyone
@@ -156,9 +156,9 @@
 { config, lib, pkgs, inputs, relativeRepo, ... }:
 
 let
-  cfg = config.local.routerNewTest;
+  cfg = config.local.cobaltRouterNew;
 
-  stateDir = "/persist/router-new-test";
+  stateDir = "/persist/cobalt-router-new";
   logFile = "${stateDir}/host-state.log";
   rebootMarker = "${stateDir}/rebooted-at";
   startedAt = "${stateDir}/started-at";
@@ -230,7 +230,7 @@ let
   '';
 in
 {
-  options.local.routerNewTest = {
+  options.local.cobaltRouterNew = {
     windowSeconds = lib.mkOption {
       type = lib.types.int;
       default = 10 * 60;
@@ -269,8 +269,8 @@ in
     # Production boots clear the loop-guard marker. Without this the marker
     # written before a trial's reboot would survive forever and permanently
     # disarm the deadline for every later trial.
-    systemd.services.router-new-test-clear-marker = {
-      description = "Clear the router-new-test reboot guard after a production boot";
+    systemd.services.cobalt-router-new-clear-marker = {
+      description = "Clear the cobalt-router-new reboot guard after a production boot";
       wantedBy = [ "multi-user.target" ];
       before = [ "${prodInstance}-vm.service" ];
       serviceConfig = {
@@ -289,7 +289,7 @@ in
         cur=$(readlink -f /run/current-system)
         marker=${rebootMarker}
         case "$cur" in
-          *router-new-test*)
+          *cobalt-router-new*)
             # Inside the trial this unit must do NOTHING: it used to delete the
             # guard marker unconditionally, which un-froze the deadline and let
             # the guard end a trial that was deliberately kept open for probing
@@ -300,7 +300,7 @@ in
           *)
             echo "$cur" >${baseGeneration}
             if [ -e "$marker" ]; then
-              echo "clearing router-new-test reboot marker from $(cat "$marker" 2>/dev/null || echo unknown)"
+              echo "clearing cobalt-router-new reboot marker from $(cat "$marker" 2>/dev/null || echo unknown)"
               rm -f "$marker"
             fi
             ;;
@@ -308,8 +308,8 @@ in
       '';
     };
 
-    specialisation.router-new-test.configuration = {
-      system.nixos.tags = [ "router-new-test" ];
+    specialisation.cobalt-router-new.configuration = {
+      system.nixos.tags = [ "cobalt-router-new" ];
 
       # No QEMU envelope for this trial: the candidate is realized as NixOS
       # containers on this host, so no VM may start.
@@ -516,7 +516,7 @@ in
       containers = lib.mkMerge [
         {
           core.bindMounts."/run/secrets/cobalt-wan-mac" = {
-            hostPath = config.specialisation.router-new-test.configuration.sops.secrets."cobalt-wan-mac".path;
+            hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-wan-mac".path;
             isReadOnly = true;
           };
         }
@@ -526,7 +526,7 @@ in
               (id: {
                 name = "/run/secrets/devices/${id}";
                 value = {
-                  hostPath = config.specialisation.router-new-test.configuration.sops.secrets."cobalt-device-${id}".path;
+                  hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-device-${id}".path;
                   isReadOnly = true;
                 };
               })
@@ -705,8 +705,8 @@ in
       # two images, so starting the candidate stops prod.
 
 
-      systemd.services.router-new-test-banner = {
-        description = "Announce the router-new-test trial";
+      systemd.services.cobalt-router-new-banner = {
+        description = "Announce the cobalt-router-new trial";
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           Type = "oneshot";
@@ -731,7 +731,7 @@ in
       # Record whether the candidate ever came up. A trial that produced no
       # traffic is only diagnosable if the log says whether the guest was ever
       # healthy, so this is sampled rather than only logged at the end.
-      systemd.services.router-new-test-verify = {
+      systemd.services.cobalt-router-new-verify = {
         description = "Record candidate router health during the trial";
         path = [
           pkgs.coreutils
@@ -758,12 +758,12 @@ in
         '';
       };
 
-      systemd.timers.router-new-test-verify = {
+      systemd.timers.cobalt-router-new-verify = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = "3min";
           OnUnitActiveSec = "${toString cfg.verifyIntervalSeconds}s";
-          Unit = "router-new-test-verify.service";
+          Unit = "cobalt-router-new-verify.service";
           Persistent = false;
         };
       };
@@ -771,8 +771,8 @@ in
       # The self-healing part. Polls instead of using a fixed deadline so the
       # window can follow the candidate's actual state: short while egress is
       # broken, long while it works.
-      systemd.services.router-new-test-reboot = {
-        description = "End the router-new-test trial and reboot into production";
+      systemd.services.cobalt-router-new-reboot = {
+        description = "End the cobalt-router-new trial and reboot into production";
         path = [
           pkgs.coreutils
           pkgs.gnugrep
@@ -789,7 +789,7 @@ in
           set -u
           marker=${rebootMarker}
           if [ -e "$marker" ]; then
-            echo "router-new-test: marker present since $(cat "$marker" 2>/dev/null || echo unknown);" \
+            echo "cobalt-router-new: marker present since $(cat "$marker" 2>/dev/null || echo unknown);" \
               "the host booted back into the specialization, refusing to reboot again" >>${logFile}
             exit 0
           fi
@@ -814,7 +814,7 @@ in
           boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
           attempt=${stateDir}/attempted-$boot_id
           if [ -e "$attempt" ]; then
-            echo "router-new-test: recovery already attempted on boot $boot_id; not rebooting again" >>${logFile}
+            echo "cobalt-router-new: recovery already attempted on boot $boot_id; not rebooting again" >>${logFile}
             exit 0
           fi
           : > "$attempt"
@@ -829,7 +829,7 @@ in
             deadline=${toString cfg.windowSeconds}
           fi
 
-          printf '%s router-new-test egress=%s elapsed=%ss deadline=%ss\n' \
+          printf '%s cobalt-router-new egress=%s elapsed=%ss deadline=%ss\n' \
             "$(date -Is)" "$egress" "$elapsed" "$deadline" >>${logFile}
 
           if [ "$elapsed" -lt "$deadline" ]; then
@@ -847,13 +847,13 @@ in
 
           # Derive the production generation from the profile history instead
           # of trusting one file: the newest system-*-link whose closure is not
-          # a router-new-test build. Self-healing even if a stale/incorrect
+          # a cobalt-router-new build. Self-healing even if a stale/incorrect
           # base-generation file is present.
           base=""
           for link in $(ls -1dt /nix/var/nix/profiles/system-*-link 2>/dev/null); do
             target=$(readlink -f "$link" 2>/dev/null || true)
             case "$target" in
-              "" | *router-new-test*) continue ;;
+              "" | *cobalt-router-new*) continue ;;
             esac
             base=$target
             break
@@ -868,12 +868,12 @@ in
             echo "WARNING: no recorded production generation; reboot would stay on the specialization"
           fi
 
-          echo "router-new-test: egress=$egress, ''${elapsed}s elapsed >= ''${deadline}s; rebooting to the default entry"
+          echo "cobalt-router-new: egress=$egress, ''${elapsed}s elapsed >= ''${deadline}s; rebooting to the default entry"
           systemctl reboot
         '';
       };
 
-      systemd.timers.router-new-test-reboot = {
+      systemd.timers.cobalt-router-new-reboot = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           # Poll from early boot: a candidate that never boots must still return
@@ -885,7 +885,7 @@ in
           # happened to start the unit again. OnUnitInactiveSec is relative to
           # the previous run finishing, which is what a poll loop needs.
           OnUnitInactiveSec = "${toString cfg.probeIntervalSeconds}s";
-          Unit = "router-new-test-reboot.service";
+          Unit = "cobalt-router-new-reboot.service";
           Persistent = false;
         };
       };

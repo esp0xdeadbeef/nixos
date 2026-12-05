@@ -118,7 +118,7 @@ in
 
     # Trial boot entry: runs the candidate cobalt router in place of production
     # and reboots back to the default entry when the window ends.
-    ./router-new-test.nix
+    ./cobalt-router-new.nix
 
     # The board's USB-serial console adapter (04d9:b534) needs an explicit
     # driver bind; without it no /dev/ttyUSB* is created.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Every secret the s-nodus trial (router-new-test) materializes must be
+# Every secret the s-nodus trial (cobalt-router-new) materializes must be
 # decryptable by s-nodus itself, otherwise sops-install-secrets aborts the
 # WHOLE manifest on the board and the trial loses internet, WiFi and the
 # overlay at once (measured three times: 2026-11-09/10).
