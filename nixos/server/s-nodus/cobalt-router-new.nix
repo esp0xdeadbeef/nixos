@@ -263,9 +263,44 @@ in
       default = 120;
       description = "How often the candidate's health is recorded during the trial.";
     };
+
+    enableSpecialisation = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Build the `cobalt-router-new` trial specialisation.
+
+        Disabled by default on purpose: the specialisation's rendered
+        container config currently fails to EVALUATE under the 26.11
+        network-* input chain with
+
+          error: FS-310-HDS-010-SDS-010-SMS-110: the bundle publishes no
+          'canonicalFirewallRules' for this target; the renderer will not
+          build firewall policy (use the canonical collection from
+          network-control-plane-model; network-realization-schema b041584)
+
+        and evaluation failures are not host-specific -- they reproduce on
+        x86_64 as on the board -- so they block *every* build of
+        `nixosConfigurations.s-nodus`, not just aarch64. The trial is a boot
+        entry that is never selected by a plain reboot (see the safety notes
+        at the top of this file), so leaving it out of the closure does not
+        affect the production shape. Re-enable it once the renderer chain
+        publishes `canonicalFirewallRules` again.
+      '';
+    };
   };
 
-  config = {
+  # The trial specialisation is only DEFINED when `enableSpecialisation` is
+  # true. Gating its body with `lib.mkIf` is not enough: a specialisation is
+  # `base // delta`, so NixOS always builds an activatable system for the
+  # attribute and evaluates the parent's options into it -- which is how the
+  # 26.11 renderer failure (missing `canonicalFirewallRules`, and the
+  # `vm-host.nix` NR_PLATFORM_BINDING_FACT_MISSING on `instances.…image`) still
+  # reached the build even with the body disabled. Omitting the attribute
+  # entirely is the only way to keep a broken trial from failing the host
+  # closure; a plain reboot never selects it, so production is unaffected.
+  config = lib.mkMerge [
+    {
     # Production boots clear the loop-guard marker. Without this the marker
     # written before a trial's reboot would survive forever and permanently
     # disarm the deadline for every later trial.
@@ -308,6 +343,9 @@ in
       '';
     };
 
+    }
+
+    (lib.mkIf cfg.enableSpecialisation {
     specialisation.cobalt-router-new.configuration = {
       system.nixos.tags = [ "cobalt-router-new" ];
 
@@ -890,5 +928,6 @@ in
         };
       };
     };
-  };
+    })
+  ];
 }

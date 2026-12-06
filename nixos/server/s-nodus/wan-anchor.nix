@@ -68,7 +68,16 @@
 let
   cfg = config.local.sNodusWanAnchor;
 
-  containerCfg = config.containers.${cfg.container} or null;
+  # Only touch `containers.<name>` when this module is actually enabled. Reading
+  # the container option instantiates the freeform container submodule the
+  # GAMP renderers populate, so an UNCONDITIONAL lookup forces the whole
+  # renderer pipeline even on a host where `local.sNodusWanAnchor.enable` is
+  # false and no such container exists. With the trial specialisation disabled
+  # that lookup made `nixosConfigurations.s-nodus` fail evaluation with the
+  # renderer's fail-closed `FS-310-HDS-010-SDS-010-SMS-110: the bundle publishes
+  # no 'canonicalFirewallRules'` -- from a container the host never runs. Gate
+  # the lookup on `cfg.enable` so a disabled anchor costs nothing to evaluate.
+  containerCfg = if cfg.enable then (config.containers.${cfg.container} or null) else null;
 
   # What the renderer produced.
   #

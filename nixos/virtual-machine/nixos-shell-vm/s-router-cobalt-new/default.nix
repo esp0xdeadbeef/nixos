@@ -109,6 +109,14 @@ let
       # single-stream numbers as a reason for multiqueue.
       vhost = true;
       queues = 4;
+      # A vhost NIC must state its device model: network-realization-model's
+      # NR_PLATFORM_BINDING_FACT_MISSING refuses to let a renderer compose or
+      # default it (a vhost NIC renders as `-device <model>,netdev=<id>`). The
+      # producer (renderer-pipeline-producer.nix) forwards `model` into the
+      # platform binding only when the VM declaration states it, so it has to
+      # be stated here. `virtio-net-pci` is the model a tap/vhost NIC always
+      # uses on this x86 VM.
+      model = "virtio-net-pci";
     }
     {
       nicId = "wan";
@@ -116,6 +124,7 @@ let
       # See lan-trunk above.
       vhost = true;
       queues = 4;
+      model = "virtio-net-pci";
     }
   ];
 in
