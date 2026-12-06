@@ -24,6 +24,7 @@ in
     inputs.sops-nix.nixosModules.sops
 
     profiles.nixos.base.maintenance
+    profiles.nixos.nix.flake-inputs
 
     ./codex
     ./disko.nix
@@ -53,24 +54,12 @@ in
     hostPlatform = "x86_64-linux";
   };
 
-  nix =
-    let
-      flakeInputs = lib.filterAttrs (_: lib.isType "flake") inputs;
-    in
-    {
-      settings = {
-        experimental-features = "nix-command flakes";
-        flake-registry = "";
-        max-jobs = "auto";
-        cores = 0;
-        nix-path = config.nix.nixPath;
-      };
-
-      channel.enable = false;
-
-      registry = lib.mapAttrs (_: flake: { inherit flake; }) flakeInputs;
-      nixPath = lib.mapAttrsToList (n: _: "${n}=flake:${n}") flakeInputs;
-    };
+  # Flake registry / NIX_PATH policy is the shared profile; this host only
+  # states its own build parallelism.
+  nix.settings = {
+    max-jobs = "auto";
+    cores = 0;
+  };
 
   boot.loader.systemd-boot.enable = lib.mkForce false;
   boot.loader.efi.canTouchEfiVariables = lib.mkForce false;

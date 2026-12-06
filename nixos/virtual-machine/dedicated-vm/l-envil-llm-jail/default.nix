@@ -26,6 +26,7 @@ in
 
     profiles.nixos.base.maintenance
     profiles.nixos.desktop.i3
+    profiles.nixos.nix.flake-inputs
     profiles.nixos.shell.zsh-prompt
     (relativeRepo.module "modules/nixos/local-users.nix")
 
@@ -49,23 +50,6 @@ in
     config.allowUnfree = true;
     hostPlatform = "x86_64-linux";
   };
-
-  nix =
-    let
-      flakeInputs = lib.filterAttrs (_: lib.isType "flake") inputs;
-    in
-    {
-      settings = {
-        experimental-features = "nix-command flakes";
-        flake-registry = "";
-        nix-path = config.nix.nixPath;
-      };
-
-      channel.enable = false;
-
-      registry = lib.mapAttrs (_: flake: { inherit flake; }) flakeInputs;
-      nixPath = lib.mapAttrsToList (n: _: "${n}=flake:${n}") flakeInputs;
-    };
 
   boot.loader.systemd-boot.enable = lib.mkForce false;
   boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
