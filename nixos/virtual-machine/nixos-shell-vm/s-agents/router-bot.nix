@@ -113,6 +113,42 @@
     };
   };
 
+  # Periodic scanner for CI cache, lock-file, offline, and deviation signals.
+  # The scanner starts one fixer agent; it does not repair CI itself.
+  systemd.services.router-ci-audit = {
+    description = "CI cache and deviation audit";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+        "ROUTER_THINKING=max"
+        "ROUTER_AGENT_TIMEOUT=86400"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-ci-audit.sh";
+    };
+  };
+
+  systemd.timers.router-ci-audit = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "10min";
+      OnUnitActiveSec = "15min";
+      Persistent = true;
+    };
+  };
+
   # Always-on NixOS eval watcher. It does not use an LLM to evaluate; it runs
   # the host eval loop and hands every checkout/eval error to one fixer agent.
   systemd.services.router-nixos-eval-watch = {
