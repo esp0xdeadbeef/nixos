@@ -7555,7 +7555,7 @@
         ]
       },
       "locked": {
-        "lastModified": 1796580000,
+        "lastModified": 1796592217,
         "narHash": "sha256-1jtqbxOTQ1MaM808EEeSu8zTIXT9pgfZOyZEcctrmAQ=",
         "owner": "esp0xdeadbeef",
         "repo": "nixos-hardware",
