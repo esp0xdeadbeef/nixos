@@ -301,633 +301,633 @@ in
   # closure; a plain reboot never selects it, so production is unaffected.
   config = lib.mkMerge [
     {
-    # Production boots clear the loop-guard marker. Without this the marker
-    # written before a trial's reboot would survive forever and permanently
-    # disarm the deadline for every later trial.
-    systemd.services.cobalt-router-new-clear-marker = {
-      description = "Clear the cobalt-router-new reboot guard after a production boot";
-      wantedBy = [ "multi-user.target" ];
-      before = [ "${prodInstance}-vm.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = false;
+      # Production boots clear the loop-guard marker. Without this the marker
+      # written before a trial's reboot would survive forever and permanently
+      # disarm the deadline for every later trial.
+      systemd.services.cobalt-router-new-clear-marker = {
+        description = "Clear the cobalt-router-new reboot guard after a production boot";
+        wantedBy = [ "multi-user.target" ];
+        before = [ "${prodInstance}-vm.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = false;
+        };
+        script = ''
+          set -u
+          # Remember the production generation so the trial guard can put the
+          # host back on it before rebooting. Without this the guard rebooted
+          # into the specialization again (the profile still pointed at it) and
+          # a trial could never end on its own.
+          # Only a production boot may record the base generation: this unit also
+          # runs inside the trial, and on 2026-11-09 it wrote the *trial* path
+          # here, so the guard "restored" the trial and the box looped.
+          cur=$(readlink -f /run/current-system)
+          marker=${rebootMarker}
+          case "$cur" in
+            *cobalt-router-new*)
+              # Inside the trial this unit must do NOTHING: it used to delete the
+              # guard marker unconditionally, which un-froze the deadline and let
+              # the guard end a trial that was deliberately kept open for probing
+              # (measured 2026-11-10: marker removed at trial boot, guard reverted
+              # to production 600 s later).
+              :
+              ;;
+            *)
+              echo "$cur" >${baseGeneration}
+              if [ -e "$marker" ]; then
+                echo "clearing cobalt-router-new reboot marker from $(cat "$marker" 2>/dev/null || echo unknown)"
+                rm -f "$marker"
+              fi
+              ;;
+          esac
+        '';
       };
-      script = ''
-        set -u
-        # Remember the production generation so the trial guard can put the
-        # host back on it before rebooting. Without this the guard rebooted
-        # into the specialization again (the profile still pointed at it) and
-        # a trial could never end on its own.
-        # Only a production boot may record the base generation: this unit also
-        # runs inside the trial, and on 2026-11-09 it wrote the *trial* path
-        # here, so the guard "restored" the trial and the box looped.
-        cur=$(readlink -f /run/current-system)
-        marker=${rebootMarker}
-        case "$cur" in
-          *cobalt-router-new*)
-            # Inside the trial this unit must do NOTHING: it used to delete the
-            # guard marker unconditionally, which un-froze the deadline and let
-            # the guard end a trial that was deliberately kept open for probing
-            # (measured 2026-11-10: marker removed at trial boot, guard reverted
-            # to production 600 s later).
-            :
-            ;;
-          *)
-            echo "$cur" >${baseGeneration}
-            if [ -e "$marker" ]; then
-              echo "clearing cobalt-router-new reboot marker from $(cat "$marker" 2>/dev/null || echo unknown)"
-              rm -f "$marker"
-            fi
-            ;;
-        esac
-      '';
-    };
 
     }
 
     (lib.mkIf cfg.enableSpecialisation {
-    specialisation.cobalt-router-new.configuration = {
-      system.nixos.tags = [ "cobalt-router-new" ];
+      specialisation.cobalt-router-new.configuration = {
+        system.nixos.tags = [ "cobalt-router-new" ];
 
-      # No QEMU envelope for this trial: the candidate is realized as NixOS
-      # containers on this host, so no VM may start.
-      #
-      # Stop the CARRIER WATCHER, not the whole manager. The watcher
-      # (`nixos-shell-<carrierControls key>.service`, i.e.
-      # nixos-shell-wan-router-vms.service) is the only thing that ever starts
-      # a guest here: it watches `wan-carrier` and brings up
-      # s-router-cobalt-prod when the transceiver is present. Both instances
-      # already have `activation.startOnBoot = false` (vm-host.nix), so with the
-      # watcher stopped nothing starts them -- which is exactly what this trial
-      # wants, and it leaves the manager itself intact and inspectable.
-      #
-      # `services.nixosShellVmManager.enable = lib.mkForce false` also worked,
-      # but it was a blunt substitute: it tore down the manager to stop one
-      # unit, and the whole module had to be disabled to satisfy its own
-      # assertions (a carrier control must reference at least one instance).
-      # Masking the single WAN service expresses the actual requirement.
-      systemd.services.nixos-shell-wan-router-vms.enable = lib.mkForce false;
+        # No QEMU envelope for this trial: the candidate is realized as NixOS
+        # containers on this host, so no VM may start.
+        #
+        # Stop the CARRIER WATCHER, not the whole manager. The watcher
+        # (`nixos-shell-<carrierControls key>.service`, i.e.
+        # nixos-shell-wan-router-vms.service) is the only thing that ever starts
+        # a guest here: it watches `wan-carrier` and brings up
+        # s-router-cobalt-prod when the transceiver is present. Both instances
+        # already have `activation.startOnBoot = false` (vm-host.nix), so with the
+        # watcher stopped nothing starts them -- which is exactly what this trial
+        # wants, and it leaves the manager itself intact and inspectable.
+        #
+        # `services.nixosShellVmManager.enable = lib.mkForce false` also worked,
+        # but it was a blunt substitute: it tore down the manager to stop one
+        # unit, and the whole module had to be disabled to satisfy its own
+        # assertions (a carrier control must reference at least one instance).
+        # Masking the single WAN service expresses the actual requirement.
+        systemd.services.nixos-shell-wan-router-vms.enable = lib.mkForce false;
 
-      # The rendered container configuration bind-mounts /run/secrets/devices
-      # into every container. sops-nix only creates the directories it has
-      # secrets for, so on a host that never had that tree the mount source did
-      # not exist and systemd-nspawn refused to start EVERY container:
-      #
-      #   systemd-nspawn: Failed to clone /run/secrets/devices/: No such file
-      #   or directory
-      #
-      # Measured on the 2026-11-09 trial: 14 containers failed, then all came
-      # up once the directory existed. It is a mount point the platform must
-      # provide, so it is declared here rather than left to sops' side effects.
-      # NOTE: tmpfiles is the wrong mechanism here. Measured on 2026-11-09:
-      # `run-secrets.d.mount` (sops' tmpfs) is mounted AFTER
-      # systemd-tmpfiles-setup has run, so a `d` entry is hidden by the mount
-      # and /run/secrets/devices is absent at boot. The directory has to be
-      # created once sops is up and before any container starts.
-      systemd.services.s-nodus-secret-dirs = {
-        description = "Provide the secret mount points the rendered containers bind";
-        after = [ "sops-install-secrets.service" ];
-        before = [ "container@.service" ];
-        wants = [ "sops-install-secrets.service" ];
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
+        # The rendered container configuration bind-mounts /run/secrets/devices
+        # into every container. sops-nix only creates the directories it has
+        # secrets for, so on a host that never had that tree the mount source did
+        # not exist and systemd-nspawn refused to start EVERY container:
+        #
+        #   systemd-nspawn: Failed to clone /run/secrets/devices/: No such file
+        #   or directory
+        #
+        # Measured on the 2026-11-09 trial: 14 containers failed, then all came
+        # up once the directory existed. It is a mount point the platform must
+        # provide, so it is declared here rather than left to sops' side effects.
+        # NOTE: tmpfiles is the wrong mechanism here. Measured on 2026-11-09:
+        # `run-secrets.d.mount` (sops' tmpfs) is mounted AFTER
+        # systemd-tmpfiles-setup has run, so a `d` entry is hidden by the mount
+        # and /run/secrets/devices is absent at boot. The directory has to be
+        # created once sops is up and before any container starts.
+        systemd.services.s-nodus-secret-dirs = {
+          description = "Provide the secret mount points the rendered containers bind";
+          after = [ "sops-install-secrets.service" ];
+          before = [ "container@.service" ];
+          wants = [ "sops-install-secrets.service" ];
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          script = ''
+            mkdir -p /run/secrets/devices
+            chmod 0750 /run/secrets/devices
+          '';
         };
-        script = ''
-          mkdir -p /run/secrets/devices
-          chmod 0750 /run/secrets/devices
-        '';
-      };
 
-      # Realize the candidate's containers directly on this host by importing
-      # the same rendered model the VM used, but WITHOUT vmNics: with an empty
-      # NIC list vmNicsPlatformBinding returns null, so the renderer emits no
-      # VM NIC binding and the module applies as host config instead of an
-      # image. The deployment host in prod-network/testing/inventory-cobalt.nix
-      # supplies this host's real ports (mxl_lan0 trunk, eth1 WAN).
-      imports = [
-        # The dumper now runs on THIS host, because the router's containers do.
-        # It used to be enabled inside the s-router-cobalt-new guest, which no
-        # longer boots; without this the trial would run with no pcaps at all.
-        # The module watches the host-side container veths (ve-<name>).
-        (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config-routers-without-network/router-capture.nix")
+        # Realize the candidate's containers directly on this host by importing
+        # the same rendered model the VM used, but WITHOUT vmNics: with an empty
+        # NIC list vmNicsPlatformBinding returns null, so the renderer emits no
+        # VM NIC binding and the module applies as host config instead of an
+        # image. The deployment host in prod-network/testing/inventory-cobalt.nix
+        # supplies this host's real ports (mxl_lan0 trunk, eth1 WAN).
+        imports = [
+          # The dumper now runs on THIS host, because the router's containers do.
+          # It used to be enabled inside the s-router-cobalt-new guest, which no
+          # longer boots; without this the trial would run with no pcaps at all.
+          # The module watches the host-side container veths (ve-<name>).
+          (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config-routers-without-network/router-capture.nix")
 
-        (import ../../virtual-machine/nixos-shell-vm/s-router-cobalt-new/renderers.nix {
-          inherit inputs lib relativeRepo;
-          controlPlaneModelInput = inputs.network-control-plane-model;
-          networkRealizationModelInput = inputs.network-realization-model;
-          nixosRendererInput = inputs.network-renderer-nixos;
-          nebulaRendererInput = inputs.network-renderer-nebula;
-          wireguardRendererInput = inputs.network-renderer-wireguard;
-          system = "aarch64-linux";
-          vmNics = [ ];
-          # The realization target is the HOST. These containers run here, so
-          # the inventory deployment host and every node's `host` must be
-          # s-nodus -- not s-router-cobalt-new, which only named the QEMU
-          # envelope. Keying it to the VM name would emit a deployment host
-          # for a machine that no longer exists.
-          hostName = "s-nodus";
-          modelSource = relativeRepo.sourceModule "prod-network/testing";
-          selectorFile = "nixos/virtual-machine/nixos-shell-vm/s-router-cobalt-new/default.nix";
-          # Same model the VM used: cobalt site, testing (latest network-*)
-          # inputs. Cobalt-specific filenames, not the neon prod defaults.
-          intentFileName = "intent-cobalt.nix";
-          inventoryFileName = "inventory-cobalt.nix";
-        })
-      ];
-
-      # The renderer emits the cobalt Nebula overlay for the core container,
-      # which needs the overlay PKI. In the VM these secrets came from the
-      # s-router-cobalt-new host module; this boot entry imports the renderer
-      # without that host module, so without this the profile service fails
-      # with "cannot stat /run/secrets/nebula-profile-core-vpn-garnet-cobalt-*"
-      # and switch-to-configuration aborts the whole activation.
-      sops.secrets =
-        lib.genAttrs
-          [
-            "nebula-profile-core-vpn-garnet-cobalt-ca-crt"
-            "nebula-profile-core-vpn-garnet-cobalt-crt"
-            "nebula-profile-core-vpn-garnet-cobalt-key"
-            "garnet-lighthouse-endpoint4"
-          ]
-          (_: {
-            sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-garnet.yaml";
-            format = "yaml";
+          (import (relativeRepo.module "library/10-vms/nixos-shell-vm/cobalt-router-renderers.nix") {
+            inherit inputs lib relativeRepo;
+            controlPlaneModelInput = inputs.network-control-plane-model;
+            networkRealizationModelInput = inputs.network-realization-model;
+            nixosRendererInput = inputs.network-renderer-nixos;
+            nebulaRendererInput = inputs.network-renderer-nebula;
+            wireguardRendererInput = inputs.network-renderer-wireguard;
+            system = "aarch64-linux";
+            vmNics = [ ];
+            # The realization target is the HOST. These containers run here, so
+            # the inventory deployment host and every node's `host` must be
+            # s-nodus -- not s-router-cobalt-new, which only named the QEMU
+            # envelope. Keying it to the VM name would emit a deployment host
+            # for a machine that no longer exists.
+            hostName = "s-nodus";
+            modelSource = relativeRepo.sourceModule "prod-network/testing";
+            selectorFile = "nixos/server/s-nodus/cobalt-router-new.nix";
+            # Same model the VM used: cobalt site, testing (latest network-*)
+            # inputs. Cobalt-specific filenames, not the neon prod defaults.
+            intentFileName = "intent-cobalt.nix";
+            inventoryFileName = "inventory-cobalt.nix";
           })
-        # The rendered containers bind the SOPS-materialized device secrets and
-        # the WAN MAC, exactly like the VM shape does in
-        # s-router-cobalt-new/default.nix. That module is the VM image, so this
-        # boot entry cannot import it; without these declarations sops never
-        # creates /run/secrets/devices/<id> or /run/secrets/cobalt-wan-mac and
-        # every container fails on its bind mount (measured 2026-11-09).
-        //
-        (
-          let
-            deviceDir = relativeRepo.sourceModule "prod-network/testing/secrets/devices";
-            deviceSopsDir = relativeRepo.sourcePath "prod-network/testing/secrets/devices";
-            deviceIds = map
-              (name: lib.removeSuffix ".sops.yaml" name)
-              (builtins.filter
-                (name: lib.hasSuffix ".sops.yaml" name)
-                (builtins.attrNames (builtins.readDir deviceDir)));
-          in
-          (lib.listToAttrs (
-            map
-              (id: {
-                name = "cobalt-device-${id}";
-                value = {
-                  sopsFile = "${deviceSopsDir}/${id}.sops.yaml";
-                  key = "mac";
-                  format = "yaml";
-                  path = "/run/secrets/devices/${id}";
-                };
-              })
-              deviceIds
-          ))
-          // (lib.listToAttrs (
-            builtins.concatMap
-              (name:
-                map
-                  (entry: {
-                    name = "cobalt-${name}-${entry.path}";
-                    value = {
-                      sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-vpn-${name}-fields.yaml";
-                      key = entry.field;
-                      path = "/run/secrets/${name}-${entry.path}";
-                    };
-                  })
-                  [
-                    { field = "privateKey"; path = "private-key"; }
-                    { field = "endpoint"; path = "endpoint"; }
-                    { field = "presharedKey"; path = "preshared-key"; }
-                    { field = "publicKey"; path = "public-key"; }
-                    # The inventory reads these two as `addressesFile` and
-                    # `dnsFile` (prod-network/current/inventory-cobalt.nix
-                    # `core-vpn-onyx` / `core-vpn-opal`), but only the four
-                    # key fields above were ever materialized. systemd-nspawn
-                    # therefore failed the container at spawn time with
-                    # "Failed to clone /run/secrets/onyx-address: No such file
-                    # or directory", the unit restart-looped five times, and
-                    # hit `start-limit-hit` -- so core-vpn-onyx and
-                    # core-vpn-opal were dead on every boot while the other
-                    # 14 containers were fine (measured 2026-11-19 on boot
-                    # 26.05.20261113.f1e5c35). `dns` was next in line and would
-                    # have failed the same way.
-                    { field = "address"; path = "address"; }
-                    { field = "dns"; path = "dns"; }
-                  ])
-              [ "onyx" "opal" ]
-          ))
-          // {
-            # The AP units read this one, not the containers: without it every
-            # ap-conf-* unit dies with "open /run/secrets/cobalt-wifi: no such
-            # file" and the WiFi AP never comes up (measured 2026-11-09).
-            "cobalt-wifi" = {
-              sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-wifi.yaml";
-              key = "";
-              path = "/run/secrets/cobalt-wifi";
-            };
+        ];
 
-            "cobalt-wan-mac" = {
-              sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-wan-mac.yaml";
-              key = "mac";
+        # The renderer emits the cobalt Nebula overlay for the core container,
+        # which needs the overlay PKI. In the VM these secrets came from the
+        # s-router-cobalt-new host module; this boot entry imports the renderer
+        # without that host module, so without this the profile service fails
+        # with "cannot stat /run/secrets/nebula-profile-core-vpn-garnet-cobalt-*"
+        # and switch-to-configuration aborts the whole activation.
+        sops.secrets =
+          lib.genAttrs
+            [
+              "nebula-profile-core-vpn-garnet-cobalt-ca-crt"
+              "nebula-profile-core-vpn-garnet-cobalt-crt"
+              "nebula-profile-core-vpn-garnet-cobalt-key"
+              "garnet-lighthouse-endpoint4"
+            ]
+            (_: {
+              sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-garnet.yaml";
               format = "yaml";
-              path = "/run/secrets/cobalt-wan-mac";
+            })
+          # The rendered containers bind the SOPS-materialized device secrets and
+          # the WAN MAC, exactly like the VM shape does in
+          # s-router-cobalt-new/default.nix. That module is the VM image, so this
+          # boot entry cannot import it; without these declarations sops never
+          # creates /run/secrets/devices/<id> or /run/secrets/cobalt-wan-mac and
+          # every container fails on its bind mount (measured 2026-11-09).
+          //
+          (
+            let
+              deviceDir = relativeRepo.sourceModule "prod-network/testing/secrets/devices";
+              deviceSopsDir = relativeRepo.sourcePath "prod-network/testing/secrets/devices";
+              deviceIds = map
+                (name: lib.removeSuffix ".sops.yaml" name)
+                (builtins.filter
+                  (name: lib.hasSuffix ".sops.yaml" name)
+                  (builtins.attrNames (builtins.readDir deviceDir)));
+            in
+            (lib.listToAttrs (
+              map
+                (id: {
+                  name = "cobalt-device-${id}";
+                  value = {
+                    sopsFile = "${deviceSopsDir}/${id}.sops.yaml";
+                    key = "mac";
+                    format = "yaml";
+                    path = "/run/secrets/devices/${id}";
+                  };
+                })
+                deviceIds
+            ))
+            // (lib.listToAttrs (
+              builtins.concatMap
+                (name:
+                  map
+                    (entry: {
+                      name = "cobalt-${name}-${entry.path}";
+                      value = {
+                        sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-vpn-${name}-fields.yaml";
+                        key = entry.field;
+                        path = "/run/secrets/${name}-${entry.path}";
+                      };
+                    })
+                    [
+                      { field = "privateKey"; path = "private-key"; }
+                      { field = "endpoint"; path = "endpoint"; }
+                      { field = "presharedKey"; path = "preshared-key"; }
+                      { field = "publicKey"; path = "public-key"; }
+                      # The inventory reads these two as `addressesFile` and
+                      # `dnsFile` (prod-network/current/inventory-cobalt.nix
+                      # `core-vpn-onyx` / `core-vpn-opal`), but only the four
+                      # key fields above were ever materialized. systemd-nspawn
+                      # therefore failed the container at spawn time with
+                      # "Failed to clone /run/secrets/onyx-address: No such file
+                      # or directory", the unit restart-looped five times, and
+                      # hit `start-limit-hit` -- so core-vpn-onyx and
+                      # core-vpn-opal were dead on every boot while the other
+                      # 14 containers were fine (measured 2026-11-19 on boot
+                      # 26.05.20261113.f1e5c35). `dns` was next in line and would
+                      # have failed the same way.
+                      { field = "address"; path = "address"; }
+                      { field = "dns"; path = "dns"; }
+                    ])
+                [ "onyx" "opal" ]
+            ))
+            // {
+              # The AP units read this one, not the containers: without it every
+              # ap-conf-* unit dies with "open /run/secrets/cobalt-wifi: no such
+              # file" and the WiFi AP never comes up (measured 2026-11-09).
+              "cobalt-wifi" = {
+                sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-wifi.yaml";
+                key = "";
+                path = "/run/secrets/cobalt-wifi";
+              };
+
+              "cobalt-wan-mac" = {
+                sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-wan-mac.yaml";
+                key = "mac";
+                format = "yaml";
+                path = "/run/secrets/cobalt-wan-mac";
+              };
+            }
+          );
+
+        # The containers must be able to READ these secrets, not just have sops
+        # materialize them on the host. The VM shape bound them in
+        # s-router-cobalt-new/default.nix; this boot entry does not import that
+        # module, so the binds are declared here explicitly:
+        #
+        #  - core: /run/secrets/cobalt-wan-mac (s88-link-init-wan applies the
+        #    provider MAC to `wan` before networkd; without the bind the unit
+        #    dies with "not readable" and the container never gets a lease).
+        #  - access-clients / access-iot: the per-device identity files under
+        #    /run/secrets/devices/<id> that gen-kea-cobalt-* joins into the DHCP
+        #    reservations (measured 2026-11-10: the trial emitted only the
+        #    directory of symlinks, so every handle was a broken link and the
+        #    kea generator failed, taking unbound and tenant DNS down).
+        containers = lib.mkMerge [
+          {
+            core.bindMounts."/run/secrets/cobalt-wan-mac" = {
+              hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-wan-mac".path;
+              isReadOnly = true;
             };
           }
-        );
+          (lib.genAttrs [ "access-clients" "access-iot" ] (name: {
+            bindMounts = lib.listToAttrs (
+              map
+                (id: {
+                  name = "/run/secrets/devices/${id}";
+                  value = {
+                    hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-device-${id}".path;
+                    isReadOnly = true;
+                  };
+                })
+                (map
+                  (fname: lib.removeSuffix ".sops.yaml" fname)
+                  (builtins.filter
+                    (fname: lib.hasSuffix ".sops.yaml" fname)
+                    (builtins.attrNames (builtins.readDir (relativeRepo.sourceModule "prod-network/testing/secrets/devices")))))
+            );
+          }))
+        ];
 
-      # The containers must be able to READ these secrets, not just have sops
-      # materialize them on the host. The VM shape bound them in
-      # s-router-cobalt-new/default.nix; this boot entry does not import that
-      # module, so the binds are declared here explicitly:
-      #
-      #  - core: /run/secrets/cobalt-wan-mac (s88-link-init-wan applies the
-      #    provider MAC to `wan` before networkd; without the bind the unit
-      #    dies with "not readable" and the container never gets a lease).
-      #  - access-clients / access-iot: the per-device identity files under
-      #    /run/secrets/devices/<id> that gen-kea-cobalt-* joins into the DHCP
-      #    reservations (measured 2026-11-10: the trial emitted only the
-      #    directory of symlinks, so every handle was a broken link and the
-      #    kea generator failed, taking unbound and tenant DNS down).
-      containers = lib.mkMerge [
-        {
-          core.bindMounts."/run/secrets/cobalt-wan-mac" = {
-            hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-wan-mac".path;
-            isReadOnly = true;
+        local.routerCapture.enable = true;
+
+        # The core's WAN veth must be on the provider bridge.
+        #
+        # This is the host half of the pair whose container half the renderer
+        # configures. Measured on s-nodus 2026-12-01: the host link came up as
+        # `cor-wan-eca` with `qdisc noop`, `state DOWN`, NO master and
+        # `networkctl` reporting `State: off (unmanaged)` / `Network File: n/a`,
+        # while `grep -rl cor-wan /etc/systemd/network/` was empty. The container's
+        # `wan` therefore had NO-CARRIER, no address and no default route: the
+        # site had no provider at all, and every unit still said healthy.
+        #
+        # The renderer's own attachment unit is `40-<hostveth>.network`
+        # (network-renderer-nixos container-bridges.nix) and it was NOT installed
+        # here -- the renderer-side gap is tracked as a platform issue. This unit
+        # attaches it from the host side instead, and it discovers the veth by
+        # iflink rather than by name, so it keeps working when the renderer's
+        # hash suffix (`-eca`) changes. Running it when already anchored is a
+        # no-op, which is required: it MOVES the link, so its own output has to
+        # count as success (AGENTS.md defect 14).
+        local.sNodusWanAnchor = {
+          enable = true;
+          bridge = "br-cobalt-wan";
+          container = "core";
+          interface = "wan";
+        };
+
+        # The WAN side needs no override at all any more.
+        #
+        # It used to need three, one after another, and each was a symptom of the
+        # same thing: the host and the renderer disagreed on the bridge NAME.
+        #
+        #   systemd.network.networks."10-eth1".networkConfig.Bridge = mkForce "br-wan";
+        #     -> eth1 moved to the renderer's bridge, but 10-eth1 kept matching
+        #        eth1 and shadowing the rendered 20-eth1, so the rendered
+        #        `VLAN=eth1.300` was discarded (AGENTS.md defect #2) and eth1.300
+        #        was never created. Measured, boot 1f23524a: no eth1.300 in the
+        #        journal at all; core's udhcpc 03:25:48-03:27:40 with no lease.
+        #
+        #   (that override removed)
+        #     -> eth1 stayed on br-cobalt-wan while cor-wan-eca sat on br-wan:
+        #        two disconnected L2 domains, eth1.300 still absent. Measured,
+        #        boot e7f5b9d6. Removing the rename without fixing the shadowing
+        #        just moved the symptom.
+        #
+        #   systemd.network.networks."10-eth1".enable = mkForce false;
+        #     -> suppressed the host unit, but that was a workaround for the name
+        #        mismatch, not a fix for it.
+        #
+        # The actual cause was a hardcoded string in
+        # nixos/virtual-machine/nixos-shell-vm/s-router-cobalt-new/renderers.nix:
+        #
+        #   interfaceBridges = { wan = "br-wan"; ... }
+        #
+        # That map is the only source of the rendered WAN bridge, and nothing
+        # above it derives the name -- so with `br-wan` there, the host's
+        # br-cobalt-wan could never be the same L2 domain. It now says
+        # `br-cobalt-wan`, matching the platform binding, and every rendered
+        # member lands on the bridge the host actually provides:
+        #
+        #   eth1        -> br-cobalt-wan  (10-eth1, raw L2, unaddressed)
+        #   eth1.300    -> br-cobalt-wan  (21-eth1.300, the provider tag)
+        #   cor-wan-eca -> br-cobalt-wan  (local.sNodusWanAnchor, see above --
+        #                                  the rendered 40-cor-wan-eca unit was
+        #                                  NOT installed on the 2026-12-01 boot)
+        #
+        # One bridge, one L2 domain. No br-wan anywhere.
+        #
+        # ONE override is still required, and it is not a workaround for naming:
+        # `10-eth1` and the rendered `20-eth1` both match eth1 and want
+        # INCOMPATIBLE things -- 10-eth1 wants the port enslaved to a bridge as
+        # raw L2, 20-eth1 wants it left unbridged so `VLAN=eth1.300` can be
+        # created off it. A NIC cannot be both, and networkd applies only the
+        # first match, so 10-eth1 would win and the tag would never exist
+        # (AGENTS.md defect #2; eth1.300 absent in every trial boot measured so
+        # far). In the VM shape the guest owns this port and 10-eth1 is right; in
+        # the container shape the renderer owns it and 20-eth1 is right. So the
+        # host unit is disabled here, and only here -- production keeps 10-eth1
+        # exactly as today, which is the one thing that must not change.
+        systemd.network.networks."10-eth1".enable = lib.mkForce false;
+
+        # The LAN trunk has the SAME collision as eth1, on `mxl_lan0`, and it must
+        # be resolved the same way -- the renderer owns the physical trunk in the
+        # container shape.
+        #
+        # `cobalt-bridges.nix` emits `10-mxl_lan0.network` (Bridge=br-cobalt-lan)
+        # for the production shape, where the router's LAN side is a VM tap on
+        # br-cobalt-lan. The renderer emits `20-mxl_lan0.network`
+        # (Bridge=br-lan-trunk) because the inventory's `uplinks.trunk.bridge` is
+        # br-lan-trunk once the router runs as containers on this host. Both
+        # match `mxl_lan0`, networkd applies only the FIRST match in lexical
+        # order, so 10-mxl_lan0 won and the physical trunk was enslaved to
+        # br-cobalt-lan -- leaving the renderer's br-lan-trunk with NO member at
+        # all while `30-br-lan-trunk.network` still created all eight of its VLAN
+        # children (br-lan-trunk.{10,20,30,31,50,51,60,90}) off an empty bridge.
+        # Every tenant behind the LAN side is then NO-CARRIER. This is AGENTS.md
+        # defect #2, unchanged since boot 1f23524a -- the earlier note here that
+        # the LAN side was "untouched" stopped being true the moment the renderer
+        # began emitting 20-mxl_lan0.
+        #
+        # Disabling the host unit is what makes the renderer's binding the one
+        # that applies, exactly as for 10-eth1. Production keeps it.
+        systemd.network.networks."10-mxl_lan0".enable = lib.mkForce false;
+
+        # Wi-Fi must follow the trunk, not a hardcoded bridge.
+        #
+        # `wifi-ap.nix` builds cobalt-lan.{10,31,90} on `local.sNodusWifi.trunkBridge`
+        # and `ap-planes` then enslaves them to ap-mgmt / ap-clients-vpn /
+        # ap-unlock. Those bridges are created by that same unit, so if the VLAN
+        # children are built on a bridge that carries no traffic they come up but
+        # never pass a frame, the three plane bridges stay NO-CARRIER, and every
+        # BSS's preStart (`ip link show <bridge> | grep "state UP"`, 30 attempts
+        # then `exit 1`) kills its hostapd unit.
+        #
+        # The default is br-cobalt-lan, which is right for production (the VM tap
+        # keeps it populated). In this trial there is no VM and no tap, and the
+        # physical trunk now lives on br-lan-trunk (see the override above), so
+        # the default would rebuild the 55-AP-unit outage of boot 1f23524a. The
+        # option exists precisely so a container-shaped host can say this.
+        #
+        # cobalt-clients is NOT unaffected, and the earlier text here was wrong.
+        # It said `vlan30` (clientsBridge) "is fed by the access jack on mxl_lan3
+        # as well as by cobalt-lan.30 off the trunk" -- and that is exactly the
+        # defect: those are the ONLY two members, both physical.  On boot
+        # 26.05.20261113.f1e5c35 `mxl_lan3` had `carrier=0` and `mxl_lan0` (the
+        # trunk) had `carrier=0`, so `vlan30` was NO-CARRIER/state DOWN and took
+        # three consumers with it: every `ap-wlp1s*` unit looped in start-pre
+        # waiting for a bridge state hostapd alone can create, the host got no
+        # DHCP lease on `vlan30` and therefore no default route, and nebula
+        # could not handshake (`sendto: network is unreachable`), so
+        # 100.64.0.18 never converged.  The plane's real anchor is the
+        # `access-clients` veth serving 10.2.30.1, which the renderer puts in a
+        # DIFFERENT bridge (`clients`).  See
+        # network-site-esp/GAMP/HAT/router-new-wifi-nebula-2026-11-18.md.
+        #
+        # Do not "fix" that here: which bridge carries the tenant veth is
+        # inventory/renderer realization (`transitBridges.*.parentUplink`), not
+        # host policy.  This override stays as it is; the structural change is
+        # filed against network-renderer-nixos.
+        local.sNodusWifi.trunkBridge = lib.mkForce "br-lan-trunk";
+
+        # Host management stays on vlan30. It is the host's own underlay
+        # address (10.2.30.100) and the path nebula/ssh use, and vlan30 is fed by
+        # the access jack on mxl_lan3 as well as cobalt-lan.30 -- so it keeps
+        # working and must NOT be taken away as part of this trial.
+
+        _module.args.sRouterProdProfile = {
+          modelSource = relativeRepo.sourceModule "prod-network/testing";
+          labSelector = null;
+          productionSelector = "s-nodus";
+        };
+
+        # Hand the candidate to the carrier watcher instead of starting it here.
+        # The manager asserts that a carrier-controlled instance never also sets
+        # activation.startOnBoot, and that is the right division: the watcher
+        # starts the candidate when the WAN transceiver is present and stops it
+        # when the module is pulled, which is exactly the production behaviour we
+        # want to reproduce while testing.
+        #
+        # Production is dropped from the watcher's instance list in the same
+        # statement, so it is neither started by the watcher nor on boot (its
+        # startOnBoot is already false in the base configuration). The shared
+        # trunk ports are protected by the Conflicts= the manager sets between the
+        # two images, so starting the candidate stops prod.
+
+
+        systemd.services.cobalt-router-new-banner = {
+          description = "Announce the cobalt-router-new trial";
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = false;
           };
-        }
-        (lib.genAttrs [ "access-clients" "access-iot" ] (name: {
-          bindMounts = lib.listToAttrs (
-            map
-              (id: {
-                name = "/run/secrets/devices/${id}";
-                value = {
-                  hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-device-${id}".path;
-                  isReadOnly = true;
-                };
-              })
-              (map
-                (fname: lib.removeSuffix ".sops.yaml" fname)
-                (builtins.filter
-                  (fname: lib.hasSuffix ".sops.yaml" fname)
-                  (builtins.attrNames (builtins.readDir (relativeRepo.sourceModule "prod-network/testing/secrets/devices")))))
-          );
-        }))
-      ];
-
-      local.routerCapture.enable = true;
-
-      # The core's WAN veth must be on the provider bridge.
-      #
-      # This is the host half of the pair whose container half the renderer
-      # configures. Measured on s-nodus 2026-12-01: the host link came up as
-      # `cor-wan-eca` with `qdisc noop`, `state DOWN`, NO master and
-      # `networkctl` reporting `State: off (unmanaged)` / `Network File: n/a`,
-      # while `grep -rl cor-wan /etc/systemd/network/` was empty. The container's
-      # `wan` therefore had NO-CARRIER, no address and no default route: the
-      # site had no provider at all, and every unit still said healthy.
-      #
-      # The renderer's own attachment unit is `40-<hostveth>.network`
-      # (network-renderer-nixos container-bridges.nix) and it was NOT installed
-      # here -- the renderer-side gap is tracked as a platform issue. This unit
-      # attaches it from the host side instead, and it discovers the veth by
-      # iflink rather than by name, so it keeps working when the renderer's
-      # hash suffix (`-eca`) changes. Running it when already anchored is a
-      # no-op, which is required: it MOVES the link, so its own output has to
-      # count as success (AGENTS.md defect 14).
-      local.sNodusWanAnchor = {
-        enable = true;
-        bridge = "br-cobalt-wan";
-        container = "core";
-        interface = "wan";
-      };
-
-      # The WAN side needs no override at all any more.
-      #
-      # It used to need three, one after another, and each was a symptom of the
-      # same thing: the host and the renderer disagreed on the bridge NAME.
-      #
-      #   systemd.network.networks."10-eth1".networkConfig.Bridge = mkForce "br-wan";
-      #     -> eth1 moved to the renderer's bridge, but 10-eth1 kept matching
-      #        eth1 and shadowing the rendered 20-eth1, so the rendered
-      #        `VLAN=eth1.300` was discarded (AGENTS.md defect #2) and eth1.300
-      #        was never created. Measured, boot 1f23524a: no eth1.300 in the
-      #        journal at all; core's udhcpc 03:25:48-03:27:40 with no lease.
-      #
-      #   (that override removed)
-      #     -> eth1 stayed on br-cobalt-wan while cor-wan-eca sat on br-wan:
-      #        two disconnected L2 domains, eth1.300 still absent. Measured,
-      #        boot e7f5b9d6. Removing the rename without fixing the shadowing
-      #        just moved the symptom.
-      #
-      #   systemd.network.networks."10-eth1".enable = mkForce false;
-      #     -> suppressed the host unit, but that was a workaround for the name
-      #        mismatch, not a fix for it.
-      #
-      # The actual cause was a hardcoded string in
-      # nixos/virtual-machine/nixos-shell-vm/s-router-cobalt-new/renderers.nix:
-      #
-      #   interfaceBridges = { wan = "br-wan"; ... }
-      #
-      # That map is the only source of the rendered WAN bridge, and nothing
-      # above it derives the name -- so with `br-wan` there, the host's
-      # br-cobalt-wan could never be the same L2 domain. It now says
-      # `br-cobalt-wan`, matching the platform binding, and every rendered
-      # member lands on the bridge the host actually provides:
-      #
-      #   eth1        -> br-cobalt-wan  (10-eth1, raw L2, unaddressed)
-      #   eth1.300    -> br-cobalt-wan  (21-eth1.300, the provider tag)
-      #   cor-wan-eca -> br-cobalt-wan  (local.sNodusWanAnchor, see above --
-      #                                  the rendered 40-cor-wan-eca unit was
-      #                                  NOT installed on the 2026-12-01 boot)
-      #
-      # One bridge, one L2 domain. No br-wan anywhere.
-      #
-      # ONE override is still required, and it is not a workaround for naming:
-      # `10-eth1` and the rendered `20-eth1` both match eth1 and want
-      # INCOMPATIBLE things -- 10-eth1 wants the port enslaved to a bridge as
-      # raw L2, 20-eth1 wants it left unbridged so `VLAN=eth1.300` can be
-      # created off it. A NIC cannot be both, and networkd applies only the
-      # first match, so 10-eth1 would win and the tag would never exist
-      # (AGENTS.md defect #2; eth1.300 absent in every trial boot measured so
-      # far). In the VM shape the guest owns this port and 10-eth1 is right; in
-      # the container shape the renderer owns it and 20-eth1 is right. So the
-      # host unit is disabled here, and only here -- production keeps 10-eth1
-      # exactly as today, which is the one thing that must not change.
-      systemd.network.networks."10-eth1".enable = lib.mkForce false;
-
-      # The LAN trunk has the SAME collision as eth1, on `mxl_lan0`, and it must
-      # be resolved the same way -- the renderer owns the physical trunk in the
-      # container shape.
-      #
-      # `cobalt-bridges.nix` emits `10-mxl_lan0.network` (Bridge=br-cobalt-lan)
-      # for the production shape, where the router's LAN side is a VM tap on
-      # br-cobalt-lan. The renderer emits `20-mxl_lan0.network`
-      # (Bridge=br-lan-trunk) because the inventory's `uplinks.trunk.bridge` is
-      # br-lan-trunk once the router runs as containers on this host. Both
-      # match `mxl_lan0`, networkd applies only the FIRST match in lexical
-      # order, so 10-mxl_lan0 won and the physical trunk was enslaved to
-      # br-cobalt-lan -- leaving the renderer's br-lan-trunk with NO member at
-      # all while `30-br-lan-trunk.network` still created all eight of its VLAN
-      # children (br-lan-trunk.{10,20,30,31,50,51,60,90}) off an empty bridge.
-      # Every tenant behind the LAN side is then NO-CARRIER. This is AGENTS.md
-      # defect #2, unchanged since boot 1f23524a -- the earlier note here that
-      # the LAN side was "untouched" stopped being true the moment the renderer
-      # began emitting 20-mxl_lan0.
-      #
-      # Disabling the host unit is what makes the renderer's binding the one
-      # that applies, exactly as for 10-eth1. Production keeps it.
-      systemd.network.networks."10-mxl_lan0".enable = lib.mkForce false;
-
-      # Wi-Fi must follow the trunk, not a hardcoded bridge.
-      #
-      # `wifi-ap.nix` builds cobalt-lan.{10,31,90} on `local.sNodusWifi.trunkBridge`
-      # and `ap-planes` then enslaves them to ap-mgmt / ap-clients-vpn /
-      # ap-unlock. Those bridges are created by that same unit, so if the VLAN
-      # children are built on a bridge that carries no traffic they come up but
-      # never pass a frame, the three plane bridges stay NO-CARRIER, and every
-      # BSS's preStart (`ip link show <bridge> | grep "state UP"`, 30 attempts
-      # then `exit 1`) kills its hostapd unit.
-      #
-      # The default is br-cobalt-lan, which is right for production (the VM tap
-      # keeps it populated). In this trial there is no VM and no tap, and the
-      # physical trunk now lives on br-lan-trunk (see the override above), so
-      # the default would rebuild the 55-AP-unit outage of boot 1f23524a. The
-      # option exists precisely so a container-shaped host can say this.
-      #
-      # cobalt-clients is NOT unaffected, and the earlier text here was wrong.
-      # It said `vlan30` (clientsBridge) "is fed by the access jack on mxl_lan3
-      # as well as by cobalt-lan.30 off the trunk" -- and that is exactly the
-      # defect: those are the ONLY two members, both physical.  On boot
-      # 26.05.20261113.f1e5c35 `mxl_lan3` had `carrier=0` and `mxl_lan0` (the
-      # trunk) had `carrier=0`, so `vlan30` was NO-CARRIER/state DOWN and took
-      # three consumers with it: every `ap-wlp1s*` unit looped in start-pre
-      # waiting for a bridge state hostapd alone can create, the host got no
-      # DHCP lease on `vlan30` and therefore no default route, and nebula
-      # could not handshake (`sendto: network is unreachable`), so
-      # 100.64.0.18 never converged.  The plane's real anchor is the
-      # `access-clients` veth serving 10.2.30.1, which the renderer puts in a
-      # DIFFERENT bridge (`clients`).  See
-      # network-site-esp/GAMP/HAT/router-new-wifi-nebula-2026-11-18.md.
-      #
-      # Do not "fix" that here: which bridge carries the tenant veth is
-      # inventory/renderer realization (`transitBridges.*.parentUplink`), not
-      # host policy.  This override stays as it is; the structural change is
-      # filed against network-renderer-nixos.
-      local.sNodusWifi.trunkBridge = lib.mkForce "br-lan-trunk";
-
-      # Host management stays on vlan30. It is the host's own underlay
-      # address (10.2.30.100) and the path nebula/ssh use, and vlan30 is fed by
-      # the access jack on mxl_lan3 as well as cobalt-lan.30 -- so it keeps
-      # working and must NOT be taken away as part of this trial.
-
-      _module.args.sRouterProdProfile = {
-        modelSource = relativeRepo.sourceModule "prod-network/testing";
-        labSelector = null;
-        productionSelector = "s-nodus";
-      };
-
-      # Hand the candidate to the carrier watcher instead of starting it here.
-      # The manager asserts that a carrier-controlled instance never also sets
-      # activation.startOnBoot, and that is the right division: the watcher
-      # starts the candidate when the WAN transceiver is present and stops it
-      # when the module is pulled, which is exactly the production behaviour we
-      # want to reproduce while testing.
-      #
-      # Production is dropped from the watcher's instance list in the same
-      # statement, so it is neither started by the watcher nor on boot (its
-      # startOnBoot is already false in the base configuration). The shared
-      # trunk ports are protected by the Conflicts= the manager sets between the
-      # two images, so starting the candidate stops prod.
-
-
-      systemd.services.cobalt-router-new-banner = {
-        description = "Announce the cobalt-router-new trial";
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = false;
+          script = ''
+            set -u
+            mkdir -p ${stateDir}
+            date +%s >${startedAt}
+            {
+              echo "=== trial start $(date -Is)"
+              echo "candidate:  ${newInstance}"
+              echo "production: ${prodInstance} (stopped for this boot)"
+              echo "deadline:   ${toString cfg.windowSeconds}s if egress is broken,"
+              echo "            ${toString cfg.egressOkWindowSeconds}s if egress works"
+              echo "captures:   in the candidate guest, /var/log/net-capture (on its state disk)"
+              echo "generation: $(readlink -f /nix/var/nix/profiles/system 2>/dev/null || echo unknown)"
+            } >>${logFile} 2>&1
+          '';
         };
-        script = ''
-          set -u
-          mkdir -p ${stateDir}
-          date +%s >${startedAt}
-          {
-            echo "=== trial start $(date -Is)"
-            echo "candidate:  ${newInstance}"
-            echo "production: ${prodInstance} (stopped for this boot)"
-            echo "deadline:   ${toString cfg.windowSeconds}s if egress is broken,"
-            echo "            ${toString cfg.egressOkWindowSeconds}s if egress works"
-            echo "captures:   in the candidate guest, /var/log/net-capture (on its state disk)"
-            echo "generation: $(readlink -f /nix/var/nix/profiles/system 2>/dev/null || echo unknown)"
-          } >>${logFile} 2>&1
-        '';
-      };
 
-      # Record whether the candidate ever came up. A trial that produced no
-      # traffic is only diagnosable if the log says whether the guest was ever
-      # healthy, so this is sampled rather than only logged at the end.
-      systemd.services.cobalt-router-new-verify = {
-        description = "Record candidate router health during the trial";
-        path = [
-          pkgs.coreutils
-          pkgs.gnugrep
-          pkgs.nixos-container
-          pkgs.systemd
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = false;
-          TimeoutStartSec = "60s";
+        # Record whether the candidate ever came up. A trial that produced no
+        # traffic is only diagnosable if the log says whether the guest was ever
+        # healthy, so this is sampled rather than only logged at the end.
+        systemd.services.cobalt-router-new-verify = {
+          description = "Record candidate router health during the trial";
+          path = [
+            pkgs.coreutils
+            pkgs.gnugrep
+            pkgs.nixos-container
+            pkgs.systemd
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = false;
+            TimeoutStartSec = "60s";
+          };
+          script = ''
+            set -u
+            ${dumpState}
+            {
+              echo "--- candidate health"
+              printf 'active: %s\n' "$(systemctl is-active ${newInstance}-vm 2>/dev/null || true)"
+              printf 'failed: %s\n' "$(systemctl is-failed ${newInstance}-vm 2>/dev/null || true)"
+              systemctl show ${newInstance}-vm.service \
+                -p NRestarts -p ActiveEnterTimestamp -p SubState 2>/dev/null || true
+              printf 'egress: %s\n' "$(timeout 90 ${lib.escapeShellArgs corePing} >/dev/null 2>&1 && echo ok || echo broken)"
+            } >>${logFile} 2>&1
+          '';
         };
-        script = ''
-          set -u
-          ${dumpState}
-          {
-            echo "--- candidate health"
-            printf 'active: %s\n' "$(systemctl is-active ${newInstance}-vm 2>/dev/null || true)"
-            printf 'failed: %s\n' "$(systemctl is-failed ${newInstance}-vm 2>/dev/null || true)"
-            systemctl show ${newInstance}-vm.service \
-              -p NRestarts -p ActiveEnterTimestamp -p SubState 2>/dev/null || true
-            printf 'egress: %s\n' "$(timeout 90 ${lib.escapeShellArgs corePing} >/dev/null 2>&1 && echo ok || echo broken)"
-          } >>${logFile} 2>&1
-        '';
-      };
 
-      systemd.timers.cobalt-router-new-verify = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "3min";
-          OnUnitActiveSec = "${toString cfg.verifyIntervalSeconds}s";
-          Unit = "cobalt-router-new-verify.service";
-          Persistent = false;
+        systemd.timers.cobalt-router-new-verify = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "3min";
+            OnUnitActiveSec = "${toString cfg.verifyIntervalSeconds}s";
+            Unit = "cobalt-router-new-verify.service";
+            Persistent = false;
+          };
         };
-      };
 
-      # The self-healing part. Polls instead of using a fixed deadline so the
-      # window can follow the candidate's actual state: short while egress is
-      # broken, long while it works.
-      systemd.services.cobalt-router-new-reboot = {
-        description = "End the cobalt-router-new trial and reboot into production";
-        path = [
-          pkgs.coreutils
-          pkgs.gnugrep
-          pkgs.nix
-          pkgs.nixos-container
-          pkgs.systemd
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = false;
-          TimeoutStartSec = "180s";
-        };
-        script = ''
-          set -u
-          marker=${rebootMarker}
-          if [ -e "$marker" ]; then
-            echo "cobalt-router-new: marker present since $(cat "$marker" 2>/dev/null || echo unknown);" \
-              "the host booted back into the specialization, refusing to reboot again" >>${logFile}
-            exit 0
-          fi
+        # The self-healing part. Polls instead of using a fixed deadline so the
+        # window can follow the candidate's actual state: short while egress is
+        # broken, long while it works.
+        systemd.services.cobalt-router-new-reboot = {
+          description = "End the cobalt-router-new trial and reboot into production";
+          path = [
+            pkgs.coreutils
+            pkgs.gnugrep
+            pkgs.nix
+            pkgs.nixos-container
+            pkgs.systemd
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = false;
+            TimeoutStartSec = "180s";
+          };
+          script = ''
+            set -u
+            marker=${rebootMarker}
+            if [ -e "$marker" ]; then
+              echo "cobalt-router-new: marker present since $(cat "$marker" 2>/dev/null || echo unknown);" \
+                "the host booted back into the specialization, refusing to reboot again" >>${logFile}
+              exit 0
+            fi
 
-          # A stale started-at (left over from an earlier trial) used to make
-          # `elapsed` instantly exceed the deadline, so the guard restored and
-          # rebooted within two minutes of every boot: a boot loop. Anchor the
-          # start to THIS boot whenever the recorded value predates it.
-          now_epoch=$(date +%s)
-          boot_epoch=$(( now_epoch - $(cut -d. -f1 /proc/uptime) ))
-          start=$(cat ${startedAt} 2>/dev/null || true)
-          case "$start" in
-            "" | *[!0-9]*) start=$boot_epoch ;;
-          esac
-          if [ "$start" -lt $(( boot_epoch - 120 )) ]; then
-            start=$boot_epoch
-          fi
-
-          # One recovery attempt per boot, ever. Without this a guard that
-          # restores a generation which still boots the candidate loops forever
-          # (observed 2026-11-10).
-          boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
-          attempt=${stateDir}/attempted-$boot_id
-          if [ -e "$attempt" ]; then
-            echo "cobalt-router-new: recovery already attempted on boot $boot_id; not rebooting again" >>${logFile}
-            exit 0
-          fi
-          : > "$attempt"
-          now=$(date +%s)
-          elapsed=$(( now - start ))
-
-          if timeout 90 ${lib.escapeShellArgs corePing} >/dev/null 2>&1; then
-            egress=ok
-            deadline=${toString cfg.egressOkWindowSeconds}
-          else
-            egress=broken
-            deadline=${toString cfg.windowSeconds}
-          fi
-
-          printf '%s cobalt-router-new egress=%s elapsed=%ss deadline=%ss\n' \
-            "$(date -Is)" "$egress" "$elapsed" "$deadline" >>${logFile}
-
-          if [ "$elapsed" -lt "$deadline" ]; then
-            exit 0
-          fi
-
-          ${dumpState}
-          date +%s >"$marker"
-          {
-            echo "--- trial end"
-            echo "egress at end: $egress (deadline ''${deadline}s, elapsed ''${elapsed}s)"
-            echo "rebooting to the default boot entry (production)"
-            echo "reboot requested at $(date -Is)"
-          } >>${logFile} 2>&1
-
-          # Derive the production generation from the profile history instead
-          # of trusting one file: the newest system-*-link whose closure is not
-          # a cobalt-router-new build. Self-healing even if a stale/incorrect
-          # base-generation file is present.
-          base=""
-          for link in $(ls -1dt /nix/var/nix/profiles/system-*-link 2>/dev/null); do
-            target=$(readlink -f "$link" 2>/dev/null || true)
-            case "$target" in
-              "" | *cobalt-router-new*) continue ;;
+            # A stale started-at (left over from an earlier trial) used to make
+            # `elapsed` instantly exceed the deadline, so the guard restored and
+            # rebooted within two minutes of every boot: a boot loop. Anchor the
+            # start to THIS boot whenever the recorded value predates it.
+            now_epoch=$(date +%s)
+            boot_epoch=$(( now_epoch - $(cut -d. -f1 /proc/uptime) ))
+            start=$(cat ${startedAt} 2>/dev/null || true)
+            case "$start" in
+              "" | *[!0-9]*) start=$boot_epoch ;;
             esac
-            base=$target
-            break
-          done
-          if [ -z "$base" ]; then
-            base=$(cat ${baseGeneration} 2>/dev/null || true)
-          fi
-          if [ -n "$base" ] && [ -d "$base" ]; then
-            echo "restoring production generation $base before rebooting"
-            nix-env -p /nix/var/nix/profiles/system --set "$base" || echo "WARNING: could not restore $base"
-          else
-            echo "WARNING: no recorded production generation; reboot would stay on the specialization"
-          fi
+            if [ "$start" -lt $(( boot_epoch - 120 )) ]; then
+              start=$boot_epoch
+            fi
 
-          echo "cobalt-router-new: egress=$egress, ''${elapsed}s elapsed >= ''${deadline}s; rebooting to the default entry"
-          systemctl reboot
-        '';
-      };
+            # One recovery attempt per boot, ever. Without this a guard that
+            # restores a generation which still boots the candidate loops forever
+            # (observed 2026-11-10).
+            boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
+            attempt=${stateDir}/attempted-$boot_id
+            if [ -e "$attempt" ]; then
+              echo "cobalt-router-new: recovery already attempted on boot $boot_id; not rebooting again" >>${logFile}
+              exit 0
+            fi
+            : > "$attempt"
+            now=$(date +%s)
+            elapsed=$(( now - start ))
 
-      systemd.timers.cobalt-router-new-reboot = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          # Poll from early boot: a candidate that never boots must still return
-          # the site to production once the broken-egress window expires.
-          OnBootSec = "60s";
-          # OnUnitActiveSec does NOT re-arm for a Type=oneshot service that
-          # runs and exits: measured on 2026-11-09, the trial ran 8624s against
-          # a 600s deadline and only rebooted when an unrelated activation
-          # happened to start the unit again. OnUnitInactiveSec is relative to
-          # the previous run finishing, which is what a poll loop needs.
-          OnUnitInactiveSec = "${toString cfg.probeIntervalSeconds}s";
-          Unit = "cobalt-router-new-reboot.service";
-          Persistent = false;
+            if timeout 90 ${lib.escapeShellArgs corePing} >/dev/null 2>&1; then
+              egress=ok
+              deadline=${toString cfg.egressOkWindowSeconds}
+            else
+              egress=broken
+              deadline=${toString cfg.windowSeconds}
+            fi
+
+            printf '%s cobalt-router-new egress=%s elapsed=%ss deadline=%ss\n' \
+              "$(date -Is)" "$egress" "$elapsed" "$deadline" >>${logFile}
+
+            if [ "$elapsed" -lt "$deadline" ]; then
+              exit 0
+            fi
+
+            ${dumpState}
+            date +%s >"$marker"
+            {
+              echo "--- trial end"
+              echo "egress at end: $egress (deadline ''${deadline}s, elapsed ''${elapsed}s)"
+              echo "rebooting to the default boot entry (production)"
+              echo "reboot requested at $(date -Is)"
+            } >>${logFile} 2>&1
+
+            # Derive the production generation from the profile history instead
+            # of trusting one file: the newest system-*-link whose closure is not
+            # a cobalt-router-new build. Self-healing even if a stale/incorrect
+            # base-generation file is present.
+            base=""
+            for link in $(ls -1dt /nix/var/nix/profiles/system-*-link 2>/dev/null); do
+              target=$(readlink -f "$link" 2>/dev/null || true)
+              case "$target" in
+                "" | *cobalt-router-new*) continue ;;
+              esac
+              base=$target
+              break
+            done
+            if [ -z "$base" ]; then
+              base=$(cat ${baseGeneration} 2>/dev/null || true)
+            fi
+            if [ -n "$base" ] && [ -d "$base" ]; then
+              echo "restoring production generation $base before rebooting"
+              nix-env -p /nix/var/nix/profiles/system --set "$base" || echo "WARNING: could not restore $base"
+            else
+              echo "WARNING: no recorded production generation; reboot would stay on the specialization"
+            fi
+
+            echo "cobalt-router-new: egress=$egress, ''${elapsed}s elapsed >= ''${deadline}s; rebooting to the default entry"
+            systemctl reboot
+          '';
+        };
+
+        systemd.timers.cobalt-router-new-reboot = {
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            # Poll from early boot: a candidate that never boots must still return
+            # the site to production once the broken-egress window expires.
+            OnBootSec = "60s";
+            # OnUnitActiveSec does NOT re-arm for a Type=oneshot service that
+            # runs and exits: measured on 2026-11-09, the trial ran 8624s against
+            # a 600s deadline and only rebooted when an unrelated activation
+            # happened to start the unit again. OnUnitInactiveSec is relative to
+            # the previous run finishing, which is what a poll loop needs.
+            OnUnitInactiveSec = "${toString cfg.probeIntervalSeconds}s";
+            Unit = "cobalt-router-new-reboot.service";
+            Persistent = false;
+          };
         };
       };
-    };
     })
   ];
 }

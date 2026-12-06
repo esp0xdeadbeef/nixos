@@ -51,7 +51,7 @@ let
     inventory = inventoryInput;
     controlPlaneModelInput = controlPlaneModelInput;
     networkRealizationModelInput = networkRealizationModelInput;
-    rootLockIdentity = builtins.hashString "sha256" (builtins.readFile ../../../../flake.lock);
+    rootLockIdentity = builtins.hashString "sha256" (builtins.readFile ../../../flake.lock);
   };
 
   canonicalBundle = pipeline.bundle;

@@ -23,11 +23,9 @@ let
   prodImage = "/nix/store/7mdq7c7f6l9i651v8idi2lxl886js87j-nixos-vm";
 in
 {
-  s-router-cobalt-new = derived.s-router-cobalt-new;
-
-  # Prod cobalt router is the carrier-managed instance (see ./vm-host.nix);
-  # s-router-cobalt-new is kept only as the rollback target, so its image must
-  # stay buildable.
+  # The only cobalt router VM left. `s-router-cobalt-new` is no longer a VM: the
+  # candidate shape is the host-container specialisation in ./cobalt-router-new.nix
+  # (containers on this host, not a nixos-shell guest), so it has no image here.
   s-router-cobalt-prod =
     if builtins.pathExists prodImage then
       pkgs.runCommandLocal "s-router-cobalt-prod-pinned-nixos-vm"

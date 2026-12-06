@@ -2,9 +2,11 @@
 
 # nixos-shell VM host for s-nodus (BPI-R4 Pro 4E, aarch64).
 #
-# Runs one instance -- s-router-cobalt-new -- through the same
+# Runs one instance -- s-router-cobalt-prod -- through the same
 # nixos-shell-vm-manager module the servers use.  (Tang used to be a second
-# instance here; it is now a plain host container, see ./tang.nix.)
+# instance here; it is now a plain host container, see ./tang.nix. The
+# candidate shape s-router-cobalt-new is likewise no longer a VM: it is the
+# host-container specialisation in ./cobalt-router-new.nix.)
 # It is NOT the shared
 # server/nixos-shell-vm-inventory.nix: that imports prod-network/current/
 # inventory-neon.nix (a protected production path) to derive one VLAN3 DNS
@@ -30,16 +32,6 @@ let
   vmImageBuilds = import ./vm-images.nix { inherit lib pkgs; derived = derivedVmImages; };
 
   vmNics = {
-    s-router-cobalt-new = [
-      {
-        nicId = "lan-trunk";
-        bridge = "br-cobalt-lan";
-      }
-      {
-        nicId = "wan";
-        bridge = "br-cobalt-wan";
-      }
-    ];
     s-router-cobalt-prod = [
       {
         nicId = "lan-trunk";
@@ -181,20 +173,11 @@ in
       lib.genAttrs
         [
           "s-router-cobalt-prod"
-          "s-router-cobalt-new"
         ]
         (
           name:
-          let
-            other =
-              if name == "s-router-cobalt-prod" then "s-router-cobalt-new" else "s-router-cobalt-prod";
-          in
           {
-            description =
-              if name == "s-router-cobalt-prod" then
-                "cobalt site router, aarch64 port, production shape (nixos-shell)"
-              else
-                "cobalt site router, aarch64 port, testing shape (nixos-shell)";
+            description = "cobalt site router, aarch64 port, production shape (nixos-shell)";
 
             image = vmImageBuilds.${name};
 
@@ -227,12 +210,11 @@ in
 
             runner = {
               stopGraceSeconds = 60;
-              # Two instances attach to the same host bridge ports, so they
-              # must never run together. `Conflicts=` is a [Unit] directive;
-              # serviceConfig renders into [Service], where systemd ignores it
-              # ("Unknown key 'Conflicts' in section [Service]"), so it is
-              # set through the manager's unitConfig instead.
-              unitConfig.Conflicts = [ "${other}-vm.service" ];
+              # Only one cobalt router VM now exists, so there is no peer to
+              # conflict with. `Conflicts=` is a [Unit] directive; when a peer
+              # existed it had to go through `unitConfig` (serviceConfig renders
+              # into [Service], where systemd ignores it). With no peer it is
+              # simply omitted.
               # QGA device so the health check and graceful shutdown work.
               # The NICs (br-cobalt-lan / br-cobalt-wan) are set by the VM's own
               # virtualisation.qemu.networkingOptions.
@@ -288,8 +270,8 @@ in
     # logged "tap-lan-trunk did not appear" three minutes before the trial
     # started the VM, so the guest's wan tap stayed unenslaved and got no DHCP
     # lease. Bind the attach to the VM units so it re-runs on every start.
-    wantedBy = [ "s-router-cobalt-new-vm.service" "s-router-cobalt-prod-vm.service" ];
-    after = [ "s-router-cobalt-new-vm.service" "s-router-cobalt-prod-vm.service" ];
+    wantedBy = [ "s-router-cobalt-prod-vm.service" ];
+    after = [ "s-router-cobalt-prod-vm.service" ];
     # NOTE: no `partOf`. PartOf propagates in BOTH directions: when this unit
     # is restarted during `nixos-rebuild switch`, systemd also stops/restarts
     # the listed VM units. That took the production cobalt router down for 13
