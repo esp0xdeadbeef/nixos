@@ -29,9 +29,6 @@ keys:
   - &s-router-access age1e5jk0alk58pksmvqtvfkhwv8prlyd748m8jn7aq5jp88yjfwl9zqx0yn6l
   - &s-router-test age1ry9jff7wmz6aenhhvna4qk280jtnruhhffzwyd6uwa2dljy0p5wqajh9p9
   - &s-router-nixos age1uzapfs5d9x0vt7qpfq9tyqwg8c9yquc745p8qhxulhew30yshcds4n64km
-  - &codex-jail age123fj9yey9cvkef5mn6cjqa2e4zrde9wa78ghlkp6vvag7qk65q3qcrat5w
-  - &codex-jail-r age1zc8qevlgymsjweav076vk65ae6ef4n9x8fklv6ue45xl4czrqcpqdpepc3
-  - &codex-jail-u age198xl6chpupaf6ecyqkcsg2j2mxf0s894csnxxdw6u0m4mjx7qgjqghg498
   - &s-agents-r age1hclj2nd6nakml6jc5l2fmnl7yye9m7at2v7fvfjzktpw9j6f2apqlgnn2l
   - &s-agents-u age15xwz0r777f0lw2zkgw86jdgvqa3ey979udj3rxayta6pjle2k9hshu805h
   - &l-envil-llm-jail age1my0wzset83fpqn8aac7kd4zcdjjmeapxnqy6r9qg36jhe7t8x43qdf7frg
@@ -553,7 +550,6 @@ creation_rules:
           - *l-esp-deadbeef
           - *s-agents-u
           - *s-agents-r
-          - *codex-jail-u
   - path_regex: '^(secrets/)*s-router-(test|nixos).*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
@@ -562,9 +558,6 @@ creation_rules:
           - *l-esp-deadbeef
           - *s-router-test
           - *s-router-nixos
-          - *codex-jail
-          - *codex-jail-u
-          - *codex-jail-r
   - path_regex: '^(secrets/)*s-router-clab.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
@@ -573,19 +566,7 @@ creation_rules:
           - *l-esp-deadbeef
           - *s-router-test
           - *s-router-nixos
-          - *codex-jail
-          - *codex-jail-u
-          - *codex-jail-r
           - *s-router-clab
-  - path_regex: '^(secrets/)*codex-jail.*\.(env|ya?ml)$'
-    encrypted_regex: ".*"
-    key_groups:
-      - age:
-          - *l-esp-root
-          - *l-esp-deadbeef
-          - *codex-jail
-          - *codex-jail-u
-          - *codex-jail-r
   - path_regex: '^(secrets/)*l-envil-llm-jail.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
@@ -609,9 +590,6 @@ creation_rules:
           - *l-esp-deadbeef
           - *l-portal-u
           - *l-portal-r
-          - *codex-jail
-          - *codex-jail-u
-          - *codex-jail-r
           - *hetz-test
 
   - path_regex: '^(secrets/)*cobalt-switch-.*\.(env|ya?ml)$'
