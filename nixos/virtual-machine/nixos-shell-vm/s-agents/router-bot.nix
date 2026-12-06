@@ -117,6 +117,7 @@
   # the host eval loop and hands every checkout/eval error to one fixer agent.
   systemd.services.router-nixos-eval-watch = {
     description = "NixOS eval watcher and fixer";
+    wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
@@ -131,7 +132,6 @@
         "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
         "ROUTER_AGENT_TIMEOUT=86400"
         "ROUTER_THINKING=max"
-        "ROUTER_EVAL_HOSTS=s-tau s-gamma l-envil l-esp s-sigma s-nodus"
       ];
       StandardInput = "null";
       KillMode = "process";
