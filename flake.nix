@@ -353,7 +353,7 @@
     # with CONFIG_EFI_LOADER) and boots an ESP through systemd-boot, instead of
     # the signed vendor OpenWrt firmware and its raw FIT.
     nixos-hardware-bpi-r4-pro = {
-      url = "github:esp0xdeadbeef/nixos-hardware/6c0f2c58324f96ae468a722465511388242dca6d";
+      url = "github:esp0xdeadbeef/nixos-hardware/71a334dc6eea8c843d7a8b6616ddec7fb0aec5a8";
       # Share the fleet's nixpkgs rather than pulling the fork's own pin into
       # the module system as a second nixpkgs.
       inputs.nixpkgs.follows = "nixpkgs";
