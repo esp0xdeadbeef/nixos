@@ -353,29 +353,35 @@
     # with CONFIG_EFI_LOADER) and boots an ESP through systemd-boot, instead of
     # the signed vendor OpenWrt firmware and its raw FIT.
     nixos-hardware-bpi-r4-pro = {
-      url = "github:esp0xdeadbeef/nixos-hardware/71a334dc6eea8c843d7a8b6616ddec7fb0aec5a8";
+      url = "github:esp0xdeadbeef/nixos-hardware/fad70528741124322a3f37e9e897a870fabca33d";
       # Share the fleet's nixpkgs rather than pulling the fork's own pin into
       # the module system as a second nixpkgs.
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # Same fork, but on the `x13s-bluetooth-mac-race` branch: PR #1751's x13s
-    # rework (hardware.lenovo.x13s.* options, feature-keyed kernel patch series)
-    # plus the Bluetooth MAC race fix. Used ONLY by l-portal-unstable, so the
-    # pinned `nixos-hardware` input above stays the rollback target for every
-    # deployed host.
+    # Same fork, but on the `x13s-pr1751-sync` branch: upstream PR #1751's x13s
+    # rework (`hardware.lenovo.x13s.*` options, feature-keyed kernel patch
+    # series under `lenovo/thinkpad/x13s/patches/<feature>/<kernel-baseline>/`)
+    # plus our fork-only Bluetooth MAC race fix. Used ONLY by l-portal-unstable,
+    # so the pinned `nixos-hardware` input above stays the rollback target for
+    # every deployed host.
     #
-    # NOTE: this branch still carries the OLD 2-commit pre-EFI version of
-    # bananapi/bpi-r4-pro (board support + README only -- no efi.nix/fip.nix/
-    # atf.nix, none of the reboot fixes), because it branched before the EFI
-    # rework.  Harmless today: l-portal-unstable never imports that module, so
-    # the stale copy is dead weight in the flake graph.  It is NOT the same
-    # module the `nixos-hardware-bpi-r4-pro` input above pins.
+    # The branch is a fast-forward of the PR head (commit `9685e109`, PR
+    # updated 2026-12-04) with a single extra commit on top:
+    # `fix(thinkpad/x13s): wait for a mgmt index before setting the Bluetooth
+    # MAC`. That fix is NOT in the PR -- the PR head still carries the older
+    # btmon-ring-buffer wait -- so it is the only reason this input is a fork
+    # rather than `github:BrainWart/nixos-hardware/x13s-updates` directly.
+    # When the fix lands upstream, drop this input and follow the PR head.
+    #
+    # The branch carries no bananapi content: it is cut from the PR head, not
+    # from the pre-EFI fork lineage. The BPI-R4 Pro module is the separate
+    # `nixos-hardware-bpi-r4-pro` input above.
     #
     # The PR is still open upstream; when it merges, drop this input and point
     # `nixos-hardware` at the upstream rev instead.
     nixos-hardware-x13s = {
-      url = "github:esp0xdeadbeef/nixos-hardware/cb28461df42dfba83315032e0c50a366c2184ba6";
+      url = "github:esp0xdeadbeef/nixos-hardware/ad66c0d3df1d59e43dae82b30d670b64190479b3";
       # Follow the fleet's nixpkgs instead of the fork's own pin. The x13s
       # module only contributes board support; pulling a second nixpkgs into the
       # module system makes `nix.registry.nixpkgs` ambiguous.
