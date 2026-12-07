@@ -118,6 +118,42 @@ in
     };
   };
 
+  # Audit whether the Containerlab/lab tests can actually fail when lab behavior
+  # is wrong. This is not a coverage counter; it runs mutation checks and fixes
+  # scaffolding tests.
+  systemd.services.router-lab-audit = {
+    description = "Containerlab/lab usefulness audit";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ] ++ environment ++ [
+        "ROUTER_AGENT_TIMEOUT=86400"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "86400";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-lab-audit.sh";
+    };
+  };
+
+  systemd.timers.router-lab-audit = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2h";
+      OnUnitActiveSec = "24h";
+      Persistent = true;
+    };
+  };
+
   # Periodic scanner for CI cache, lock-file, offline, and deviation signals.
   # The scanner starts one fixer agent; it does not repair CI itself.
   systemd.services.router-ci-audit = {
