@@ -1,6 +1,8 @@
 { lib, config, ... }:
 let
   cfg = config.local.llmClients.agentModel;
+  # Single source of truth, shared with profiles/home-manager/deepseek.nix.
+  default = import ../../llm-agent-model.nix;
 in
 {
   # The default model every non-interactive agent on this host runs with. This
@@ -11,22 +13,19 @@ in
   # used to drift between the host that starts the agent and the interactive
   # default on a workstation.
   #
-  # The default matches the declarative workstation default: the DeepSeek
-  # provider's pro model, in Pi's `provider/modelId` form. This is the same
-  # model `profiles/home-manager/claude-code.nix` pins as l-esp's agent default
-  # (ANTHROPIC_MODEL=deepseek-v4-pro[1m]); the interactive `pi` settings.json
-  # on a workstation still carries a leftover `deepseek-flash` and is not the
-  # source of truth for what agents should run.
+  # The defaults come from profiles/llm-agent-model.nix, which the interactive
+  # `pi` seed in profiles/home-manager/deepseek.nix also reads, so the router
+  # bot and an interactive `pi` can never disagree.
   options.local.llmClients.agentModel = {
     provider = lib.mkOption {
       type = lib.types.str;
-      default = "deepseek";
+      default = default.provider;
       description = "Provider portion of the default agent model.";
     };
 
     model = lib.mkOption {
       type = lib.types.str;
-      default = "deepseek-v4-pro";
+      default = default.model;
       description = "Model ID portion of the default agent model.";
     };
 
@@ -47,7 +46,7 @@ in
         "xhigh"
         "max"
       ];
-      default = "max";
+      default = default.thinkingLevel;
       description = "Default thinking level for non-interactive agents.";
     };
 
