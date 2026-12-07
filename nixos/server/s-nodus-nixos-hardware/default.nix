@@ -97,13 +97,6 @@ in
     # BL2 + FIP from inputs.nixos-hardware-bpi-r4-pro's bananapi/bpi-r4-pro (fip.nix) and
     # systemd-boot on the ESP (efi.nix).
 
-    # Optional machine-local overrides.  The board keeps its own copy at
-    # /etc/nixos.local.nix (mirrored by the rsync deploy) so an on-board
-    # rebuild can set nixpkgs.buildPlatform = aarch64-linux and build
-    # natively; the checked-in default cross-builds from x86_64 for the
-    # card image.  Kept out of this dir so the repo rsync cannot clobber it.
-    ./local-overrides.nix
-
     # Run the aarch64 cobalt router VM here (see ./vm-host.nix for why this is
     # a single-instance config rather than the shared fleet inventory).
     inputs.nixos-shell-vm-manager.nixosModules.default
@@ -311,10 +304,12 @@ in
   # needs the secrets from the very rebuild being blocked.
   #
   # Leaving buildPlatform equal to hostPlatform means a rebuild on the board
-  # builds natively, which is what actually has to work.  The SD image is still
-  # produced the same way it always was: nixpkgs' cross machinery is selected by
-  # the eval/build platform pair, and mk-sd-image.sh runs on a host that can
-  # satisfy whichever it picks (the builders serve both aarch64 and x86_64).
+  # builds natively, which is what actually has to work.  Building the card on
+  # an x86_64 machine does not need this option to change: the flake derives
+  # `s-nodus-nixos-hardware-cross-x86_64` from `./system.nix`, an evaluation of
+  # this same configuration with buildPlatform = x86_64-linux, and
+  # mk-sd-image.sh selects it by host architecture.  See the cross-variant
+  # comment in flake.nix for why the choice cannot be made by the builder.
   nixpkgs.hostPlatform = "aarch64-linux";
   nixpkgs.buildPlatform = lib.mkDefault "aarch64-linux";
 

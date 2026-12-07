@@ -59,14 +59,40 @@ if [ -n "${NIXOS_HARDWARE:-}" ]; then
   echo ">> using nixos-hardware from $NIXOS_HARDWARE"
 fi
 
+# The host configuration to realise, selected by the architecture of the
+# machine doing the build.
+#
+# This host's `nixpkgs.buildPlatform` defaults to aarch64-linux so that an
+# ON-BOARD rebuild builds natively (see the buildPlatform comment in
+# ./default.nix). On an x86_64 machine that means every derivation is
+# `system = aarch64-linux`, so the work goes to builders that emulate it under
+# qemu-aarch64, which is what made this image take hours.
+#
+# The flake therefore also derives `s-nodus-cross-x86_64`: the SAME system,
+# evaluated with `nixpkgs.buildPlatform = x86_64-linux`, so every derivation in
+# the graph -- the patched kernel included -- is `system = x86_64-linux` and any
+# x86_64 machine compiles it natively, with no aarch64 CPU, emulation or VM in
+# the loop. See the cross-variant comment in flake.nix.
+#
+# Nothing here is machine-local or impure: the platform is part of the
+# configuration's flake attribute, so it evaluates purely and caches normally.
+# Override with S_NODUS_ATTR=nixosConfigurations.<name> to build either variant
+# explicitly.
+case "$(uname -m)" in
+  x86_64) DEFAULT_ATTR="nixosConfigurations.s-nodus-cross-x86_64" ;;
+  *) DEFAULT_ATTR="nixosConfigurations.s-nodus" ;;
+esac
+CONFIG_ATTR="${S_NODUS_ATTR:-$DEFAULT_ATTR}"
+
 # Every `nix build` in this script goes through nix_build, which applies the
 # NIXOS_HARDWARE override once so every artifact (BL2, FIP, rootfs, the ESP
 # builder, the toplevel) is taken from the same nixos-hardware revision.  A
 # mixed build would let the firmware and the system disagree, which on this
 # board means an unbootable card.
 #
-# Build speed is handled in nix_build below: on an x86_64 build machine it
-# cross-builds instead of running aarch64 builders under qemu-aarch64.
+# Build speed is handled by CONFIG_ATTR above: on an x86_64 build machine the
+# cross variant is built (natively compiled) instead of asking aarch64 builders
+# to emulate it.
 nix_build() {
   local attr="$1"
   local override=()
@@ -108,28 +134,15 @@ nix_build() {
     override=(--override-input "nixos-hardware" "path:$NIXOS_HARDWARE")
   fi
 
-  # Cross-build on a non-aarch64 machine.
+  # The build platform is chosen by CONFIG_ATTR above, not by flags here.
   #
-  # `nixpkgs.buildPlatform` defaults to aarch64-linux for this host, so a plain
-  # `nix build .#...` yields aarch64 builders that run under qemu-aarch64
-  # (10-50x slower -- the ~7 GiB closure did not finish in hours).  The override
-  # lives in /etc/nixos.local.nix (imported by ./local-overrides.nix), NOT in a
-  # `--expr` here.
-  #
-  # It used to be `nix build --impure --expr "getFlake ... extendModules ..."`.
-  # That re-evaluated the whole flake on every call (`builtins.getFlake`
-  # bypasses the eval cache: ~5 minutes before a single compiler started), so
-  # the platform override now lives in /etc/nixos.local.nix instead.
-  #
-  # --impure is NOT optional: ./local-overrides.nix imports
-  # /etc/nixos.local.nix, an absolute path outside the flake.  A pure
-  # evaluation cannot see it, so `buildPlatform` stays aarch64-linux and the
-  # entire closure is built under qemu-aarch64 (measured: 2h21m on the VM
-  # images with no progress).  `nix eval .#...` vs `nix eval --impure .#...`
-  # gives aarch64-linux vs x86_64-linux -- that is the difference between an
-  # hours-long emulated build and a cross build.
-  nix build --impure "${override[@]}" "${extra[@]}" \
-    "$REPO#nixosConfigurations.s-nodus.config.$attr" --print-out-paths --no-link
+  # It used to be an impure, machine-local override: a /etc/nixos.local.nix
+  # module (imported by the removed ./local-overrides.nix) read through
+  # `builtins.pathExists`, which only works under `--impure` -- and which made
+  # the whole build graph depend on a file outside the flake, so a pure
+  # evaluation silently fell back to an emulated aarch64 build instead.
+  nix build "${override[@]}" "${extra[@]}" \
+    "$REPO#$CONFIG_ATTR.config.$attr" --print-out-paths --no-link
 }
 
 # SD geometry (512-byte sectors); must match disko.nix.

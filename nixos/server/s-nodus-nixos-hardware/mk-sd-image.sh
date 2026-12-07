@@ -82,6 +82,25 @@ resolve_sgdisk() {
 SGDISK="$(resolve_sgdisk)"
 [ -x "$SGDISK" ] || { echo "!! could not resolve sgdisk"; exit 1; }
 
+# The host configuration to realise, selected by the architecture of the
+# machine doing the build.
+#
+# This host's `nixpkgs.buildPlatform` defaults to aarch64-linux so an ON-BOARD
+# rebuild builds natively (see the buildPlatform comment in ./default.nix). On
+# an x86_64 machine that means emulated aarch64 builds; the flake also derives
+# `s-nodus-nixos-hardware-cross-x86_64`, the same system evaluated with
+# `nixpkgs.buildPlatform = x86_64-linux`, whose derivations are all
+# `system = x86_64-linux` and therefore compile natively. See the
+# cross-variant comment in flake.nix.
+#
+# Override with S_NODUS_ATTR=nixosConfigurations.<name> to pick either variant
+# explicitly.
+case "$(uname -m)" in
+  x86_64) DEFAULT_ATTR="nixosConfigurations.s-nodus-nixos-hardware-cross-x86_64" ;;
+  *) DEFAULT_ATTR="nixosConfigurations.s-nodus-nixos-hardware" ;;
+esac
+CONFIG_ATTR="${S_NODUS_ATTR:-$DEFAULT_ATTR}"
+
 find_vendor_img() {
   local home; home="$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)"
   [ -n "$home" ] || home="$HOME"
@@ -106,7 +125,7 @@ build() {
   echo ">> building NixOS FIT for s-nodus"
   local FIT
   FIT=$(nix build --builders '' --print-out-paths --no-link \
-    "$REPO#nixosConfigurations.s-nodus-nixos-hardware.config.system.build.bpiR4ProFit")
+    "$REPO#$CONFIG_ATTR.config.system.build.bpiR4ProFit")
   echo "   FIT = $FIT ($(stat -c%s "$FIT") bytes)"
 
   local fsz; fsz=$(stat -c%s "$FIT")
@@ -117,7 +136,7 @@ build() {
   echo ">> building the SD root filesystem (btrfs image with the store closure)"
   local ROOTFS
   ROOTFS=$(nix build --print-out-paths --no-link \
-    "$REPO#nixosConfigurations.s-nodus-nixos-hardware.config.system.build.rootfsImage")
+    "$REPO#$CONFIG_ATTR.config.system.build.rootfsImage")
   echo "   rootfs = $ROOTFS ($(du -h --apparent-size "$ROOTFS" | cut -f1) apparent)"
 
   # Size the root partition to the rootfs image, then add slack so the first
@@ -262,7 +281,7 @@ root() {
     echo "   NOTE: this evaluates the whole network pipeline; if the board OOMs,"
     echo "         build it elsewhere and pass the path as the second argument."
     ROOT_IMAGE=$(nix build --builders '' --print-out-paths --no-link \
-      "$REPO#nixosConfigurations.s-nodus-nixos-hardware.config.system.build.rootfsImage")
+      "$REPO#$CONFIG_ATTR.config.system.build.rootfsImage")
   fi
   echo "   rootfs = $ROOT_IMAGE"
 
@@ -419,7 +438,7 @@ populate() {
   if [ -z "$ROOT_IMAGE" ]; then
     echo ">> building the root filesystem image"
     ROOT_IMAGE=$(nix build --print-out-paths --no-link \
-      "$REPO#nixosConfigurations.s-nodus-nixos-hardware.config.system.build.rootfsImage")
+      "$REPO#$CONFIG_ATTR.config.system.build.rootfsImage")
   fi
   echo "   rootfs = $ROOT_IMAGE"
 
