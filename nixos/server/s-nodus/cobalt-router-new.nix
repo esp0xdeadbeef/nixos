@@ -318,6 +318,16 @@ in
           # host back on it before rebooting. Without this the guard rebooted
           # into the specialization again (the profile still pointed at it) and
           # a trial could never end on its own.
+          #
+          # Create the state dir first. It used to be created by a trial boot,
+          # so a host that has never run the specialisation (or whose /persist
+          # was rebuilt) has no /persist/cobalt-router-new and the redirection
+          # below failed the whole unit:
+          #   line 24: /persist/cobalt-router-new/base-generation: No such file
+          #   or directory
+          # which made every production boot report `degraded`. The directory is
+          # this unit's own output, so it creates it.
+          mkdir -p ${stateDir}
           # Only a production boot may record the base generation: this unit also
           # runs inside the trial, and on 2026-11-09 it wrote the *trial* path
           # here, so the guard "restored" the trial and the box looped.
