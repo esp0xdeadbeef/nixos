@@ -133,9 +133,25 @@ in
   # PR #1751 testing: the module's Bluetooth MAC block is gated on
   # `hardware.bluetooth.enable`, so with Bluetooth off none of it runs and the
   # `bluetooth-x13s-mac` oneshot (wait for hci0 firmware -> btmgmt pub
-  # public-addr) is never exercised. Enabling it here is what actually tests
-  # that code path on this hardware.
-  hardware.bluetooth.enable = true;
+  # public-addr) is never exercised.
+  #
+  # It is left OFF here: on this machine the controller never finishes the
+  # bring-up, so there is nothing for the MAC path to set.
+  #
+  # `hci0` appears in /sys/class/bluetooth and the QCA firmware download reports
+  # "setup on UART is completed", but the device stays `DOWN RAW` with
+  # `ACL MTU: 0:0` and address 00:00:00:00:5A:AD, and `btmgmt info` keeps
+  # answering "Index list with 0 items": `hci_register_dev` never completed, so
+  # there is no management index. `hciconfig` shows the HCI exchange is
+  # one-sided (`TX 174199 bytes / 712 commands` against `RX 384 bytes / 41
+  # events`), i.e. the chip is not answering. That is a hardware/firmware
+  # condition of this unit, not a module or config defect -- it last worked on
+  # 2026-11-09 and has failed on every boot since.
+  #
+  # Enabling this only makes `bluetooth-x13s-mac.service` wait 20s and fail on
+  # every boot (`bluetooth.service` is `requiredBy` it, so Bluetooth is then
+  # dead anyway). Re-enable once `btmgmt info` shows an index on a clean boot.
+  hardware.bluetooth.enable = false;
 
   # The TPM the Clevis chain depends on: the Qualcomm QSEECOM transport is not
   # mainline, so these patches are required. They are the same four patches

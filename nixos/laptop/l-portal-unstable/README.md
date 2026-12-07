@@ -10,11 +10,29 @@ known-good `l-portal`, which stays the rollback target.
 ## Differences from l-portal
 
 - Board support comes from the `x13s` module on the PR branch instead of the
-  pinned `nixos-hardware` input.
+  pinned `nixos-hardware` input. The input is our fork's `x13s-pr1751-sync`
+  branch: the upstream PR head plus two fork-only commits the PR does not carry
+  (the Bluetooth MAC management-index wait, and making the serdev rebind
+  opt-in).
+- Bluetooth: `hardware.bluetooth.enable = true` turns on the module's
+  `bluetooth-x13s-mac` oneshot. The serdev attach races the unit on this board,
+  so the unit usually times out waiting for a mgmt index and fails. The rebind
+  recovery is deliberately left off (`bluetoothMACRebind` defaults to `false`):
+  on 6.18.66 writing `unbind` to `/sys/bus/serial/drivers/hci_uart_qca` oopses
+  in `qca_close` -> `debugfs_remove`, kills the unit with SIGSEGV and leaves
+  the controller unbound for the rest of the boot. The unit now fails fast
+  instead of wedging the driver.
 - The four TPM patches are no longer carried locally in `hardware/tpm.nix`
   (removed here); they are selected through the module's
   `hardware.x13s.patches.tpm.enable`. Importing both would apply the series
   twice and fail the patch phase.
+- Kernel patches are chosen per *feature* and per *kernel baseline*: the module
+  picks the greatest `lenovo/thinkpad/x13s/patches/<feature>/<version>/` that
+  is not newer than the kernel this host builds. On the current 6.18 kernel
+  only `camera` and `tpm` have a `6.18` baseline; `bugfix`, `suspend`,
+  `deepsleep`, `hibernate`, `mst` and `ec` need 7.3 / 7.4-rc3 and enabling one
+  here trips the module's own assertion rather than silently building
+  unpatched. Re-audit the enabled set whenever `boot.kernelPackages` moves.
 - `hardware.lenovo.x13s.wifiMAC = ""` keeps the SOPS-backed udev rule in
   `default.nix` as the sole owner of the Wi-Fi address, instead of letting the
   module generate a machine-id-derived MAC for the same device.

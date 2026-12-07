@@ -367,12 +367,25 @@
     # every deployed host.
     #
     # The branch is a fast-forward of the PR head (commit `9685e109`, PR
-    # updated 2026-12-04) with a single extra commit on top:
-    # `fix(thinkpad/x13s): wait for a mgmt index before setting the Bluetooth
-    # MAC`. That fix is NOT in the PR -- the PR head still carries the older
-    # btmon-ring-buffer wait -- so it is the only reason this input is a fork
-    # rather than `github:BrainWart/nixos-hardware/x13s-updates` directly.
-    # When the fix lands upstream, drop this input and follow the PR head.
+    # updated 2026-12-04) with two fork-only commits on top, neither of which
+    # is in the PR (the PR head still carries the older btmon-ring-buffer
+    # wait):
+    #
+    #   1. `fix(thinkpad/x13s): wait for a mgmt index before setting the
+    #      Bluetooth MAC` -- poll `btmgmt info` for a management index with a
+    #      bounded deadline instead of waiting for a btmon log string, and make
+    #      the address set idempotent.
+    #   2. `fix(thinkpad/x13s): make the Bluetooth serdev rebind opt-in` -- the
+    #      rebind moved behind `hardware.lenovo.x13s.bluetoothMACRebind`,
+    #      default OFF, because on 6.18.x writing `unbind` to
+    #      `/sys/bus/serial/drivers/hci_uart_qca` oopses in `qca_close` ->
+    #      `debugfs_remove` (preempt_count 1), killing the unit with SIGSEGV and
+    #      leaving the controller unbound for the rest of the boot. Without the
+    #      option the unit fails fast with a clear message instead.
+    #
+    # These are the reason this input is a fork rather than
+    # `github:BrainWart/nixos-hardware/x13s-updates` directly. When they land
+    # upstream, drop this input and follow the PR head.
     #
     # The branch carries no bananapi content: it is cut from the PR head, not
     # from the pre-EFI fork lineage. The BPI-R4 Pro module is the separate
@@ -381,7 +394,7 @@
     # The PR is still open upstream; when it merges, drop this input and point
     # `nixos-hardware` at the upstream rev instead.
     nixos-hardware-x13s = {
-      url = "github:esp0xdeadbeef/nixos-hardware/ad66c0d3df1d59e43dae82b30d670b64190479b3";
+      url = "github:esp0xdeadbeef/nixos-hardware/3508fcd6107ccd48ac66fc5caa808bba1fea10bb";
       # Follow the fleet's nixpkgs instead of the fork's own pin. The x13s
       # module only contributes board support; pulling a second nixpkgs into the
       # module system makes `nix.registry.nixpkgs` ambiguous.
