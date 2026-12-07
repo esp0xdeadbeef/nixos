@@ -114,6 +114,7 @@
       agents = import ./nixos/llm-clients/agents.nix;
       agents-all = import ./nixos/llm-clients/agents-all.nix;
       claude-deepseek = import ./nixos/llm-clients/claude-deepseek.nix;
+      agent-model = import ./nixos/llm-clients/agent-model.nix;
     };
     llm = {
       model-sets = import ./nixos/llm/model-sets.nix;

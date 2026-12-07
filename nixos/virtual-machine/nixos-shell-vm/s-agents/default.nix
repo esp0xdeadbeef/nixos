@@ -11,6 +11,7 @@
     ./router-bot.nix
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
+    profiles.nixos.llm-clients.agent-model
     profiles.nixos.impermanence.default
 
     # Join the nebula overlay (100.64.0.19). The mesh secrets -- the shared CA

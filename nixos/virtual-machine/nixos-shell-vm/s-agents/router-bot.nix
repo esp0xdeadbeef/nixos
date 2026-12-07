@@ -1,4 +1,11 @@
-{ pkgs, ... }:
+{ pkgs, config, ... }:
+let
+  # The default agent model comes from the generic agent-model profile, not from
+  # a per-unit literal: the host declares its default once and every agent
+  # started below inherits it. This is the same choice an interactive
+  # workstation defaults to, so the router bot and a human shell do not diverge.
+  inherit (config.local.llmClients.agentModel) environment;
+in
 {
   # Watch the network-* GitHub Actions runs on main. The worker is a runtime
   # checkout under /persist/home/deadbeef/router-bot; this unit only provides
@@ -16,7 +23,7 @@
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+      ] ++ environment ++ [
         "ROUTER_MAX_ATTEMPTS=1"
         # Measured, not guessed: network-control-plane-model run 47498162281 took
         # 1h59m from created to updated on a cold cache, so the previous 3600s
@@ -57,8 +64,7 @@
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
-        "ROUTER_THINKING=max"
+      ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
@@ -93,8 +99,7 @@
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
-        "ROUTER_THINKING=max"
+      ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
@@ -128,8 +133,7 @@
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
-        "ROUTER_THINKING=max"
+      ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
@@ -165,9 +169,8 @@
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+      ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
-        "ROUTER_THINKING=max"
       ];
       StandardInput = "null";
       KillMode = "control-group";
