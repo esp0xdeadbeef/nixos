@@ -188,7 +188,16 @@
         age.keyFile = "/persist/home/deadbeef/.config/sops/age/keys.txt";
       };
 
-      programs.zsh.enable = true;
+      # zsh for this host is owned by the NixOS profile
+      # (profiles.nixos.shell.zsh-prompt, pulled in by nixos-shell-host/common),
+      # exactly like the laptops and other impermanence hosts. Enabling zsh in
+      # home-manager here made HM own ~/.zshrc as a generated link; on an
+      # ephemeral (tmpfs) root an empty ~/.zshrc exists before the activation,
+      # and HM's checkLinkTargets refused to clobber it, aborting the WHOLE
+      # activation -- no sops secret, no .zshenv, keyless agent CLIs after every
+      # reboot. HM does not need to manage zsh for any of this host's purposes
+      # (the deepseek profile writes ~/.zshenv and ~/.profile directly via
+      # home.file), so let the NixOS zsh own the shell and stop the collision.
       home.stateVersion = "26.05";
 
       # The eval watcher rebases this host's checkout (`git pull --rebase
