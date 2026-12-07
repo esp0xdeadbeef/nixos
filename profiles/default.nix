@@ -191,5 +191,6 @@
     agents-all = import ./home-manager/agents-all.nix;
     claude-code = import ./home-manager/claude-code.nix;
     deepseek = import ./home-manager/deepseek.nix;
+    sops-install = import ./home-manager/sops-install.nix;
   };
 }

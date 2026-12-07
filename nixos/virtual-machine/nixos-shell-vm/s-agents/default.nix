@@ -172,7 +172,16 @@
       imports = [
         profiles.home-manager.claude-code
         profiles.home-manager.deepseek
+        profiles.home-manager.sops-install
       ];
+
+      # Install the user's SOPS secrets during activation rather than relying on
+      # the sops-nix user unit, which never starts on this VM: its .wants link
+      # is created by this activation, after the user systemd manager computed
+      # default.target, so the oneshot is skipped and every sops-backed env var
+      # (DEEPSEEK_API_KEY, XFIELD_API_KEY, ...) is missing after a reboot. See
+      # the profile for the full explanation.
+      local.sopsInstall.enable = true;
 
       sops = {
         defaultSopsFile = relativeRepo.sourcePath "secrets/s-agents.yaml";
