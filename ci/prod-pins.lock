@@ -1,7 +1,7 @@
 {
   "__flake.nix__": {
     "bytes": 30001,
-    "sha256": "c1cfdd91eee2359d50068b9f448f63571831fd9991bb06ff9e80c4696b89fff1"
+    "sha256": "bc07b6ad01051baaddb27e41d0bc91dc154076a35155d5c012adbbb04f1ca8e0"
   },
   "network-compiler-legacy-prod": {
     "lastModified": 1788259011,
