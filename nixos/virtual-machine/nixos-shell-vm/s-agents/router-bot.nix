@@ -1,4 +1,4 @@
-{ pkgs, config, ... }:
+{ pkgs, lib, config, ... }:
 let
   # The default agent model comes from the generic agent-model profile, not from
   # a per-unit literal: the host declares its default once and every agent
@@ -144,12 +144,15 @@ in
     };
   };
 
+  # Disabled on purpose: a scanner over every network-* failure bypasses the
+  # strict upstream-first repo barrier in router-loop.sh. CI signals are now
+  # handled by the barrier repo's own loop, not by a second global scanner.
   systemd.timers.router-ci-audit = {
-    wantedBy = [ "timers.target" ];
+    wantedBy = lib.mkForce [ ];
     timerConfig = {
       OnBootSec = "10min";
       OnUnitActiveSec = "15min";
-      Persistent = true;
+      Persistent = false;
     };
   };
 
