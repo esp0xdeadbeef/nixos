@@ -31,8 +31,11 @@ in
     home.activation.applyUserSopsSecrets = ''
       ageKey=${lib.escapeShellArg ageKeyFile}
       installer=${lib.escapeShellArg (toString installer)}
+      # sops-install-secrets needs a runtime directory. This activation also runs
+      # from the system-level home-manager service at boot, where XDG_RUNTIME_DIR
+      # is not exported, so provide it for the installer's own process only.
       if [ -f "$ageKey" ]; then
-        run "$installer"
+        run env XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" "$installer"
       else
         echo "applyUserSopsSecrets: $ageKey not present; skipping sops install" >&2
       fi
