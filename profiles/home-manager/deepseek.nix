@@ -14,10 +14,23 @@ in
     OPENAI_BASE_URL = "https://api.deepseek.com/v1";
   };
 
-  # Pi model configuration: built-in providers plus the xfield OpenAI-compatible
-  # endpoint. Pi never writes this file at runtime (its own state lives in
-  # models-store.json), so linking it to the flake store keeps it reproducible.
+  # Pi model configuration: the built-in deepseek provider and the local
+  # ollama endpoint. Pi never writes this file at runtime (its own state lives
+  # in models-store.json), so linking it to the flake store keeps it
+  # reproducible. The xfield catalogue is NOT pinned here: it changes often, so
+  # it is discovered live by the xfield extension installed below.
   home.file.".pi/agent/models.json".source = ./pi-models.json;
+
+  # The xfield provider is registered by an extension that asks the endpoint for
+  # its own model list on every refresh (profiles/nixos/llm-clients/pi-providers/
+  # xfield.ts). Keeping it out of models.json means the catalogue cannot go
+  # stale, and the only maintained artifact is how to read the catalogue. It
+  # lives under pi-providers/ (not pi-extensions/, which agents.nix installs on
+  # every pi host) so it is only present on hosts that import this profile and
+  # therefore have the XFIELD_API_KEY secret. The extension carries no
+  # credential; XFIELD_API_KEY is exported from the xfield-api sops secret by the
+  # zshenv/profile blocks below.
+  home.file.".pi/agent/extensions/xfield.ts".source = ../nixos/llm-clients/pi-providers/xfield.ts;
 
   # Seed the interactive `pi` default model. Pi reads `defaultProvider` /
   # `defaultModel` from its user settings.json, and with no default it falls
