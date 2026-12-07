@@ -168,8 +168,7 @@ in
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
-        "ROUTER_THINKING=max"
+      ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";

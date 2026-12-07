@@ -11,8 +11,12 @@ in
   # used to drift between the host that starts the agent and the interactive
   # default on a workstation.
   #
-  # The default matches the interactive workstation default: the DeepSeek
-  # provider's flash model, in Pi's `provider/modelId` form.
+  # The default matches the declarative workstation default: the DeepSeek
+  # provider's pro model, in Pi's `provider/modelId` form. This is the same
+  # model `profiles/home-manager/claude-code.nix` pins as l-esp's agent default
+  # (ANTHROPIC_MODEL=deepseek-v4-pro[1m]); the interactive `pi` settings.json
+  # on a workstation still carries a leftover `deepseek-flash` and is not the
+  # source of truth for what agents should run.
   options.local.llmClients.agentModel = {
     provider = lib.mkOption {
       type = lib.types.str;
@@ -22,7 +26,7 @@ in
 
     model = lib.mkOption {
       type = lib.types.str;
-      default = "deepseek-flash";
+      default = "deepseek-v4-pro";
       description = "Model ID portion of the default agent model.";
     };
 
