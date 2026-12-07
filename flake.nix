@@ -687,61 +687,118 @@
       # Taking `lib` and `pkgs` from the same tree is the only consistent
       # arrangement; see `nixpkgsFor` above.
       nixosConfigurations =
-        lib.mapAttrs
-          (
+        let
+          # `name` is the registry name and is passed to modules unchanged: it
+          # is what `networking.hostName`, the SOPS host globs, the nebula
+          # identity and the VM inventory key off, so a build variant below
+          # must not be able to rename a machine by existing.
+          mkHost =
+            name: path: extraModules:
+            (nixpkgsFor path).lib.nixosSystem {
+              system = hostSystemFor path;
+
+              specialArgs = {
+                inherit
+                  inputs
+                  outputs
+                  profiles
+                  relativeRepo
+                  self
+                  name
+                  ;
+
+                # Whether this host is built from something other than the
+                # flake's primary nixpkgs. Modules need to know: a host on an
+                # alternate tree must not also act as that tree's registry
+                # source (see profiles/nixos/nixpkgs/alternate-tree.nix).
+                usesAlternateNixpkgs = hostNixpkgsInput path != "stable";
+
+                # Guest architecture for this configuration.  Defaults to
+                # x86_64-linux and is overridden per host/VM through
+                # `<host>/system.nix`, so VM modules never hardcode it.
+                vmSystem = hostSystemFor path;
+
+                # Every nixos-shell VM image this flake defines, keyed by VM
+                # name, computed HERE rather than via
+                # `self.nixosConfigurations.<vm>` from inside a hypervisor's own
+                # module tree. `specialArgs` is resolved before module
+                # evaluation, so a hypervisor module reaching into that attrset
+                # would re-enter it and fail with `attribute '<vm>' missing`
+                # while building its rootfsImage. Building the mapping from the
+                # complete attrset cannot cycle.
+                #
+                # This is generic and names no host: which VMs a hypervisor
+                # actually runs, and on which bridge, is declared by that host
+                # (s-nodus: ./vm-host.nix and ./vm-images.nix, the latter also
+                # carrying the content-pinned production image).
+                #
+                # Restricted to registry hosts (`hosts`): the -cross-<arch>
+                # build variants below are alternative evaluations of the SAME
+                # machine, not additional VMs, and must never appear in a
+                # hypervisor's instance list.
+                derivedVmImages = lib.mapAttrs
+                  (_vm: cfg: cfg.config.system.build.nixos-shell)
+                  (
+                    lib.filterAttrs
+                      (vm: cfg: lib.hasAttr vm hosts && cfg.config.system.build ? nixos-shell)
+                      self.nixosConfigurations
+                  );
+              };
+
+              modules = [
+                # Applies to every host, and is inert unless the host is built
+                # from a non-primary nixpkgs tree (see the module's comment).
+                profiles.nixos.nixpkgs.alternate-tree
+
+                (./. + "/${path}")
+              ] ++ extraModules;
+            };
+
+          # Build-platform variants of the aarch64 hosts.
+          #
+          # `nixpkgs.buildPlatform` is the only way to say "compile this aarch64
+          # system with an x86_64 toolchain": nixpkgs then selects the cross
+          # stdenv (`localSystem = buildPlatform`, `crossSystem = hostPlatform`)
+          # and every derivation in the graph carries
+          # `system = buildPlatform.system`, i.e. x86_64-linux. Such a graph is
+          # schedulable on any x86_64 builder with no aarch64 CPU, no emulation
+          # and no VM in the loop.
+          #
+          # It cannot be selected at build time by the builder: a derivation's
+          # `system` is fixed when the graph is instantiated, so "if the builder
+          # is X, compile cross" is not expressible -- hence an explicit flake
+          # output instead of a flag. The interfaces are
+          # `nix build .#nixosConfigurations.<host>-cross-<arch>...` and
+          # `nixos-rebuild --flake .#<host>-cross-<arch>`.
+          #
+          # `lib.hosts` deliberately does NOT contain the variant name: only the
+          # flake attribute carries the suffix, and enumerations that mean "the
+          # fleet" (the CI host matrix, the prebuild authority, the topology
+          # graph, the VM inventory) must read `lib.hosts`, not this attrset.
+          #
+          # A cross-built system has different store paths from the native one,
+          # so it cannot substitute from cache.nixos.org and must not replace
+          # the host's own configuration: it is a build target for media
+          # (mk-sd-image.sh, nixos-rebuild --target-host), not a new source of
+          # truth.
+          crossBuildPlatform = "x86_64-linux";
+
+          # `-cross-x86_64`, not `-cross64`: the suffix names the build platform
+          # (spelled like `nixpkgs.buildPlatform.system`), so an attribute that
+          # looks like a machine model cannot be mistaken for one in a deploy
+          # loop.
+          crossSuffix = "-cross-${lib.head (lib.splitString "-" crossBuildPlatform)}";
+
+          cross = { nixpkgs.buildPlatform = lib.mkForce crossBuildPlatform; };
+
+          configurationsFor =
             name: path:
-              (nixpkgsFor path).lib.nixosSystem {
-                system = hostSystemFor path;
-
-                specialArgs = {
-                  inherit
-                    inputs
-                    outputs
-                    profiles
-                    relativeRepo
-                    self
-                    name
-                    ;
-
-                  # Whether this host is built from something other than the
-                  # flake's primary nixpkgs. Modules need to know: a host on an
-                  # alternate tree must not also act as that tree's registry
-                  # source (see profiles/nixos/nixpkgs/alternate-tree.nix).
-                  usesAlternateNixpkgs = hostNixpkgsInput path != "stable";
-
-                  # Guest architecture for this configuration.  Defaults to
-                  # x86_64-linux and is overridden per host/VM through
-                  # `<host>/system.nix`, so VM modules never hardcode it.
-                  vmSystem = hostSystemFor path;
-
-                  # Every nixos-shell VM image this flake defines, keyed by VM
-                  # name, computed HERE rather than via
-                  # `self.nixosConfigurations.<vm>` from inside a hypervisor's own
-                  # module tree. `specialArgs` is resolved before module
-                  # evaluation, so a hypervisor module reaching into that attrset
-                  # would re-enter it and fail with `attribute '<vm>' missing`
-                  # while building its rootfsImage. Building the mapping from the
-                  # complete attrset cannot cycle.
-                  #
-                  # This is generic and names no host: which VMs a hypervisor
-                  # actually runs, and on which bridge, is declared by that host
-                  # (s-nodus: ./vm-host.nix and ./vm-images.nix, the latter also
-                  # carrying the content-pinned production image).
-                  derivedVmImages = lib.mapAttrs
-                    (_vm: cfg: cfg.config.system.build.nixos-shell)
-                    (lib.filterAttrs (_vm: cfg: cfg.config.system.build ? nixos-shell) self.nixosConfigurations);
-                };
-
-                modules = [
-                  # Applies to every host, and is inert unless the host is built
-                  # from a non-primary nixpkgs tree (see the module's comment).
-                  profiles.nixos.nixpkgs.alternate-tree
-
-                  (./. + "/${path}")
-                ];
-              }
-          )
-          hosts;
+            { ${name} = mkHost name path [ ]; }
+            // lib.optionalAttrs (lib.hasPrefix "aarch64-" (hostSystemFor path)) {
+              "${name}${crossSuffix}" = mkHost name path [ cross ];
+            };
+        in
+        lib.concatMapAttrs configurationsFor hosts;
 
     };
 }

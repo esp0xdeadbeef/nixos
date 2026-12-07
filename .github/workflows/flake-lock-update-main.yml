@@ -70,7 +70,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          hosts="$(nix eval --raw '.#nixosConfigurations' \
+          # `lib.hosts` is the host registry. `nixosConfigurations` also carries
+          # the `-cross-<arch>` build variants of the aarch64 hosts, which are
+          # alternative evaluations of the same machine: checking them here
+          # would queue a second full instantiation of every aarch64 host and
+          # report a "host" name that is not one.
+          hosts="$(nix eval --raw '.#lib.hosts' \
             --apply 'attrs:
               builtins.toJSON (builtins.attrNames attrs)')"
           echo "hosts=${hosts}" >>"${GITHUB_OUTPUT}"

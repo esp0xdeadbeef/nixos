@@ -127,9 +127,13 @@ in
         # "cannot find attribute 'options.topology.nodes.definitions'". Pass
         # the annotated subset (a host advertises it by having a
         # `topology.id` option at all), not the whole fleet.
+        #
+        # Restricted to registry hosts as well: a `-cross-<arch>` attribute is an
+        # alternative evaluation of the same machine, so drawing it would
+        # duplicate every aarch64 node in the diagram.
         topologyHosts = lib.filterAttrs
           (
-            _: v: v.config ? topology && v.config.topology ? id
+            name: v: lib.hasAttr name self.lib.hosts && v.config ? topology && v.config.topology ? id
           )
           self.nixosConfigurations;
       in

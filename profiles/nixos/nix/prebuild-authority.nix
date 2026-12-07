@@ -140,7 +140,14 @@ in
         # Enumerate per host instead of one `nix eval --apply`. One broken
         # configuration must not stop the other thirty from being warmed, and a
         # single expression over every host aborts on the first error.
-        hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#nixosConfigurations" \
+        #
+        # `lib.hosts` is the host REGISTRY, not `nixosConfigurations`: the
+        # latter also carries the `-cross-<arch>` build variants of the aarch64
+        # hosts, which are alternative evaluations of the same machine. Warming
+        # those would pull a whole cross-built closure into the store (no
+        # cache.nixos.org substitution for it) and never serve the native
+        # rebuild it was meant to speed up.
+        hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#lib.hosts" \
           --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
 
         built=0
