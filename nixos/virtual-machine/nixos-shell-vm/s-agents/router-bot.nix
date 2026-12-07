@@ -176,7 +176,9 @@ in
       ];
       StandardInput = "null";
       KillMode = "process";
-      TimeoutStartSec = "600";
+      # Router evaluations can take 4-8 hours; do not kill a healthy eval at
+      # the old ten-minute service timeout.
+      TimeoutStartSec = "57600";
       Nice = 10;
       ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-proof-chain.sh";
     };
