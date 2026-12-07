@@ -153,6 +153,42 @@ in
     };
   };
 
+  # Run the local neon and cobalt proof chains continuously. A failure starts
+  # one fixer agent; the loop does not edit the proof result itself.
+  systemd.services.router-proof-chain = {
+    description = "Neon and cobalt local proof chain";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_AGENT_MODEL=deepseek/deepseek-flash"
+        "ROUTER_THINKING=max"
+        "ROUTER_AGENT_TIMEOUT=86400"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "600";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-proof-chain.sh";
+    };
+  };
+
+  systemd.timers.router-proof-chain = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "10min";
+      OnUnitActiveSec = "15min";
+      Persistent = true;
+    };
+  };
+
   # Always-on NixOS eval watcher. It does not use an LLM to evaluate; it runs
   # the host eval loop and hands every checkout/eval error to one fixer agent.
   systemd.services.router-nixos-eval-watch = {
