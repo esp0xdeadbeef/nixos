@@ -5,6 +5,38 @@ let
   # Single source of truth for the default agent model, shared with the NixOS
   # agent-model profile so the interactive `pi` default and the router bot agree.
   agentModel = import ../llm-agent-model.nix;
+
+  modelsPath = "${config.home.homeDirectory}/.pi/agent/models.json";
+  # Static providers (deepseek, ollama) live in the flake; xfield is discovered
+  # live by the script below because its catalogue changes too often to pin.
+  staticModels = ./pi-models.json;
+  xfieldScript = ./xfield-models.py;
+
+  # Render models.json = static providers merged with the live xfield block.
+  # Written to a temp file then moved, so a failed refresh leaves the previous
+  # file intact instead of an empty or truncated one.
+  renderModels = ''
+    set -uo pipefail
+    out=${lib.escapeShellArg modelsPath}
+    tmp="$out.tmp.$$"
+    mkdir -p "$(dirname "$out")"
+    # The activation runs without the user's shell env, so load the key from the
+    # sops secret file rather than relying on XFIELD_API_KEY being exported.
+    keyfile=${lib.escapeShellArg xfieldApiKeyPath}
+    if [ -r "$keyfile" ]; then
+      XFIELD_API_KEY=$(tr -d '\r\n' < "$keyfile")
+      export XFIELD_API_KEY
+    fi
+    xfield_json=$(${lib.getExe pkgs.python3} ${xfieldScript})
+    # --argjson avoids the fragile "file then stdin" slurp, which mis-indexes
+    # under jq -s and silently dropped the xfield block. Keep the static
+    # providers and lay the discovered ones over them by provider id.
+    ${lib.getExe pkgs.jq} --argjson xf "$xfield_json" \
+      '. as $static | $static * { providers: (($static.providers // {}) * ($xf.providers // {})) }' \
+      ${staticModels} > "$tmp" \
+      && mv "$tmp" "$out" \
+      || { rm -f "$tmp"; echo "pi-models: failed to render $out" >&2; }
+  '';
 in
 {
   sops.secrets."deepseek-api" = { };
@@ -14,23 +46,31 @@ in
     OPENAI_BASE_URL = "https://api.deepseek.com/v1";
   };
 
-  # Pi model configuration: the built-in deepseek provider and the local
-  # ollama endpoint. Pi never writes this file at runtime (its own state lives
-  # in models-store.json), so linking it to the flake store keeps it
-  # reproducible. The xfield catalogue is NOT pinned here: it changes often, so
-  # it is discovered live by the xfield extension installed below.
-  home.file.".pi/agent/models.json".source = ./pi-models.json;
+  # Pi model configuration: the built-in deepseek provider and the local ollama
+  # endpoint (static, from the flake) plus the xfield catalogue discovered live
+  # from the endpoint. models.json is generated and rewritten at activation and
+  # by a timer, so it is NOT a store symlink and the xfield list cannot go stale.
+  home.activation.renderPiModels = ''
+    ${renderModels}
+  '';
 
-  # The xfield provider is registered by an extension that asks the endpoint for
-  # its own model list on every refresh (profiles/nixos/llm-clients/pi-providers/
-  # xfield.ts). Keeping it out of models.json means the catalogue cannot go
-  # stale, and the only maintained artifact is how to read the catalogue. It
-  # lives under pi-providers/ (not pi-extensions/, which agents.nix installs on
-  # every pi host) so it is only present on hosts that import this profile and
-  # therefore have the XFIELD_API_KEY secret. The extension carries no
-  # credential; XFIELD_API_KEY is exported from the xfield-api sops secret by the
-  # zshenv/profile blocks below.
-  home.file.".pi/agent/extensions/xfield.ts".source = ../nixos/llm-clients/pi-providers/xfield.ts;
+  # Keep the xfield list current without a rebuild: refresh models.json every
+  # six hours and once shortly after boot.
+  systemd.user.services.pi-models-refresh = {
+    Unit.Description = "Refresh pi models.json (xfield catalogue)";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe pkgs.bash} -c ${lib.escapeShellArg renderModels}";
+    };
+  };
+  systemd.user.timers.pi-models-refresh = {
+    Unit.Description = "Periodically refresh pi models.json";
+    Timer = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "6h";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
 
   # Seed the interactive `pi` default model. Pi reads `defaultProvider` /
   # `defaultModel` from its user settings.json, and with no default it falls
