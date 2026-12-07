@@ -30,7 +30,7 @@ keys:
   - &s-router-test age1ry9jff7wmz6aenhhvna4qk280jtnruhhffzwyd6uwa2dljy0p5wqajh9p9
   - &s-router-nixos age1uzapfs5d9x0vt7qpfq9tyqwg8c9yquc745p8qhxulhew30yshcds4n64km
   - &s-agents-r age1hclj2nd6nakml6jc5l2fmnl7yye9m7at2v7fvfjzktpw9j6f2apqlgnn2l
-  - &s-agents-u age15xwz0r777f0lw2zkgw86jdgvqa3ey979udj3rxayta6pjle2k9hshu805h
+  - &s-agents-u age1d9eldxdnv8mqr2hh36etd747ncdkqlpa2833pmu8c84vxnvxav7sdvezm2
   - &l-envil-llm-jail age1my0wzset83fpqn8aac7kd4zcdjjmeapxnqy6r9qg36jhe7t8x43qdf7frg
   - &l-envil-llm-jail-root age1lm7ug2rpxh29qu9h38yecqnsu69g6p2qy2v2eesp4uhc43z0x9qs28cwlw
   - &l-envil-llm-jail-user age1z6k6e4ywawn44u83tmwv9304ufaq4ahteszuadechj34jcp9tusqevrm6d
