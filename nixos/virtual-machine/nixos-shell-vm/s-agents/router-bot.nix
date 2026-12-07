@@ -170,7 +170,7 @@
         "ROUTER_THINKING=max"
       ];
       StandardInput = "null";
-      KillMode = "process";
+      KillMode = "control-group";
       Restart = "always";
       RestartSec = 30;
       Nice = 10;
