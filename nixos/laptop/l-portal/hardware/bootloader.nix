@@ -59,13 +59,6 @@ in
     '';
   };
 
-  # The Clevis/Tang + TPM2 chain needs the systemd initrd (`tpm2-startup`,
-  # `clevis-try-bindings-*`, initrd networking). This host builds from the
-  # flake's 26.11 `nixpkgs`, where the systemd initrd is the only initrd and
-  # `boot.initrd.systemd.enable` is a removed-option stub: assigning it is a
-  # hard evaluation error ("Scripted initrd has been removed"), not a no-op.
-  # So nothing is set here; `clevis-tang-unlock` likewise leaves it alone.
-
   hardware.deviceTree = {
     enable = true;
     filter = lib.mkDefault "sc8280xp-lenovo-thinkpad-x13s*.dtb";
@@ -194,4 +187,19 @@ in
       "qrtr"
     ];
   };
+}
+  // lib.optionalAttrs (lib.versionOlder lib.trivial.release "26.11") {
+  # The Clevis/Tang + TPM2 chain needs the systemd initrd (`tpm2-startup`,
+  # `clevis-try-bindings-*`, initrd networking), and `clevis-tang-unlock`
+  # deliberately does not set this: the option is an `mkRemovedOptionModule`
+  # stub on >=26.11 and defining it there is a hard evaluation error, so the
+  # stable hosts that still need to *request* the systemd initrd request it
+  # themselves.
+  #
+  # This host has since moved to 26.11, where the systemd initrd is the only
+  # initrd left, so the definition is gated exactly like
+  # profiles.nixos.boot.lanzaboote: `lib.optionalAttrs` (not `mkIf`) so the
+  # 26.11 tree emits no definition at all -- the removed-option stub rejects
+  # the presence of a definition, not just an eager value.
+  boot.initrd.systemd.enable = true;
 }
