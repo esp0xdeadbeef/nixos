@@ -62,6 +62,11 @@ let
     enabledBuilders;
 in
 {
+  # The client half of the fleet binary cache. Imported here rather than in each
+  # host: every consumer of this profile is on the nebula overlay (it is what
+  # makes the builders reachable), so every consumer can also reach the cache.
+  imports = [ ./binary-cache.nix ];
+
   options.local.nix.remoteBuilderClient = {
     enable = lib.mkOption {
       type = lib.types.bool;
@@ -256,6 +261,28 @@ in
         # /root/.ssh/config, see sshConfigText above.
         connect-timeout = 5;
       };
+    };
+
+    # Fetch from the fleet cache before asking a builder to make the same path
+    # again.
+    #
+    # Offloading alone does not reuse work: a build of an aarch64 closure is
+    # dispatched to s-sigma, which compiles it and hands the outputs back -- and
+    # the next build of the same graph dispatches it again unless the path is
+    # already valid locally. Subscribing is what turns "somebody already built
+    # this" into "nobody builds it".
+    #
+    # This composes with the builder list rather than replacing it:
+    # `fallback = true` and `connect-timeout` (set by the imported profile) mean
+    # a cold or unreachable cache costs a local build, never a broken rebuild.
+    #
+    # The cache host (s-sigma) is a client here too; for it the substituter is a
+    # no-op, because Nix checks the local store before it consults any
+    # substituter.
+    local.nix.binaryCache = {
+      enable = true;
+      url = cacheIdentities.caches.fleet.url;
+      publicKeys = [ cacheIdentities.caches.fleet.publicKey ];
     };
 
     # Materialize the root SSH client config on the real filesystem (not the Nix

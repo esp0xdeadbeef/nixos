@@ -1,5 +1,6 @@
 { config
 , lib
+, pkgs
 , ...
 }:
 let
@@ -93,16 +94,47 @@ in
     # substitutable (cache.nixos.org: 404), so each rebuild is hours of
     # qemu-user emulation on an x86_64 host.
     #
-    # A GC root is a symlink under /nix/var/nix/gcroots (nix manual, "Garbage
-    # Collector Roots"), so rooting the realised system closures is enough: the
-    # kernel and every other path are protected by reachability from them. The
-    # retention then applies as usual, via the generation prune and the window.
+    # Rooting realised `*-nixos-system-*` closures (the first version of this)
+    # is not enough, and that gap is what made a kernel rebuild on s-sigma look
+    # permanent: with distributed builds the TOPLEVEL is usually assembled on
+    # the client, so an offloaded `linux-*` has no system closure beside it and
+    # was collected anyway. Every rebuild then recompiled the whole kernel under
+    # qemu-user and produced byte-identical output -- same derivation, same
+    # path, no root.
+    #
+    # So root at the moment of realisation instead: `post-build-hook` runs as
+    # root after every successful build with `$DRV_PATH`/`$OUT_PATHS` set. A GC
+    # root is just a symlink under /nix/var/nix/gcroots (nix manual, "Garbage
+    # Collector Roots"), so this costs one `ln` per output and no database work.
+    #
+    # The hook MUST NOT fail the build: Nix treats a non-zero exit as a build
+    # failure, so every step is best-effort and the happy path exits 0.
+    nix.settings.post-build-hook = "${pkgs.writeShellScript "root-built-paths" ''
+      set -u
+      roots=/nix/var/nix/gcroots/built-paths
+      [ -n "''${OUT_PATHS:-}" ] || exit 0
+      mkdir -p "$roots" 2>/dev/null || exit 0
+      for out in $OUT_PATHS; do
+        ln -sfn "$out" "$roots/''${out##*/}" 2>/dev/null || true
+      done
+      exit 0
+    ''}";
+
     systemd.tmpfiles.rules = [
-      "d /nix/var/nix/gcroots/built-closures 0755 root root -"
+      "d /nix/var/nix/gcroots/built-paths 0755 root root -"
     ];
 
-    systemd.services.root-built-closures = {
-      description = "Root system closures this builder realised for its clients";
+    # The hook covers builds from now on. This service does the two things a
+    # hook cannot: backfill closures realised before the hook existed (or
+    # substituted rather than built, which never runs a post-build hook), and
+    # expire roots so the directory does not grow without bound.
+    #
+    # Runs hourly rather than every 15 minutes because it is no longer the
+    # primary mechanism -- the hook roots new outputs immediately, so the gap it
+    # used to leave (up to 24h between a build and the nightly GC) is closed by
+    # construction.
+    systemd.services.root-built-paths = {
+      description = "Backfill and expire GC roots for paths this builder realised";
       wantedBy = [ "multi-user.target" ];
       after = [ "nix-daemon.service" ];
       wants = [ "nix-daemon.service" ];
@@ -112,44 +144,40 @@ in
       };
       script = ''
         set -eu
-        dir=/nix/var/nix/gcroots/built-closures
+        dir=/nix/var/nix/gcroots/built-paths
         [ -d "$dir" ] || exit 0
 
-        # A dangling root protects nothing; drop it so the directory reflects
-        # what is actually kept.
+        # Expire outside the retention window (the link's own mtime, refreshed
+        # whenever the hook re-roots a rebuilt path), and drop dangling roots --
+        # a root whose target is already gone protects nothing.
+        find "$dir" -maxdepth 1 -type l -mtime +30 -delete
         find "$dir" -maxdepth 1 -type l ! -exec test -e {} \; -print -delete
 
-        # Root every realised NixOS system closure. Their contents -- kernel,
-        # initrd, modules, everything reachable from them -- are protected
-        # transitively, so this is the whole job.
-        for closure in /nix/store/*-nixos-system-*; do
-          [ -e "$closure" ] || continue
-          case "$closure" in
-            *.drv) continue ;;
-          esac
-          name=$(basename "$closure")
-          if [ ! -L "$dir/$name" ] || [ "$(readlink "$dir/$name")" != "$closure" ]; then
-            ln -sfn "$closure" "$dir/$name"
-            echo "root-built-closures: rooted $name"
-          fi
-        done
+        # Backfill ONCE, when the directory is still empty (first deployment of
+        # this mechanism): root the system closures already in the store, so
+        # their contents -- kernel, initrd, modules -- are protected by
+        # reachability, which is what the old closure scan did.
+        #
+        # Deliberately not repeated: re-rooting on every scan would keep every
+        # closure the store ever held alive forever, defeating the expiry below.
+        # A path that was SUBSTITUTED rather than built never runs the hook, but
+        # it does not need a root -- it can be fetched again.
+        if [ -z "$(ls -A "$dir" 2>/dev/null)" ]; then
+          for closure in /nix/store/*-nixos-system-*; do
+            [ -e "$closure" ] || continue
+            case "$closure" in
+              *.drv) continue ;;
+            esac
+            ln -sfn "$closure" "$dir/$(basename "$closure")"
+          done
+        fi
       '';
     };
 
-    # Re-run frequently, not daily.
-    #
-    # A closure built at 14:00 has no root until this service next runs. With a
-    # daily timer that gap is up to 24h, and the nightly GC (00:04 here) sits
-    # squarely inside it -- so a build could finish, and be collected before
-    # anything rooted it. That is the same failure, one timer later.
-    #
-    # Every 15 minutes bounds the exposure to 15 minutes of a multi-hour build's
-    # output, and the service is a cheap `find` + `ln` when nothing changed.
-    # `Persistent` is kept so a missed run is caught up after downtime.
-    systemd.timers.root-built-closures = {
+    systemd.timers.root-built-paths = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "*:0/15";
+        OnCalendar = "hourly";
         Persistent = true;
       };
     };
