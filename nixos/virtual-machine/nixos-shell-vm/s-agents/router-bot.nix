@@ -5,6 +5,9 @@ let
   # started below inherits it. This is the same choice an interactive
   # workstation defaults to, so the router bot and a human shell do not diverge.
   inherit (config.local.llmClients.agentModel) environment;
+  # Change this one value to extend or shorten every router-bot timer. The
+  # expiry unit disables the timers at this instant; it never deletes them.
+  routerBotEndDate = "2027-01-01 00:00:00";
 in
 {
   # Watch the network-* GitHub Actions runs on main. The worker is a runtime
@@ -219,8 +222,28 @@ in
   systemd.timers.router-nix-profile = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "45min";
-      OnUnitActiveSec = "6h";
+      OnBootSec = "2h";
+      OnUnitActiveSec = "24h";
+      Persistent = true;
+    };
+  };
+
+  # One end date for every router-bot timer. Extend routerBotEndDate above
+  # rather than editing individual units. This disables, never deletes, the
+  # timer units and their state.
+  systemd.services.router-expire = {
+    description = "Disable all router-bot timers at the declared end date";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "root";
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-expire.sh";
+    };
+  };
+
+  systemd.timers.router-expire = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = routerBotEndDate;
       Persistent = true;
     };
   };
