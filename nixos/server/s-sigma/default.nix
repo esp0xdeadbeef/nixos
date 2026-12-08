@@ -90,9 +90,13 @@ in
   local.nix.prebuild = {
     enable = true;
     # Daily, keyed by the flake.lock hash: a tick with no lock change exits after
-    # one hash comparison, so the timer's frequency is not the cost. This host
-    # is the BUILD authority (`mirrorFrom` stays null); s-tau pulls from it.
+    # one hash comparison, so the timer's frequency is not the cost.
+    #
+    # First in the pair (s-tau runs twelve hours later), so it is usually the one
+    # that builds; s-tau copies from it, and this host copies from s-tau for
+    # anything s-tau already had.
     schedule = "03:30";
+    copyPeers = [ "ssh-ng://nix-ssh@100.64.0.17" ];
   };
 
   # Offload to the other R730.

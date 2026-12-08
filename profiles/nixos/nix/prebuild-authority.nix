@@ -1,18 +1,21 @@
 # The fleet prebuild: warm every host's toplevel on a timer, so a client asks a
 # warm cache instead of compiling.
 #
-# The job is the same on every host that enables it: `nix build` each host's
-# toplevel with the fleet cache subscribed. The cache does the rest -- a path the
-# authority has already published is SUBSTITUTED (copied), and only what the
-# cache does not have is actually compiled. Running it on a second site therefore
-# costs a copy rather than a duplicate build, and a path the authority has not
-# published yet is built locally instead of failing.
+# Per host closure the job is: copy it from a peer if a peer already has it,
+# otherwise build it. The fleet cache stays subscribed as well, so a build
+# substitutes whatever the cache holds before compiling the rest.
 #
-# Two hosts run it twelve hours apart (`03:30` on the authority, `15:30` on the
-# mirror) with a random delay on top, so the second run almost always finds the
-# first one's work in the cache and the two never hit the network in the same
-# minute. `flake.lock` is the job identity: an unchanged lock costs one hash
-# comparison, which is why a daily tick is free when there is nothing to do.
+# Two servers run it twelve hours apart (`03:30` and `15:30`) with a random delay
+# on top, and each lists the other as a copy peer: whichever ran first has the
+# closure, so the second copies instead of rebuilding, and neither can start the
+# same derivations concurrently. `flake.lock` is the job identity, so an
+# unchanged lock costs one hash comparison and a daily tick is free when there is
+# nothing to do.
+#
+# Copying is over `ssh-ng` (both hosts run `nix.sshServe` and already authorise
+# each other's `remote-builder` identity), which is why `sshOpts` names that key:
+# the generated `/root/.ssh/config` aliases are an artefact of the CLIENT profile
+# and a server may not have them.
 #
 # Off by default: a host with no cache to publish into would build the fleet for
 # nothing.
@@ -89,6 +92,32 @@ in
       '';
     };
 
+    copyPeers = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "ssh-ng://nix-ssh@100.64.0.17" ];
+      description = ''
+        Store URIs to copy a host closure from before building it. Each peer is
+        tried in order; the first one that has the closure wins, and only a
+        closure that no peer has is built. Lists the OTHER server in the pair,
+        which is what makes the two runs complementary instead of duplicative.
+      '';
+    };
+
+    sshOpts = lib.mkOption {
+      type = lib.types.str;
+      default = "-i /root/.ssh/id_remote-builder -o IdentitiesOnly=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new";
+      description = ''
+        `NIX_SSHOPTS` for the copy attempts: identity and connection bounds for
+        `ssh-ng` peers.
+
+        The identity is the host's `remote-builder` key, which the peer already
+        authorises. The generated `/root/.ssh/config` aliases belong to the
+        client profile and may be absent on a server, so the key is named here
+        rather than relying on an alias.
+      '';
+    };
+
     cpuQuota = lib.mkOption {
       type = lib.types.str;
       default = "75%";
@@ -136,6 +165,9 @@ in
         pkgs.jq
         pkgs.nix
       ];
+
+      # Used by the `nix copy --from` attempts below, not by `nix build`.
+      environment.NIX_SSHOPTS = cfg.sshOpts;
 
       serviceConfig = {
         Type = "oneshot";
@@ -186,16 +218,35 @@ in
         hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#lib.hosts" \
           --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
 
+        # Copy from a peer that already has it; only build when none does.
+        #
+        # `--no-check-sigs` because a peer's own build outputs are unsigned: only
+        # s-sigma carries a `cacheSigningKeyFile`, so nothing s-tau builds has a
+        # signature to verify, and `require-sigs` would reject the copy. The peer
+        # is still authenticated -- ssh-ng over the overlay with a host-specific
+        # key that this host authorises -- so this accepts content from a trusted
+        # machine, not unsigned content in general. What CLIENTS trust is
+        # unaffected: nix-serve signs the narinfo with `s-cache-1` when it serves.
+        #
+        # The durable fix is a builder-cache signing key for s-tau (like
+        # s-sigma's, in SOPS) trusted by both hosts, after which this flag can go.
+        realise() {
+          for peer in ${lib.escapeShellArgs cfg.copyPeers}; do
+            if ${pkgs.nix}/bin/nix copy --no-check-sigs --from "$peer" "$1^*" 2>/dev/null; then
+              echo "fleet-prebuild: copied from $peer"
+              return 0
+            fi
+          done
+          ${pkgs.nix}/bin/nix build --keep-going --no-link "$1"
+        }
+
         built=0
         failed=""
         for host in $hosts; do
           if drv="$(${pkgs.nix}/bin/nix eval --raw \
               "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel.drvPath" 2>/dev/null)"; then
             echo "fleet-prebuild: warming $host"
-            # --keep-going so one failing host does not abandon the rest;
-            # --no-link so nothing is pinned by result symlinks. Substitution
-            # from the fleet cache happens inside the daemon before any build.
-            if ${pkgs.nix}/bin/nix build --keep-going --no-link "$drv"; then
+            if realise "$drv"; then
               built=$((built + 1))
             else
               failed="$failed $host"

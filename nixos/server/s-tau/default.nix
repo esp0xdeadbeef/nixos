@@ -46,13 +46,13 @@ in
     };
   };
 
-  # Second fleet-cache warmer, twelve hours after s-sigma's run: by then the
-  # authority has published the closure, so this run substitutes everything and
-  # only compiles what the cache is missing. The profile adds a random delay on
-  # top so the two runs never coincide.
+  # Second warmer, twelve hours after s-sigma's run: by then s-sigma has the
+  # closure, so this host copies it, and only what neither host has is built.
+  # The profile adds a random delay on top so the two runs never coincide.
   local.nix.prebuild = {
     enable = true;
     schedule = "15:30";
+    copyPeers = [ "ssh-ng://nix-ssh@100.64.0.16" ];
   };
 
   boot.swraid = {
