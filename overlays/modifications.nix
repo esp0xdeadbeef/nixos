@@ -240,29 +240,39 @@ in
       #    The pre-hook puts `cc`/`ar` on PATH. It does not override `CC`: the
       #    probe asks for perl's recorded name, and the cross compiler is the
       #    right one to hand it.
-      patchedBuildPerlPackage = args:
-        prev.callPackage
-          (
-            prev.applyPatches {
-              name = "perl-modules-generic-build-perl";
-              src = "${prev.path}/pkgs/development/perl-modules/generic";
-              patches = [ ../patches/nixpkgs-perl-build-platform-nativeperl.patch ];
-            }
-          )
-          { inherit (prev.perlPackages) toPerlModule; }
-          (
-            args
-            // {
-              perlPreHook =
-                (args.perlPreHook or "")
-                + ''
-                  mkdir -p "$TMPDIR/perl-cc"
-                  ln -sf ${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}cc "$TMPDIR/perl-cc/cc"
-                  ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}ar "$TMPDIR/perl-cc/ar"
-                  export PATH="$TMPDIR/perl-cc:$PATH"
-                '';
-            }
-          );
+      # `perlPackages.buildPerlPackage` is a *functor set* (it has both
+      # `__functor` and `override`), and callers use it both ways, so the
+      # replacement must keep that shape. The patched base keeps `override`;
+      # `__functor` appends the cc/ar pre-hook to each package's arguments.
+      patchedBase = prev.callPackage
+        (
+          prev.applyPatches {
+            name = "perl-modules-generic-build-perl";
+            src = "${prev.path}/pkgs/development/perl-modules/generic";
+            patches = [ ../patches/nixpkgs-perl-build-platform-nativeperl.patch ];
+          }
+        )
+        { inherit (prev.perlPackages) toPerlModule; };
+
+      patchedBuildPerlPackage =
+        patchedBase
+        // {
+          __functor =
+            _self: args:
+            patchedBase (
+              args
+              // {
+                perlPreHook =
+                  (args.perlPreHook or "")
+                  + ''
+                    mkdir -p "$TMPDIR/perl-cc"
+                    ln -sf ${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}cc "$TMPDIR/perl-cc/cc"
+                    ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}ar "$TMPDIR/perl-cc/ar"
+                    export PATH="$TMPDIR/perl-cc:$PATH"
+                  '';
+              }
+            );
+        };
     in
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.perl5
@@ -344,4 +354,30 @@ in
             EOF
           ''
       );
+
+  # qemu is in every host's closure through `nixos-shell-vm-manager`, and its
+  # GUI support drags in gtk3 and sdl3 -> ibus. ibus does not cross-compile: its
+  # Vala engine cannot find the freshly built `ibus-1.0` GIR.
+  #
+  #   VALAC ibus_engine_simple_vala.stamp
+  #   error: Package `ibus-1.0' not found in specified Vala API directories
+  #          or GObject-Introspection GIR directories
+  #
+  # That one failure cascades ibus -> sdl3/gtk3 -> sdl2-compat -> qemu ->
+  # nixos-shell-vm-manager, i.e. the whole host.
+  #
+  # These boards run their guests with `-nographic`; there is no display to draw
+  # on, so the GUI backends are dead weight in the cross closure. Disable them
+  # for cross builds only -- native builds keep the unchanged qemu and its cache
+  # hits. Remove once ibus cross-compiles with introspection.
+  qemu =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.qemu
+    else
+      builtins.trace
+        "WARNING: local nixpkgs qemu cross-build workaround overlay is active; it disables qemu's sdl/gtk backends because their ibus dependency does not cross-compile. Remove it once nixpkgs fixes the ibus vapigen 'ibus-1.0 not found' failure."
+        (prev.qemu.override {
+          sdlSupport = false;
+          gtkSupport = false;
+        });
 }
