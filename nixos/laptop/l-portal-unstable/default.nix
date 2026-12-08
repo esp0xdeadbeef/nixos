@@ -94,10 +94,38 @@ in
       # is applied before the packages it defines exist.
       (
         final: prev:
+          let
+            # The installer refuses to run unless `uname -m` is aarch64. Under a
+            # cross build the *target* is aarch64 while the builder is x86_64, so
+            # the check is wrong here; `widevine-cdm-lacros` only unsquashes data
+            # with it, so nothing depends on the builder's arch.
+            #
+            # Bound to a `let` rather than taken from `final`: inside one overlay
+            # `final` is the set from *before* these definitions, so referencing it
+            # would reintroduce the unpatched installer.
+            installer = prev.widevine-installer.overrideAttrs (old: {
+              postPatch =
+                (old.postPatch or "")
+                + ''
+                  substituteInPlace widevine-installer \
+                    --replace-fail 'if [ "$(uname -m)" != "aarch64" ]; then' 'if false; then'
+                '';
+            });
+          in
           prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+            widevine-installer = installer;
+
             widevine-cdm-lacros = prev.widevine-cdm-lacros.overrideAttrs (old: {
-              buildInputs = prev.lib.subtractLists [ prev.widevine-installer ] (old.buildInputs or [ ]);
-              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ prev.widevine-installer ];
+              # The overlay puts the installer in buildInputs and runs it from
+              # installPhase. buildInputs are host-platform, so under cross that is
+              # the aarch64 binary ("widevine-installer: command not found"). It is
+              # a tool, so it and everything it shells out to (curl, unsquashfs,
+              # python3) move to nativeBuildInputs.
+              buildInputs = [ ];
+              nativeBuildInputs =
+                (old.nativeBuildInputs or [ ])
+                ++ prev.lib.subtractLists [ prev.widevine-installer ] (old.buildInputs or [ ])
+                ++ [ installer ];
             });
           }
       )
