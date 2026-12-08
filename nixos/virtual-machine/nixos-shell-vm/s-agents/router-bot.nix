@@ -154,6 +154,77 @@ in
     };
   };
 
+  # The performance agent implements the profiler/warmer; this service only
+  # dispatches it. The agent may edit router-bot scripts, not systemd units.
+  systemd.services.router-perf-audit = {
+    description = "Nix evaluation performance agent";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ] ++ environment ++ [
+        "ROUTER_AGENT_TIMEOUT=86400"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-perf-audit.sh";
+    };
+  };
+
+  systemd.timers.router-perf-audit = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "1h";
+      OnUnitActiveSec = "24h";
+      Persistent = true;
+    };
+  };
+
+  # Runs the profiler the performance agent implements. It is skipped until
+  # that script exists, so the first boot does not fail the unit.
+  systemd.services.router-nix-profile = {
+    description = "Nix evaluation profiler and cache warmer";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_PROFILE_TIMEOUT=14400"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "0";
+      Nice = 10;
+      IOSchedulingClass = "idle";
+      ExecCondition = "${pkgs.bash}/bin/bash -c 'test -x /persist/home/deadbeef/router-bot/bin/router-nix-profile.sh'";
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-nix-profile.sh";
+    };
+  };
+
+  systemd.timers.router-nix-profile = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "45min";
+      OnUnitActiveSec = "6h";
+      Persistent = true;
+    };
+  };
+
   # Periodic scanner for CI cache, lock-file, offline, and deviation signals.
   # The scanner starts one fixer agent; it does not repair CI itself.
   systemd.services.router-ci-audit = {
