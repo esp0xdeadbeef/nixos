@@ -421,8 +421,10 @@ in
   # bare-named `ld.bfd` (and `ld`) on PATH. Same bare-tool-name problem as Tk's
   # png.h and xlayoutdisplay's g++.
   fwupd-efi = prev.fwupd-efi.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-    preBuild =
-      (old.preBuild or "")
+    # Must be preConfigure: meson probes for the linker during configure, so a
+    # preBuild hook runs too late (verified -- the ERROR persisted verbatim).
+    preConfigure =
+      (old.preConfigure or "")
       + ''
         mkdir -p "$TMPDIR/ldtools"
         for t in ld ld.bfd; do
