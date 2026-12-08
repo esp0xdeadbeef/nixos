@@ -124,7 +124,11 @@ in
               buildInputs = [ ];
               nativeBuildInputs =
                 (old.nativeBuildInputs or [ ])
-                ++ prev.lib.subtractLists [ prev.widevine-installer ] (old.buildInputs or [ ])
+                # `subtractLists` on the derivation itself does not work here: the
+                # spliced name is `widevine-installer-aarch64-unknown-linux-gnu`,
+                # so the entry survived and both ended up on PATH with the aarch64
+                # one winning. Filter by pname instead.
+                ++ prev.lib.filter (d: (d.pname or d.name or "") != "widevine-installer") (old.buildInputs or [ ])
                 ++ [ installer ];
             });
           }
