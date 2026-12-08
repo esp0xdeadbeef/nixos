@@ -139,3 +139,40 @@ For `l-portal-unstable-cross-x86_64` on 26.11, after the workarounds above:
 So the cross toplevel is **not** complete: it is blocked at perl XS modules via
 Moose, one layer deeper than the interpreter and probe fixes above. The kernel
 itself is unaffected by that blocker and is built.
+
+## BLOCKED: perl XS modules cannot be cross-built on this tree
+
+`perl5.42.3-Moose` fails in `ExtUtils::HasCompiler`:
+
+```
+reentr.h:126:16: fatal error: crypt.h: No such file or directory
+```
+
+This is **not** a splice mistake and there is no overlay fix. nixpkgs'
+`pkgs/development/interpreters/perl/interpreter.nix` rewrites the built perl's
+`Config_heavy.pl` on purpose:
+
+```sh
+# Remove dependencies on glibc and gcc
+substituteInPlace "$out"/lib/perl5/*/*/Config_heavy.pl \
+  --replace "${libcInc}" /no-such-path \
+  --replace "${stdenv.cc}" /no-such-path ...
+```
+
+Confirmed in the store path:
+
+```
+incpth='... /no-such-path/lib/gcc/x86_64-unknown-linux-gnu/16.2.0/include /no-such-path/include ...'
+locincpth='/no-such-path/include'
+```
+
+`crypt.h` lives in one of the blanked directories, so a nixpkgs-built perl can
+never compile an XS module that includes system headers -- regardless of which
+`CC` or `PATH` we provide. Reinstating those paths would reintroduce exactly the
+glibc/gcc store dependencies the substitution exists to remove, so it cannot be
+done in an overlay.
+
+Consequence: `Moose` -> `Any-Moose` -> `MouseX-NativeTraits` -> `X11-XCB` ->
+`i3` is unbuildable by this route, and the cross toplevel is therefore
+incomplete. The kernel and the rest of the closure are unaffected.
+
