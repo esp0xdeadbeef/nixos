@@ -109,6 +109,82 @@ in
           })
     );
 
+  # `gh`'s Makefile builds its own build-time helper (`script/build.go`) with
+  #
+  #   GOOS= GOARCH= GOARM= GOFLAGS= CGO_ENABLED= go build -o $@ $<
+  #
+  # Those are make-variable *assignments*, not environment, so they clear
+  # nothing: the helper inherits `GOARCH` from `buildGoModule` (which sets it
+  # from `stdenv.hostPlatform.go`) and is therefore cross-compiled. Go then uses
+  # the aarch64 `CC` for an amd64 link and the aarch64 gcc rejects Go's amd64
+  # flag:
+  #
+  #   aarch64-unknown-linux-gnu-gcc: error: unrecognized command-line option '-m64'
+  #
+  # The helper must run on the *build* platform, so build it for that platform
+  # explicitly (`GOARCH=amd64`) and -- this is the part that actually matters --
+  # point `CC` at the build platform's compiler; without that, Go keeps picking
+  # the cross gcc from the surrounding `buildGoModule` env. The final `bin/gh`
+  # is untouched and still targets the host.
+  #
+  # Same class of failure as `kubectl`, which is *not* fixed here -- see the
+  # `kubectl` stub below, which removes it from cross builds instead.
+  #
+  # Only cross builds are affected; native `gh` is left alone.
+  # Remove this when gh or nixpkgs builds the helper for the build platform.
+  gh =
+    prev.gh.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace Makefile \
+            --replace-fail \
+              'GOOS= GOARCH= GOARM= GOFLAGS= CGO_ENABLED= go build -o $@ $<' \
+              'env GOOS=linux GOARCH=amd64 CGO_ENABLED=1 CC=${prev.buildPackages.stdenv.cc}/bin/cc go build -o $@ $<'
+        '';
+    });
+
+  # `kubectl` cannot be cross-built on 26.11, so it is *dropped* from cross
+  # builds rather than fixed.
+  #
+  # Its build is driven by kubernetes' own `hack/lib/golang.sh`, which decides
+  # GOARCH/CC per target from `go env GOHOSTARCH`. nixpkgs sets GOHOSTARCH to
+  # the *build* platform, so kubernetes concludes it is cross-compiling to
+  # amd64 and wants the build-platform gcc for those helper binaries while the
+  # arm64 output needs the cross gcc. There is no single CC that satisfies both,
+  # and the wrappers around it all collide with nixpkgs' cross stdenv:
+  #
+  #   aarch64-unknown-linux-gnu-gcc: error: unrecognized command-line option '-m64'
+  #   gcc_arm64.S: Error: no such instruction: `stp x29,x30,[sp,'
+  #   bash-aarch64-...: cannot execute binary file   (patchShebangs'd hack scripts)
+  #
+  # Fixing that means reimplementing kubernetes' build-platform vs target
+  # distinction, which is not worth it for a CLI tool that has nothing to do
+  # with booting the machine. It is replaced by a stub that provides no
+  # `kubectl`, so anything depending on it fails loudly at runtime instead of
+  # silently shipping something broken.
+  #
+  # Cross builds only: native `kubectl` is a normal, working package.
+  # Remove this when kubernetes or nixpkgs cross-builds cleanly.
+  kubectl =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.kubectl
+    else
+      prev.runCommand "kubectl-${prev.kubectl.version}-not-cross-built" { } ''
+        runHook preBuild
+        echo "" >&2
+        echo "WARNING: kubectl is not available in cross builds on this tree." >&2
+        echo "" >&2
+        echo "kubernetes' hack/lib/golang.sh cannot be driven by the cross stdenv:" >&2
+        echo "it decides GOARCH/CC per target from GOHOSTARCH, so no single CC" >&2
+        echo "satisfies both its amd64 build helpers and the arm64 output." >&2
+        echo "See overlays/modifications.nix. Build the native attribute for a" >&2
+        echo "working kubectl." >&2
+        echo "" >&2
+        mkdir -p $out
+        runHook postBuild
+      '';
+
   libvirt =
     builtins.trace
       "WARNING: local libvirt credential workaround overlay is active; remove it once nixpkgs fixes the 26.05 LoadCredentialEncrypted libvirt regression."
