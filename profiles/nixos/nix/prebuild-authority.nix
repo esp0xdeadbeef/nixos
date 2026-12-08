@@ -1,22 +1,21 @@
 # The fleet prebuild: warm every host's toplevel on a timer, so a client asks a
 # warm cache instead of compiling.
 #
-# Two modes, from `improvement.md` ("Multi-site build coordination"):
+# The job is the same on every host that enables it: `nix build` each host's
+# toplevel with the fleet cache subscribed. The cache does the rest -- a path the
+# authority has already published is SUBSTITUTED (copied), and only what the
+# cache does not have is actually compiled. Running it on a second site therefore
+# costs a copy rather than a duplicate build, and a path the authority has not
+# published yet is built locally instead of failing.
 #
-#   * authority (`mirrorFrom = null`) -- BUILD the fleet closure and publish it
-#     to the signed cache. Exactly one host runs this; two independent builders
-#     would enumerate the same closure and start the same derivations
-#     concurrently, and nothing in nix-serve offers a claim or lock.
-#   * mirror (`mirrorFrom = "<store uri>") -- PULL the same closure from the
-#     authority. It never builds, so a mirror cannot duplicate or race the
-#     authority's work; a path the authority has not realised yet fails the run
-#     and is retried on the next tick (the stamp is only written on success).
+# Two hosts run it twelve hours apart (`03:30` on the authority, `15:30` on the
+# mirror) with a random delay on top, so the second run almost always finds the
+# first one's work in the cache and the two never hit the network in the same
+# minute. `flake.lock` is the job identity: an unchanged lock costs one hash
+# comparison, which is why a daily tick is free when there is nothing to do.
 #
-# Both modes are cheap when nothing changed: `flake.lock` is the job identity,
-# so an unchanged lock costs one hash comparison.
-#
-# Off by default: enabling the building mode on two hosts at once is exactly the
-# race above, and enabling either mode where there is no cache does nothing.
+# Off by default: a host with no cache to publish into would build the fleet for
+# nothing.
 { config
 , lib
 , pkgs
@@ -67,11 +66,11 @@ in
         When to run. Daily, but the run is cheap when `flake.lock` has not
         changed (one hash comparison), so the timer's frequency is not the cost.
 
-        A mirror should run roughly TWELVE HOURS after the authority it pulls
-        from (`15:30` against `03:30`), not a couple of hours: the two windows
-        must never overlap, or the mirror asks for closures the authority is
-        still building and records a partial run. `randomizedDelaySec` jitters
-        each run inside that gap.
+        The second host should run roughly TWELVE HOURS after the first
+        (`15:30` against `03:30`): that is long enough for the authority's run to
+        finish publishing, so the later run substitutes instead of building, and
+        the two windows can never overlap. `randomizedDelaySec` jitters each run
+        inside that gap.
       '';
     };
 
@@ -87,21 +86,6 @@ in
         the point is to spread runs, and a machine-stable offset would put the
         same host on the same minute forever. Kept well inside the 12-hour gap
         between the authority and its mirror.
-      '';
-    };
-
-    mirrorFrom = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      example = "http://100.64.0.16:5000";
-      description = ''
-        Store URI to PULL the fleet closure from instead of building it. Set it
-        on a mirror; leave it null on the build authority.
-
-        The usual value is the fleet cache's endpoint
-        (`library/binary-cache-identities.nix`, `caches.fleet.url`): importing
-        this profile also subscribes the host to that cache, which is what makes
-        the pulled paths pass `require-sigs`.
       '';
     };
 
@@ -202,25 +186,16 @@ in
         hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#lib.hosts" \
           --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
 
-        # One command per mode, so the loop below is identical for both.
-        # `build` compiles and (with the builder's post-build hook) roots the
-        # result so the cache keeps it; `copy --from` only transfers paths the
-        # authority already realised, and never builds.
-        realise() {
-          ${if cfg.mirrorFrom == null then ''
-            ${pkgs.nix}/bin/nix build --keep-going --no-link "$1"
-          '' else ''
-            ${pkgs.nix}/bin/nix copy --from ${lib.escapeShellArg cfg.mirrorFrom} "$1^*"
-          ''}
-        }
-
         built=0
         failed=""
         for host in $hosts; do
           if drv="$(${pkgs.nix}/bin/nix eval --raw \
               "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel.drvPath" 2>/dev/null)"; then
-            echo "fleet-prebuild: ${if cfg.mirrorFrom == null then "building" else "pulling"} $host"
-            if realise "$drv"; then
+            echo "fleet-prebuild: warming $host"
+            # --keep-going so one failing host does not abandon the rest;
+            # --no-link so nothing is pinned by result symlinks. Substitution
+            # from the fleet cache happens inside the daemon before any build.
+            if ${pkgs.nix}/bin/nix build --keep-going --no-link "$drv"; then
               built=$((built + 1))
             else
               failed="$failed $host"

@@ -46,19 +46,13 @@ in
     };
   };
 
-  # Pull mirror of the fleet cache (`improvement.md`, "Multi-site build
-  # coordination"): s-sigma is the single BUILD authority, this host only copies
-  # what it realised, so two timers can never start the same derivations.
-  #
-  # Runs after the authority's 03:30 tick; a lock with nothing new costs one
-  # hash comparison, and a path the authority has not published yet fails the
-  # run and is retried tomorrow rather than built here.
+  # Second fleet-cache warmer, twelve hours after s-sigma's run: by then the
+  # authority has published the closure, so this run substitutes everything and
+  # only compiles what the cache is missing. The profile adds a random delay on
+  # top so the two runs never coincide.
   local.nix.prebuild = {
     enable = true;
-    # Twelve hours after the authority's 03:30, so the pull window can never
-    # overlap the build window; the profile adds a random delay on top.
     schedule = "15:30";
-    mirrorFrom = "http://100.64.0.16:5000";
   };
 
   boot.swraid = {
