@@ -1,0 +1,49 @@
+# Cross-build workarounds (`-cross-x86_64` hosts)
+
+The flake exposes `<host>-cross-x86_64` variants for every aarch64 host
+(`l-portal-cross-x86_64`, `l-portal-unstable-cross-x86_64`,
+`s-nodus-cross-x86_64`, `s-router-*-cross-x86_64`). They set
+`nixpkgs.buildPlatform = x86_64-linux`, so the whole aarch64 system is
+*compiled* on x86_64 hardware.
+
+26.11 nixpkgs cannot build several of those packages under a cross stdenv. Each
+workaround below lives in `overlays/modifications.nix`, is gated to
+`buildPlatform != hostPlatform` so native builds are untouched, and is a local
+patch we carry until the upstream fix lands.
+
+**This file exists so every patch is explicit.** When you add a workaround, add
+a row here in the same commit.
+
+## Patches we carry
+
+| package | file patched | symptom without it | fix |
+| --- | --- | --- | --- |
+| `pkgs.writers` (all `writeDash`/`writePython3`/`writePyPy3` users) | `pkgs/build-support/writers/scripts.nix` — `patches/nixpkgs-writers-build-platform-check.patch` | `pythoncheck.sh: .../dash-aarch64-unknown-linux-gnu-0.5.13.6/bin/dash: cannot execute binary file: Exec format error` (exit 126) | `makePythonWriter` builds its `check` with `buildPackages.dash` instead of the `writeDash` default, which reads `pkgs.dash` (the host set). |
+| `pkgs.writers` import | overlay re-imports the patched `writers` | — | via `prev.callPackages` (the file takes `callPackages` and reads `buildPackages`/`lib`/`pkgs`/`stdenv` from scope). |
+| `gh` (+ fish completions) | `Makefile` via `postPatch` | `aarch64-unknown-linux-gnu-gcc: error: unrecognized command-line option '-m64'` | gh's Makefile clears `GOOS`/`GOARCH` with make-variable *assignments*, which do not touch the environment, so its build-time helper `script/build.go` was cross-compiled. The patch builds it with `GOARCH=amd64` and `CC=<buildPackages.stdenv.cc>`. Verified: `.gh-wrapped` is `ELF 64-bit LSB executable, ARM aarch64`. |
+| `perlPackages.*` | `pkgs/development/perl-modules/generic/default.nix` — `patches/nixpkgs-perl-build-platform-nativeperl.patch` | `Can't load module IO, dynamic loading not available in this perl` | `nativeBuildInputs ++ [ perl.mini ]` is wrong under cross: `perl.mini` resolves to the *same* drv as `perl` (the aarch64 one). The patch uses `perl.__spliced.buildHost` (the build-platform perl, which `fullperl` in the same file already used). Installed via `perl5.passthru.pkgs.overrideScope`, because `perl-packages.nix` closes over its own `buildPerlPackage` — overriding `perlPackages.buildPerlPackage` does not reach the modules (verified: drvPath unchanged). |
+| `pkgs.perl5` / `pkgs.perlPackages` | overlay | — | repointed at the patched scope above. |
+
+## Disabled, not fixed
+
+| package | why |
+| --- | --- |
+| `kubectl` | kubernetes' `hack/lib/golang.sh` derives `GOARCH`/`CC` per target from `go env GOHOSTARCH`. nixpkgs sets `GOHOSTARCH` to the build platform, so kubernetes concludes it is cross-compiling to amd64 and wants the build gcc for its helpers while the arm64 output needs the cross gcc. No single `CC` satisfies both, and the surrounding wrappers add their own failures (`-m64` rejected, `gcc_arm64.S: no such instruction`, `patchShebangs`-rewritten hack scripts with an aarch64 bash). It is replaced by a stub that provides no `kubectl`, so anything needing it fails loudly. |
+
+## Known remaining cross failures
+
+- **`perl5.42.3-XML-Parser`, `XML-SAX-Expat`, `X11-XCB` and their dependents
+  (`Moose`, `i3`, …)** — after the perl interpreter fix these get further and
+  fail with `Couldn't find your C compiler`: a *build*-platform perl is now
+  running the module's `Makefile.PL`, but its `Config` still points at the
+  cross gcc, so XS modules cannot compile. This is a second, separate layer of
+  the same cross-perl problem and is not fixed here.
+
+## Verifying
+
+```
+nix build .#nixosConfigurations.l-portal-unstable-cross-x86_64.config.system.build.toplevel
+```
+
+The overlay emits a `trace` warning naming the `writers` workaround while a
+cross build evaluates; the perl and `gh` workarounds are silent.

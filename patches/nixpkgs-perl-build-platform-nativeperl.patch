@@ -1,0 +1,30 @@
+--- a/default.nix
++++ b/default.nix
+@@ -61,9 +61,26 @@
+           builder = ./builder.sh;
+ 
+           buildInputs = buildInputs ++ [ perl ];
++          # When cross-compiling, the perl that runs the package's build scripts
++          # (Makefile.PL, Module::Build, ...) must be the *build* platform's
++          # perl. `perl.mini` looks like the minimal build-time perl, but in a
++          # cross package set it is not: it resolves to the same derivation as
++          # `perl` itself, i.e. the aarch64 perl, which the x86_64 builder then
++          # tries to execute:
++          #
++          #   Can't load module IO, dynamic loading not available in this perl
++          #
++          # `perl.__spliced.buildHost` is the build-platform perl and is what
++          # `fullperl` below already uses, so use it here too and keep
++          # `perl.mini` only as the fallback for trees without splicing.
+           nativeBuildInputs =
+             nativeBuildInputs
+-            ++ (if !(stdenv.buildPlatform.canExecute stdenv.hostPlatform) then [ perl.mini ] else [ perl ]);
++            ++ (
++              if !(stdenv.buildPlatform.canExecute stdenv.hostPlatform) then
++                [ (perl.__spliced.buildHost or perl.mini) ]
++              else
++                [ perl ]
++            );
+ 
+           inherit
+             outputs

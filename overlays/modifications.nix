@@ -185,6 +185,66 @@ in
         runHook postBuild
       '';
 
+  # `perlPackages.*` cannot be cross-built on 26.11: every perl module's build
+  # scripts are run with the *host* perl instead of the build-platform one.
+  #
+  # `pkgs/development/perl-modules/generic/default.nix` hardcodes
+  #
+  #   nativeBuildInputs ++ [ perl.mini ]
+  #
+  # `perl.mini` looks like the minimal build-time perl, but in a cross package
+  # set it is not a build-platform variant: it resolves to the *same*
+  # derivation as `perl` itself, i.e. the aarch64 perl. `nativeBuildInputs` are
+  # then executed on the x86_64 builder:
+  #
+  #   Can't load module IO, dynamic loading not available in this perl
+  #
+  # `perl.__spliced.buildHost` is the build-platform perl (the `fullperl` in the
+  # same file already uses it), so the patch uses that with `perl.mini` kept as
+  # the fallback. Reproduced with vanilla nixpkgs and no repo config
+  # (`pkgsCross.aarch64-multiplatform.i3`); native perl modules are untouched.
+  #
+  # The patch is installed by rebuilding the perl package scope:
+  # `perl5.pkgs` is a made scope, and `perlPackages` is `recurseIntoAttrs
+  # perl5.pkgs`. Overriding `perlPackages.buildPerlPackage` directly does NOT
+  # reach the individual modules (verified: drvPath unchanged), and
+  # `perl5.override` only re-supplies `interpreter.nix`'s arguments. So the
+  # scope is rebuilt with `overrideScope` replacing `buildPerlPackage`, and both
+  # `perl5.pkgs` and `perlPackages` are repointed at it.
+  #
+  # Remove this when nixpkgs fixes the cross perl `mini` splice; then delete
+  # patches/nixpkgs-perl-build-platform-nativeperl.patch too.
+  perl5 =
+    let
+      patchedBuildPerlPackage = prev.callPackage
+        (
+          prev.applyPatches {
+            name = "perl-modules-generic-build-perl";
+            src = "${prev.path}/pkgs/development/perl-modules/generic";
+            patches = [ ../patches/nixpkgs-perl-build-platform-nativeperl.patch ];
+          }
+        )
+        { inherit (prev.perlPackages) toPerlModule; };
+    in
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.perl5
+    else
+      prev.perl5.overrideAttrs (old: {
+        passthru = old.passthru // {
+          pkgs = old.passthru.pkgs.overrideScope (
+            finalPerl: superPerl: {
+              buildPerlPackage = patchedBuildPerlPackage;
+            }
+          );
+        };
+      });
+
+  perlPackages =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.perlPackages
+    else
+      prev.lib.recurseIntoAttrs final.perl5.pkgs;
+
   libvirt =
     builtins.trace
       "WARNING: local libvirt credential workaround overlay is active; remove it once nixpkgs fixes the 26.05 LoadCredentialEncrypted libvirt regression."
