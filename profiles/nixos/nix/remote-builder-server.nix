@@ -124,17 +124,15 @@ in
       "d /nix/var/nix/gcroots/built-paths 0755 root root -"
     ];
 
-    # The hook covers builds from now on. This service does the two things a
-    # hook cannot: backfill closures realised before the hook existed (or
-    # substituted rather than built, which never runs a post-build hook), and
-    # expire roots so the directory does not grow without bound.
+    # The hook only ever ADDS roots, so something has to expire them or the
+    # directory (and therefore the store) grows without bound. That is all this
+    # service does.
     #
-    # Runs hourly rather than every 15 minutes because it is no longer the
-    # primary mechanism -- the hook roots new outputs immediately, so the gap it
-    # used to leave (up to 24h between a build and the nightly GC) is closed by
-    # construction.
+    # Runs hourly rather than every 15 minutes: the hook roots new outputs
+    # immediately, so there is no longer a window between a build and the
+    # nightly GC in which an unrooted output could be collected.
     systemd.services.root-built-paths = {
-      description = "Backfill and expire GC roots for paths this builder realised";
+      description = "Expire GC roots for paths this builder realised";
       wantedBy = [ "multi-user.target" ];
       after = [ "nix-daemon.service" ];
       wants = [ "nix-daemon.service" ];
@@ -153,24 +151,15 @@ in
         find "$dir" -maxdepth 1 -type l -mtime +30 -delete
         find "$dir" -maxdepth 1 -type l ! -exec test -e {} \; -print -delete
 
-        # Backfill ONCE, when the directory is still empty (first deployment of
-        # this mechanism): root the system closures already in the store, so
-        # their contents -- kernel, initrd, modules -- are protected by
-        # reachability, which is what the old closure scan did.
+        # Deliberately no backfill of closures already in the store.
         #
-        # Deliberately not repeated: re-rooting on every scan would keep every
-        # closure the store ever held alive forever, defeating the expiry below.
-        # A path that was SUBSTITUTED rather than built never runs the hook, but
-        # it does not need a root -- it can be fetched again.
-        if [ -z "$(ls -A "$dir" 2>/dev/null)" ]; then
-          for closure in /nix/store/*-nixos-system-*; do
-            [ -e "$closure" ] || continue
-            case "$closure" in
-              *.drv) continue ;;
-            esac
-            ln -sfn "$closure" "$dir/$(basename "$closure")"
-          done
-        fi
+        # The old scan re-rooted every realised `*-nixos-system-*` on every run,
+        # which kept whatever the store had ever held alive: on s-tau that was
+        # 4690 roots, including board kernels that will never be built again.
+        # The hook covers what is actually worth keeping -- what this builder
+        # just realised for a client -- and anything older can go at the next
+        # GC; a path that was SUBSTITUTED rather than built never runs the hook
+        # but does not need a root either, because it can be fetched again.
       '';
     };
 
