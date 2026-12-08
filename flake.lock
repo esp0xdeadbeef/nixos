@@ -5857,11 +5857,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796707213,
-        "narHash": "sha256-A8jscQeoN0FhQyLkMPbgfo38HoXOKdIw5QFa0bXGwF8=",
+        "lastModified": 1796723521,
+        "narHash": "sha256-1R5xroPGWuAAb0F4NiYwzxpMQD5P08XMt/RSjX3n81c=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-nixos",
-        "rev": "8e84bc9b3f63c2e7be88b9338863978096cc43d9",
+        "rev": "cb3ac756faee67a86d763bc31ad4c7f162a8bab9",
         "type": "github"
       },
       "original": {
