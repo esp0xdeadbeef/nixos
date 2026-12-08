@@ -84,6 +84,23 @@ in
     overlays = [
       # Widevine patch.
       inputs.nixos-aarch64-widevine.overlays.default
+
+      # That overlay puts `widevine-installer` in buildInputs and then runs it
+      # from installPhase. buildInputs are host-platform, so under a cross build
+      # (`l-portal-unstable-cross-x86_64`) it is the aarch64 binary and the
+      # builder reports "widevine-installer: command not found". It is a tool, so
+      # it belongs in nativeBuildInputs. Must come after the widevine overlay,
+      # hence its position here rather than in overlays/modifications.nix, which
+      # is applied before the packages it defines exist.
+      (
+        final: prev:
+          prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+            widevine-cdm-lacros = prev.widevine-cdm-lacros.overrideAttrs (old: {
+              buildInputs = prev.lib.subtractLists [ prev.widevine-installer ] (old.buildInputs or [ ]);
+              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ prev.widevine-installer ];
+            });
+          }
+      )
     ];
 
     hostPlatform = "aarch64-linux";
