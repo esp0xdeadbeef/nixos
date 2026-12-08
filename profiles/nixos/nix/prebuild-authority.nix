@@ -1,29 +1,37 @@
-# The fleet prebuild authority.
+# The fleet prebuild: warm every host's toplevel on a timer, so a client asks a
+# warm cache instead of compiling.
 #
-# The intended shape of build distribution: exactly one host warms the fleet's
-# closures on a timer and publishes them to a signed binary cache; every other
-# host, and every client, only *substitutes*. Hosts should not be rebuilding
-# each other's work on demand -- a builder is a fallback, a cache is the point.
+# Two modes, from `improvement.md` ("Multi-site build coordination"):
 #
-# Which host is the authority is a per-site decision (`improvement.md`, "Multi-
-# site build coordination"): run this on one site only and make the other site a
-# pull mirror. Two independent timers would enumerate the same closure and start
-# the same derivations concurrently, and nothing in nix-serve offers a claim or
-# lock, so duplicate work would be the default rather than the exception.
+#   * authority (`mirrorFrom = null`) -- BUILD the fleet closure and publish it
+#     to the signed cache. Exactly one host runs this; two independent builders
+#     would enumerate the same closure and start the same derivations
+#     concurrently, and nothing in nix-serve offers a claim or lock.
+#   * mirror (`mirrorFrom = "<store uri>") -- PULL the same closure from the
+#     authority. It never builds, so a mirror cannot duplicate or race the
+#     authority's work; a path the authority has not realised yet fails the run
+#     and is retried on the next tick (the stamp is only written on success).
 #
-# Off by default, because enabling it on two hosts at once is exactly that race,
-# and enabling it where there is no cache to publish into does nothing.
+# Both modes are cheap when nothing changed: `flake.lock` is the job identity,
+# so an unchanged lock costs one hash comparison.
+#
+# Off by default: enabling the building mode on two hosts at once is exactly the
+# race above, and enabling either mode where there is no cache does nothing.
 { config
 , lib
 , pkgs
+, relativeRepo
 , ...
 }:
 let
   cfg = config.local.nix.prebuild;
+  cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
 
   stampFile = "${cfg.stateDir}/last-built-flake-lock";
 in
 {
+  imports = [ ./binary-cache.nix ];
+
   options.local.nix.prebuild = {
     enable = lib.mkEnableOption ''
       the fleet prebuild authority: warm every host's toplevel on a timer so the
@@ -54,11 +62,46 @@ in
 
     schedule = lib.mkOption {
       type = lib.types.str;
-      default = "Sun 03:30";
+      default = "03:30";
       description = ''
-        When to run. Weekly rather than nightly because `flake.lock` is what
-        identifies the work: an unchanged lock means nothing to do, so a tick
-        with no change costs one hash comparison.
+        When to run. Daily, but the run is cheap when `flake.lock` has not
+        changed (one hash comparison), so the timer's frequency is not the cost.
+
+        A mirror should run roughly TWELVE HOURS after the authority it pulls
+        from (`15:30` against `03:30`), not a couple of hours: the two windows
+        must never overlap, or the mirror asks for closures the authority is
+        still building and records a partial run. `randomizedDelaySec` jitters
+        each run inside that gap.
+      '';
+    };
+
+    randomizedDelaySec = lib.mkOption {
+      type = lib.types.str;
+      default = "1h";
+      description = ''
+        Random delay added to each timer trigger, so a fleet of hosts does not
+        hit the cache, the network or the authority in the same minute
+        (thundering herd).
+
+        Random per trigger, not fixed per machine (`FixedRandomDelay` stays off):
+        the point is to spread runs, and a machine-stable offset would put the
+        same host on the same minute forever. Kept well inside the 12-hour gap
+        between the authority and its mirror.
+      '';
+    };
+
+    mirrorFrom = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "http://100.64.0.16:5000";
+      description = ''
+        Store URI to PULL the fleet closure from instead of building it. Set it
+        on a mirror; leave it null on the build authority.
+
+        The usual value is the fleet cache's endpoint
+        (`library/binary-cache-identities.nix`, `caches.fleet.url`): importing
+        this profile also subscribes the host to that cache, which is what makes
+        the pulled paths pass `require-sigs`.
       '';
     };
 
@@ -87,6 +130,15 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # Both modes need the fleet cache: the authority publishes into it, and a
+    # mirror pulls from it and must trust its signing key (`require-sigs` is on,
+    # so an untrusted signature is treated as no signature at all).
+    local.nix.binaryCache = {
+      enable = true;
+      url = cacheIdentities.caches.fleet.url;
+      publicKeys = [ cacheIdentities.caches.fleet.publicKey ];
+    };
+
     systemd.services.fleet-prebuild = {
       description = "Warm the fleet closure for the current flake.lock";
       wants = [ "network-online.target" ];
@@ -150,15 +202,25 @@ in
         hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#lib.hosts" \
           --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
 
+        # One command per mode, so the loop below is identical for both.
+        # `build` compiles and (with the builder's post-build hook) roots the
+        # result so the cache keeps it; `copy --from` only transfers paths the
+        # authority already realised, and never builds.
+        realise() {
+          ${if cfg.mirrorFrom == null then ''
+            ${pkgs.nix}/bin/nix build --keep-going --no-link "$1"
+          '' else ''
+            ${pkgs.nix}/bin/nix copy --from ${lib.escapeShellArg cfg.mirrorFrom} "$1^*"
+          ''}
+        }
+
         built=0
         failed=""
         for host in $hosts; do
           if drv="$(${pkgs.nix}/bin/nix eval --raw \
               "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel.drvPath" 2>/dev/null)"; then
-            echo "fleet-prebuild: building $host"
-            # --keep-going so one failing host does not abandon the rest;
-            # --no-link so nothing is pinned by result symlinks.
-            if ${pkgs.nix}/bin/nix build --keep-going --no-link "$drv"; then
+            echo "fleet-prebuild: ${if cfg.mirrorFrom == null then "building" else "pulling"} $host"
+            if realise "$drv"; then
               built=$((built + 1))
             else
               failed="$failed $host"
@@ -193,9 +255,7 @@ in
       timerConfig = {
         OnCalendar = cfg.schedule;
         Persistent = true;
-        # Spread the start so a reboot after a missed slot does not fire
-        # immediately, competing with everything else coming up.
-        RandomizedDelaySec = "30min";
+        RandomizedDelaySec = cfg.randomizedDelaySec;
       };
     };
   };

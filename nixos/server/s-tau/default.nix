@@ -14,6 +14,7 @@ in
 {
   imports = [
     profiles.nixos.boot.lanzaboote
+    profiles.nixos.nix.prebuild-authority
     profiles.nixos.server.dell-vm-host
     profiles.nixos.users.sudo-nopasswd
     profiles.nixos.server.no-sleep
@@ -43,6 +44,21 @@ in
       # Peer servers rebuild each other, so each trusts the other's remote-builder identity.
       s-sigma.key = remoteBuilderKeyFor "s-sigma";
     };
+  };
+
+  # Pull mirror of the fleet cache (`improvement.md`, "Multi-site build
+  # coordination"): s-sigma is the single BUILD authority, this host only copies
+  # what it realised, so two timers can never start the same derivations.
+  #
+  # Runs after the authority's 03:30 tick; a lock with nothing new costs one
+  # hash comparison, and a path the authority has not published yet fails the
+  # run and is retried tomorrow rather than built here.
+  local.nix.prebuild = {
+    enable = true;
+    # Twelve hours after the authority's 03:30, so the pull window can never
+    # overlap the build window; the profile adds a random delay on top.
+    schedule = "15:30";
+    mirrorFrom = "http://100.64.0.16:5000";
   };
 
   boot.swraid = {

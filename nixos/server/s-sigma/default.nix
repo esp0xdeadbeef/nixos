@@ -89,9 +89,10 @@ in
   # builder. See `profiles/nixos/nix/prebuild-authority.nix`.
   local.nix.prebuild = {
     enable = true;
-    # Weekly, keyed by the flake.lock hash: a tick with no lock change exits
-    # after one hash comparison.
-    schedule = "Sun 03:30";
+    # Daily, keyed by the flake.lock hash: a tick with no lock change exits after
+    # one hash comparison, so the timer's frequency is not the cost. This host
+    # is the BUILD authority (`mirrorFrom` stays null); s-tau pulls from it.
+    schedule = "03:30";
   };
 
   # Offload to the other R730.
