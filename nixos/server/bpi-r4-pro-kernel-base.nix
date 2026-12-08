@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 # The consumer's side of the board-kernel contract.
 #
@@ -32,4 +32,26 @@ in
       };
     };
   });
+
+  # qemu's GUI backends pull in gtk3/sdl3 -> ibus, and ibus does not
+  # cross-compile (its Vala engine cannot find the freshly built `ibus-1.0`
+  # GIR: "Package `ibus-1.0' not found in specified Vala API directories").
+  # That one failure cascades through sdl2-compat -> qemu ->
+  # nixos-shell-vm-manager, so `-cross-x86_64` cannot build at all.
+  #
+  # These boards run their guests with `-nographic`, so the GUI backends are
+  # dead weight. Disable them for cross builds only: native builds keep the
+  # unchanged qemu and its binary-cache hits.
+  #
+  # `overlays/modifications.nix` carries the same workaround for the hosts that
+  # import `profiles.nixos.nixpkgs.local-overlays`; s-nodus does not, hence this
+  # local copy. Remove both once ibus cross-compiles with introspection.
+  nixpkgs.overlays = lib.optionals (config.nixpkgs.buildPlatform != null) [
+    (final: prev: {
+      qemu = prev.qemu.override {
+        sdlSupport = false;
+        gtkSupport = false;
+      };
+    })
+  ];
 }
