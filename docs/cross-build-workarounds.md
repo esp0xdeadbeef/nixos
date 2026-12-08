@@ -56,7 +56,24 @@ a row here in the same commit.
 
   Resolving it means teaching the perl module builder which compiler and
   `Config` each phase needs (build scripts vs the installed module), which is a
-  larger change than the interpreter splice and is **not** fixed here.
+  larger change than the interpreter splice.
+
+  **Partially fixed since this note was first written.** Putting a `cc` and `ar`
+  on `PATH` in `perlPreHook` (the overlay does this) makes the
+  `Devel::CheckLib` probes pass, and `XML-Parser` and `XML-SAX-Expat` now build
+  (verified). What still fails is `ExtUtils::HasCompiler`, which is handed `CC`
+  from the environment rather than `$Config{cc}`; pointing that at the build
+  compiler gets past the *linker* mismatch (`skipping incompatible .../libc.so`)
+  but then fails on the host perl's `CORE/reentr.h`:
+
+  ```
+  reentr.h:126:16: fatal error: crypt.h: No such file or directory
+  ```
+
+  The probe and the real XS build need different toolchains and different
+  `CORE` headers, and no single `CC`/`PATH` satisfies both. That is the actual
+  blocker for `Moose` -> `Any-Moose` -> `MouseX-NativeTraits` -> `X11-XCB` ->
+  `i3`.
 - **`kubectl`** — disabled, see above.
 
 ## Verifying

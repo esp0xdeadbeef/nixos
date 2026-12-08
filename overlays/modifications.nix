@@ -216,15 +216,53 @@ in
   # patches/nixpkgs-perl-build-platform-nativeperl.patch too.
   perl5 =
     let
-      patchedBuildPerlPackage = prev.callPackage
-        (
-          prev.applyPatches {
-            name = "perl-modules-generic-build-perl";
-            src = "${prev.path}/pkgs/development/perl-modules/generic";
-            patches = [ ../patches/nixpkgs-perl-build-platform-nativeperl.patch ];
-          }
-        )
-        { inherit (prev.perlPackages) toPerlModule; };
+      # The patched builder, with a `cc`/`ar` on PATH for XS probes.
+      #
+      # Two separate cross problems meet here:
+      #
+      # 1. `nativeBuildInputs ++ [ perl.mini ]` in
+      #    `pkgs/development/perl-modules/generic/default.nix` installs the
+      #    HOST perl as a build tool, because under cross `perl.mini` resolves to
+      #    the same derivation as `perl`. The patch switches that to
+      #    `perl.__spliced.buildHost`.
+      #
+      # 2. XS modules run a compiler probe from `Makefile.PL` (usually via
+      #    `Devel::CheckLib`). perl's `Config_heavy.pl` says
+      #
+      #      cc='cc'   ld='cc'   ar='ar'
+      #
+      #    -- bare names resolved through `PATH`. A native stdenv provides a
+      #    plain `cc`; the cross stdenv only provides
+      #    `aarch64-unknown-linux-gnu-gcc`, so the probe finds nothing:
+      #
+      #      Couldn't find your C compiler
+      #
+      #    The pre-hook puts `cc`/`ar` on PATH. It does not override `CC`: the
+      #    probe asks for perl's recorded name, and the cross compiler is the
+      #    right one to hand it.
+      patchedBuildPerlPackage = args:
+        prev.callPackage
+          (
+            prev.applyPatches {
+              name = "perl-modules-generic-build-perl";
+              src = "${prev.path}/pkgs/development/perl-modules/generic";
+              patches = [ ../patches/nixpkgs-perl-build-platform-nativeperl.patch ];
+            }
+          )
+          { inherit (prev.perlPackages) toPerlModule; }
+          (
+            args
+            // {
+              perlPreHook =
+                (args.perlPreHook or "")
+                + ''
+                  mkdir -p "$TMPDIR/perl-cc"
+                  ln -sf ${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}cc "$TMPDIR/perl-cc/cc"
+                  ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}ar "$TMPDIR/perl-cc/ar"
+                  export PATH="$TMPDIR/perl-cc:$PATH"
+                '';
+            }
+          );
     in
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.perl5
