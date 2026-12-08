@@ -59,13 +59,12 @@ in
     '';
   };
 
-  # This host is on the pinned nixos-26.05, which still offers a scripted initrd.
-  # The Clevis/Tang + TPM2 chain needs the systemd one (`tpm2-startup`,
-  # `clevis-try-bindings-*`, initrd networking), and `clevis-tang-unlock` no
-  # longer sets this for us because the option is a removed-option stub on
-  # nixos-unstable. The unstable variant of this host does not need it:
-  # nixos-unstable always uses the systemd initrd.
-  boot.initrd.systemd.enable = true;
+  # The Clevis/Tang + TPM2 chain needs the systemd initrd (`tpm2-startup`,
+  # `clevis-try-bindings-*`, initrd networking). This host builds from the
+  # flake's 26.11 `nixpkgs`, where the systemd initrd is the only initrd and
+  # `boot.initrd.systemd.enable` is a removed-option stub: assigning it is a
+  # hard evaluation error ("Scripted initrd has been removed"), not a no-op.
+  # So nothing is set here; `clevis-tang-unlock` likewise leaves it alone.
 
   hardware.deviceTree = {
     enable = true;
