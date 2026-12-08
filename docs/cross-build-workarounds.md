@@ -84,3 +84,37 @@ nix build .#nixosConfigurations.l-portal-unstable-cross-x86_64.config.system.bui
 
 The overlay emits a `trace` warning naming the `writers` workaround while a
 cross build evaluates; the perl and `gh` workarounds are silent.
+
+## xlayoutdisplay (last remaining cross failure)
+
+`xlayoutdisplay` (upstream package, patched by this repo) fails under cross for
+two reasons in its own Makefile:
+
+1. It invokes bare `g++`, `cc` and `pkg-config` from `PATH`. The cross stdenv
+   only provides `aarch64-unknown-linux-gnu-g++`, so the build dies with
+   `g++: command not found` (exit 127).
+2. Once a compiler is supplied, `pkg-config` still returns no libraries, so the
+   link fails on the X11 symbols:
+
+   ```
+   xutil.cpp: undefined reference to `XCloseDisplay'
+   collect2: error: ld returned 1 exit status
+   ```
+
+Putting prefixed toolchain symlinks on `PATH` fixes (1) and was verified to get
+past the compile phase; (2) needs the package's `pkg-config` wiring ported to the
+cross environment and is **not** fixed.
+
+## Measured state
+
+For `l-portal-unstable-cross-x86_64` on 26.11, after the workarounds above:
+
+- builds: the **kernel** (`linux-aarch64-unknown-linux-gnu-6.18.66`, verified
+  `Linux kernel ARM64 boot executable Image`), `gh` (verified `ELF … ARM
+  aarch64`), `perl5.42.3-XML-Parser`, `perl5.42.3-XML-SAX-Expat`, `i3`, `tk`,
+  `texlive`, `clevis`, `luksmeta`, the initrd, and every other package in the
+  closure;
+- fails: **`xlayoutdisplay`** and the four packages depending on it;
+- disabled: **`kubectl`**.
+
+That leaves the cross toplevel one package short of complete.
