@@ -69,6 +69,46 @@ in
     '';
   };
 
+  # `pkgs.writers` builds its `check` helpers (e.g. `pythoncheck.sh` for
+  # `writePyPy3`/`writePython3`) inside `makeScriptWriter`'s build-time
+  # `pkgs.runCommandLocal`, but `scripts.nix` resolves their shebang interpreter
+  # out of `pkgs` -- the *host* package set. Under a cross build
+  # (`-cross-x86_64` hosts) that is an aarch64 `dash`, which the x86_64 builder
+  # then cannot execute:
+  #
+  #   .../dash-aarch64-unknown-linux-gnu-0.5.13.6/bin/dash:
+  #     cannot execute binary file: Exec format error
+  #
+  # That single failure takes the whole cross system down with it (asciidoc ->
+  # fop -> maven-deps -> clevis/luksmeta -> initrd), so no `-cross-x86_64` host
+  # builds on 26.11. The patch takes the interpreter from `buildPackages`
+  # instead, which is what the surrounding code already does for the tools
+  # themselves (`buildPythonPackages.flake8`).
+  #
+  # Only cross builds are affected, so only cross builds are patched: a native
+  # build keeps the untouched `writers` and its binary cache hits.
+  #
+  # Remove this when nixpkgs fixes it upstream; then delete
+  # patches/nixpkgs-writers-build-platform-check.patch too.
+  writers =
+    prev.writers
+    // prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) (
+      builtins.trace
+        "WARNING: local nixpkgs writers cross-build workaround overlay is active; it patches pkgs/build-support/writers/scripts.nix to take the check interpreter from buildPackages. Remove it once nixpkgs fixes the cross pythoncheck.sh 'Exec format error'."
+        (import
+          (prev.applyPatches {
+            name = "writers-scripts-cross-check";
+            src = "${prev.path}/pkgs/build-support/writers";
+            patches = [ ../patches/nixpkgs-writers-build-platform-check.patch ];
+          })
+          {
+            # The patched `default.nix` takes `callPackages` from scope; it is
+            # `prev.callPackages` that supplies it (and the `buildPackages`,
+            # `lib`, `pkgs` and `stdenv` the writers file expects).
+            inherit (prev) callPackages;
+          })
+    );
+
   libvirt =
     builtins.trace
       "WARNING: local libvirt credential workaround overlay is active; remove it once nixpkgs fixes the 26.05 LoadCredentialEncrypted libvirt regression."

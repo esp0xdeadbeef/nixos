@@ -1,0 +1,22 @@
+--- a/scripts.nix
++++ b/scripts.nix
+@@ -1230,8 +1230,18 @@
+             python.interpreter
+           else
+             (python.withPackages (toFunction libraries)).interpreter;
++        # This `check` runs inside `makeScriptWriter`'s build-time
++        # `pkgs.runCommandLocal`, so both the script and its shebang
++        # interpreter belong to the *build* platform. `buildPythonPackages`
++        # already picks the build-platform flake8, but `writeDash` resolves
++        # its `interpreter` out of `pkgs` -- the *host* package set -- which
++        # under a cross build is an aarch64 `dash` the builder cannot execute.
++        # Build the wrapper from an explicitly build-platform interpreter.
+         check = optionalString (python.isPy3k && doCheck) (
+-          writeDash "pythoncheck.sh" ''
++          makeScriptWriter {
++            interpreter = "${buildPackages.dash}/bin/dash";
++            check = "${buildPackages.dash}/bin/dash -n";
++          } "pythoncheck.sh" ''
+             exec ${buildPythonPackages.flake8}/bin/flake8 --show-source ${ignoreAttribute} "$1"
+           ''
+         );
