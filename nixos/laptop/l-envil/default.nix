@@ -91,17 +91,7 @@ in
 
   warnings = [
     "l-envil: systemd-hibernate.service disables systemd's user.slice freezer because hibernate froze immediately after freezing user.slice; remove this once the upstream/systemd sleep-stack issue is fixed."
-    "l-envil: AUTOLOGIN WORKAROUND ACTIVE -- services.displayManager.autoLogin.enable is on so i3 lands without the greeter while the Xorg/nvidia PRIME-offload crash is being sorted out. i3 auto-logging in is NOT a feature, it skips the password prompt on a pentesting laptop. Once i3 is confirmed to run a full graphical session normally (see nixos/laptop/l-envil/hardware/nvidia.nix for the offload note), set autoLogin.enable = false and delete this warning."
   ];
-
-  # TEMPORARY -- see the matching entry in `warnings` above. This exists only so
-  # i3 is reachable at all while the X server crash is under investigation: with
-  # the greeter in the way, a GDM login failure looks identical to i3 crashing.
-  # It MUST be turned off once the session is verified working.
-  services.displayManager.autoLogin = {
-    enable = true;
-    user = "deadbeef";
-  };
 
   # Use the firmware's ACPI S4 path. The previous shutdown fallback wrote a
   # valid image, but hung before powering off after the BIOS update.
