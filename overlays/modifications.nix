@@ -37,12 +37,45 @@ in
     prev.xlayoutdisplay.overrideAttrs (old: {
       patches =
         (old.patches or [ ])
-        ++ [
+          ++ [
           # Keep patches as narrow source dependencies so unrelated repository
           # changes do not force this package to rebuild.
           ../patches/xlayoutdisplay-max-resolution.patch
           ../patches/xlayoutdisplay-display-selectors.patch
         ];
+    }
+    // prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+      # xlayoutdisplay's Makefile calls bare `g++`/`cc`/`pkg-config` from PATH,
+      # and under cross both of those resolve to build-time tools that are the
+      # wrong platform:
+      #
+      #   - the cross stdenv only provides `aarch64-unknown-linux-gnu-g++`, so
+      #     the bare name is missing: "g++: command not found" (exit 127);
+      #   - `pkg-config` in nativeBuildInputs is the *host* wrapper
+      #     (`aarch64-unknown-linux-gnu-pkg-config-wrapper`), so executing it on
+      #     the x86_64 builder also fails with "command not found" -- the same
+      #     splice mistake as `perl.mini` and `pythoncheck.sh`. Even with a
+      #     working pkg-config the link then fails on X11 symbols
+      #     ("undefined reference to `XCloseDisplay'").
+      #
+      # Supply prefixed toolchain symlinks under the bare names, use the
+      # build-platform pkg-config, and point it at the host .pc files.
+      # Every spliced view of `pkg-config` in a cross package set is the
+      # aarch64 wrapper (`final.buildPackages`, `final.pkgsBuildHost` and the
+      # stdenv's own nativeBuildInputs all resolve to
+      # `aarch64-unknown-linux-gnu-pkg-config-wrapper`), so the only way to get
+      # an x86_64 one is a native instantiation.
+      nativeBuildInputs = [ (import inputs.nixpkgs-unstable { system = prev.stdenv.buildPlatform.system; }).pkg-config ];
+      preBuild =
+        (old.preBuild or "")
+          + ''
+          mkdir -p "$TMPDIR/xtools"
+          for t in gcc g++ cpp cc c++; do
+            ln -sf ${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/xtools/$t" 2>/dev/null || true
+          done
+          export PATH="$TMPDIR/xtools:$PATH"
+          export PKG_CONFIG_PATH="${prev.libx11.dev}/lib/pkgconfig:${prev.libxrandr.dev}/lib/pkgconfig:${prev.libxcursor.dev}/lib/pkgconfig:$PKG_CONFIG_PATH"
+        '';
     });
 
   xlayoutdisplay-selectors = final.writeShellApplication {

@@ -105,16 +105,37 @@ Putting prefixed toolchain symlinks on `PATH` fixes (1) and was verified to get
 past the compile phase; (2) needs the package's `pkg-config` wiring ported to the
 cross environment and is **not** fixed.
 
+## xlayoutdisplay
+
+Fixed in the overlay. Its Makefile calls bare `g++`/`cc`/`pkg-config` from
+PATH; under cross the prefixed names are all that exist, and every *spliced*
+view of `pkg-config` in a cross package set (`final.buildPackages`,
+`final.pkgsBuildHost`, the stdenv's `nativeBuildInputs`) resolves to
+`aarch64-unknown-linux-gnu-pkg-config-wrapper`, i.e. a host tool used as a
+build tool. The overlay supplies prefixed toolchain symlinks under the bare
+names, takes `pkg-config` from a native instantiation of the same nixpkgs, and
+points `PKG_CONFIG_PATH` at the host `.pc` files.
+
+Verified: `cross.xlayoutdisplay` builds
+(`/nix/store/7knwl38s6m7y0wpih4m6ib8qnbp4vp4m-xlayoutdisplay-aarch64-unknown-linux-gnu-1.5.1`),
+native is unchanged.
+
 ## Measured state
 
 For `l-portal-unstable-cross-x86_64` on 26.11, after the workarounds above:
 
-- builds: the **kernel** (`linux-aarch64-unknown-linux-gnu-6.18.66`, verified
-  `Linux kernel ARM64 boot executable Image`), `gh` (verified `ELF … ARM
-  aarch64`), `perl5.42.3-XML-Parser`, `perl5.42.3-XML-SAX-Expat`, `i3`, `tk`,
-  `texlive`, `clevis`, `luksmeta`, the initrd, and every other package in the
-  closure;
-- fails: **`xlayoutdisplay`** and the four packages depending on it;
-- disabled: **`kubectl`**.
+- **kernel**: builds. `linux-aarch64-unknown-linux-gnu-6.18.66`, verified with
+  `file Image` -> `Linux kernel ARM64 boot executable Image, little-endian, 4K
+  pages`. This is the artifact that motivated the cross variants.
+- **verified individually**: `gh` (`.gh-wrapped` is `ELF 64-bit LSB executable,
+  ARM aarch64`), `perl5.42.3-XML-Parser`, `perl5.42.3-XML-SAX-Expat`,
+  `xlayoutdisplay`.
+- **still failing**: `perl5.42.3-Moose` and everything above it
+  (`Any-Moose`, `MouseX-NativeTraits`, `X11-XCB`, `i3`), plus the packages that
+  depend on those. The cause is the `ExtUtils::HasCompiler` / `CORE/reentr.h`
+  layer described above.
+- **disabled**: `kubectl`.
 
-That leaves the cross toplevel one package short of complete.
+So the cross toplevel is **not** complete: it is blocked at perl XS modules via
+Moose, one layer deeper than the interpreter and probe fixes above. The kernel
+itself is unaffected by that blocker and is built.
