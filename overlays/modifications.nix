@@ -345,6 +345,19 @@ in
                       }).perlPackages.${n}
                     ) [ "XMLDescent" "XMLParser" "XMLTokeParser" ];
               });
+
+              # Tk's PNG subdirectory builds against libpng, and it finds it
+              # through pkg-config -- which under cross resolves to the host
+              # wrapper (see xlayoutdisplay above), so the probe silently fails
+              # and make then aborts with
+              #
+              #   No rule to make target 'png.h', needed by 'imgPNG.o'
+              #
+              # Adding libpng to buildInputs puts its headers on the include
+              # path directly, which is what the PNG Makefile needs.
+              Tk = superPerl.Tk.overrideAttrs (old: {
+                buildInputs = (old.buildInputs or [ ]) ++ [ final.libpng final.zlib ];
+              });
             }
           );
         };
