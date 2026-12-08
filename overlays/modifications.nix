@@ -413,6 +413,25 @@ in
       '';
   });
 
+  # fwupd-efi runs meson, which looks for the linker as a bare `ld.bfd`:
+  #
+  #   meson.build:14:8: ERROR: Program 'ld.bfd' not found or not executable
+  #
+  # The cross binutils only provides `aarch64-unknown-linux-gnu-ld.bfd`, so put a
+  # bare-named `ld.bfd` (and `ld`) on PATH. Same bare-tool-name problem as Tk's
+  # png.h and xlayoutdisplay's g++.
+  fwupd-efi = prev.fwupd-efi.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    preBuild =
+      (old.preBuild or "")
+      + ''
+        mkdir -p "$TMPDIR/ldtools"
+        for t in ld ld.bfd; do
+          ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/ldtools/$t" 2>/dev/null || true
+        done
+        export PATH="$TMPDIR/ldtools:$PATH"
+      '';
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
