@@ -34,10 +34,30 @@ a row here in the same commit.
 
 - **`perl5.42.3-XML-Parser`, `XML-SAX-Expat`, `X11-XCB` and their dependents
   (`Moose`, `i3`, …)** — after the perl interpreter fix these get further and
-  fail with `Couldn't find your C compiler`: a *build*-platform perl is now
-  running the module's `Makefile.PL`, but its `Config` still points at the
-  cross gcc, so XS modules cannot compile. This is a second, separate layer of
-  the same cross-perl problem and is not fixed here.
+  fail with:
+
+  ```
+  Couldn't find your C compiler
+  Compilation failed in require at Makefile.PL line 4.
+  ```
+
+  `Makefile.PL` line 4 is `use Devel::CheckLib;`, which runs a compile probe.
+  Two things are wrong at that point:
+
+  1. `buildInputs` still contains the **host** perl
+     (`perl-aarch64-unknown-linux-gnu-5.42.3`) — only `nativeBuildInputs` was
+     fixed. `perlModules` are meant to *run* under the host perl, so this is
+     correct for the installed module, but anything the build scripts load from
+     `PERL5LIB` is the host perl's `Config`.
+  2. The probe compiles with `$Config{cc}`-derived flags while `CC` is the
+     cross `aarch64-unknown-linux-gnu-gcc` (verified: both stdenvs export `CC`
+     correctly — `gcc` native, `aarch64-unknown-linux-gnu-gcc` cross — so this
+     is not a missing-compiler problem), so the probe cannot succeed.
+
+  Resolving it means teaching the perl module builder which compiler and
+  `Config` each phase needs (build scripts vs the installed module), which is a
+  larger change than the interpreter splice and is **not** fixed here.
+- **`kubectl`** — disabled, see above.
 
 ## Verifying
 
