@@ -350,6 +350,44 @@ in
         };
       });
 
+  # libopenraw vendors a Rust library (lib/mp4) and builds it with cargo, which
+  # asks for the linker by its bare name:
+  #
+  #   error: linker `cc` not found
+  #
+  # The cross stdenv only provides `aarch64-unknown-linux-gnu-cc`, and cargo does
+  # not go through the usual `$CC`. Point it at the cross linker explicitly and
+  # put a `cc` on PATH for the build scripts that ignore CARGO_TARGET_*_LINKER.
+  libopenraw = prev.libopenraw.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    # `env`, not a preBuild hook: the cargo call happens inside buildPhase and
+    # the toolchain looked up is determined by the environment of that phase.
+    # The vendored Rust library is built for the aarch64 target, but cargo also
+    # compiles *build scripts* (libc, memchr, log) that run on the builder. Those
+    # must use the build platform, exactly like gh's Go helper: without the HOST
+    # split the x86_64 host toolchain links them and the aarch64 gcc is handed
+    # Go/Rust's amd64 flag.
+    # The vendored Rust library builds for the aarch64 target while cargo's
+    # *build scripts* (libc, memchr, log) run on the builder, so both a target
+    # linker and a host compiler are needed. `cc` on PATH covers the build
+    # scripts; the explicit target linker covers the library. Setting
+    # CARGO_BUILD_TARGET instead makes the build scripts cross too, which then
+    # hands Go/Rust's amd64 flag to the aarch64 gcc -- do not.
+    env = (old.env or { }) // {
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = "${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}cc";
+    };
+    preBuild =
+      (old.preBuild or "")
+      + ''
+        # `cc` is asked for by bare name by the *build scripts*, which are
+        # compiled for x86_64 and link against rustlib/x86_64-unknown-linux-gnu
+        # with "-m64". So the bare `cc` must be the build-platform compiler, not
+        # the cross one; the aarch64 target linker is set explicitly above.
+        mkdir -p "$TMPDIR/rustcc"
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/cc "$TMPDIR/rustcc/cc"
+        export PATH="$TMPDIR/rustcc:$PATH"
+      '';
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
