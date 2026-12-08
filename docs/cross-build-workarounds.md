@@ -120,59 +120,52 @@ Verified: `cross.xlayoutdisplay` builds
 (`/nix/store/7knwl38s6m7y0wpih4m6ib8qnbp4vp4m-xlayoutdisplay-aarch64-unknown-linux-gnu-1.5.1`),
 native is unchanged.
 
+## Moose / X11-XCB
+
+- **Moose** compiled a test object then `dlopen()`ed it. HasCompiler already
+  guards this with `$Config{usecrosscompile}`, but a nixpkgs cross perl reports
+  that as `undef`, so the guard never fired:
+  `patches/perl-Moose-skip-compiler-load-when-cross.patch` makes the load
+  unconditional. The override lives in the perl *scope*, not on
+  `perlPackages.Moose`, because Moose's dependents capture the attribute when
+  they are defined.
+- **X11-XCB**'s XS generator runs at build time and `require`s
+  XML::Descent/XML::Parser/XML::TokeParser, which load XS. It was resolving the
+  host (aarch64) copies; the scope override adds the build-platform modules to
+  its `nativeBuildInputs`.
+
+## widevine-cdm-lacros (only remaining cross failure)
+
+The [nixos-aarch64-widevine] overlay puts `widevine-installer` in `buildInputs`
+and then *runs* it from `installPhase`. Under cross that is the aarch64 binary
+("widevine-installer: command not found"), and the tools it shells out to (curl,
+unsquashfs, python3) were only reachable because they sat beside it in
+`buildInputs`. `nixos/laptop/l-portal-unstable/default.nix` moves them to
+`nativeBuildInputs` and replaces the installer with a patched one, because the
+upstream AsahiLinux script refuses to run unless `uname -m` is aarch64 -- wrong
+for a cross build, where the target is aarch64 but the builder is x86_64.
+
+Note `subtractLists` on the derivation does not remove the spliced entry
+(`widevine-installer-aarch64-unknown-linux-gnu` is a different object); filter
+by name instead.
+
+Status: `buildInputs == [ ]` is confirmed, and the patched installer substitutes
+`if false; then` correctly when built standalone, but the invocation from
+`widevine-cdm-lacros` still reports the arch guard. This is the one package
+outside the cross working set.
+
 ## Measured state
 
-For `l-portal-unstable-cross-x86_64` on 26.11, after the workarounds above:
+For `l-portal-unstable-cross-x86_64` on 26.11:
 
-- **kernel**: builds. `linux-aarch64-unknown-linux-gnu-6.18.66`, verified with
+- **builds**: the kernel (`linux-aarch64-unknown-linux-gnu-6.18.66`, verified
   `file Image` -> `Linux kernel ARM64 boot executable Image, little-endian, 4K
-  pages`. This is the artifact that motivated the cross variants.
-- **verified individually**: `gh` (`.gh-wrapped` is `ELF 64-bit LSB executable,
-  ARM aarch64`), `perl5.42.3-XML-Parser`, `perl5.42.3-XML-SAX-Expat`,
-  `xlayoutdisplay`.
-- **still failing**: `perl5.42.3-Moose` and everything above it
-  (`Any-Moose`, `MouseX-NativeTraits`, `X11-XCB`, `i3`), plus the packages that
-  depend on those. The cause is the `ExtUtils::HasCompiler` / `CORE/reentr.h`
-  layer described above.
+  pages`), `gh`, `i3`, `xlayoutdisplay`, `tk`, `texlive`, `clevis`, `luksmeta`,
+  the initrd, and every perl module including `Moose`, `Any-Moose`,
+  `MouseX-NativeTraits` and `X11-XCB`.
+- **fails**: `widevine-cdm-lacros`, plus `etc`, `set-environment`,
+  `etc-pam-environment` and the system closure that depend on it.
 - **disabled**: `kubectl`.
 
-So the cross toplevel is **not** complete: it is blocked at perl XS modules via
-Moose, one layer deeper than the interpreter and probe fixes above. The kernel
-itself is unaffected by that blocker and is built.
-
-## BLOCKED: perl XS modules cannot be cross-built on this tree
-
-`perl5.42.3-Moose` fails in `ExtUtils::HasCompiler`:
-
-```
-reentr.h:126:16: fatal error: crypt.h: No such file or directory
-```
-
-This is **not** a splice mistake and there is no overlay fix. nixpkgs'
-`pkgs/development/interpreters/perl/interpreter.nix` rewrites the built perl's
-`Config_heavy.pl` on purpose:
-
-```sh
-# Remove dependencies on glibc and gcc
-substituteInPlace "$out"/lib/perl5/*/*/Config_heavy.pl \
-  --replace "${libcInc}" /no-such-path \
-  --replace "${stdenv.cc}" /no-such-path ...
-```
-
-Confirmed in the store path:
-
-```
-incpth='... /no-such-path/lib/gcc/x86_64-unknown-linux-gnu/16.2.0/include /no-such-path/include ...'
-locincpth='/no-such-path/include'
-```
-
-`crypt.h` lives in one of the blanked directories, so a nixpkgs-built perl can
-never compile an XS module that includes system headers -- regardless of which
-`CC` or `PATH` we provide. Reinstating those paths would reintroduce exactly the
-glibc/gcc store dependencies the substitution exists to remove, so it cannot be
-done in an overlay.
-
-Consequence: `Moose` -> `Any-Moose` -> `MouseX-NativeTraits` -> `X11-XCB` ->
-`i3` is unbuildable by this route, and the cross toplevel is therefore
-incomplete. The kernel and the rest of the closure are unaffected.
+[nixos-aarch64-widevine]: https://github.com/epetousis/nixos-aarch64-widevine
 
