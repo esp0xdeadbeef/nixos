@@ -20,6 +20,8 @@ in
     enable = lib.mkEnableOption "Banana Pi BPI-R4 Pro 4E board support";
   };
 
+  imports = [ ../bpi-r4-pro-kernel-base.nix ];
+
   config = lib.mkIf cfg.enable {
     hardware.bananapi.bpi-r4-pro.enable = true;
   };
