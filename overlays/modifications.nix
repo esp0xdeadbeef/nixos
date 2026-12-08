@@ -325,6 +325,26 @@ in
                   (old.patches or [ ])
                     ++ [ ../patches/perl-Moose-skip-compiler-load-when-cross.patch ];
               });
+
+              # X11-XCB's XS generator runs at build time and require()s
+              # XML::Descent -> XML::Parser -> XML::TokeParser, which load XS
+              # modules. Those resolved to the *host* (aarch64) copies, so the
+              # x86_64 perl failed to load them:
+              #
+              #   BEGIN failed--compilation aborted at _GenerateMyXS.pm line 23
+              #
+              # Give the build perl the build-platform copies instead.
+              X11XCB = superPerl.X11XCB.overrideAttrs (old: {
+                nativeBuildInputs =
+                  (old.nativeBuildInputs or [ ])
+                    ++ prev.lib.map
+                    (
+                      n:
+                      (import inputs.nixpkgs-unstable {
+                        system = prev.stdenv.buildPlatform.system;
+                      }).perlPackages.${n}
+                    ) [ "XMLDescent" "XMLParser" "XMLTokeParser" ];
+              });
             }
           );
         };
