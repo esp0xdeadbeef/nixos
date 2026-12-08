@@ -315,11 +315,39 @@ in
           pkgs = old.passthru.pkgs.overrideScope (
             finalPerl: superPerl: {
               buildPerlPackage = patchedBuildPerlPackage;
+
+              # HasCompiler.pm lives inside Moose, so this must be overridden in
+              # the scope for AnyMoose / MouseX-NativeTraits / X11-XCB / i3 to
+              # inherit it -- overriding `perlPackages.Moose` alone leaves those
+              # dependents on the unpatched derivation.
+              Moose = superPerl.Moose.overrideAttrs (old: {
+                patches =
+                  (old.patches or [ ])
+                    ++ [ ../patches/perl-Moose-skip-compiler-load-when-cross.patch ];
+              });
             }
           );
         };
       });
 
+  # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
+  # X11-XCB, i3) cannot be cross-built because its bundled
+  # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
+  # prove the compiler works. Under cross that object is aarch64 and the x86_64
+  # perl cannot load it:
+  #
+  #   Couldn't load HASCOMPILER.../TEST....so: cannot open shared object file
+  #   This distribution requires a working compiler at Makefile.PL line 12.
+  #
+  # Upstream already guards this:
+  #
+  #   return 1 if exists $args{skip_load} ? $args{skip_load} : $config->get('usecrosscompile');
+  #
+  # but a nixpkgs cross perl reports `usecrosscompile='undef'` in
+  # Config_heavy.pl (verified), so the guard never fires. The patch makes the
+  # load unconditional. Cross builds only; native Moose is untouched.
+  #
+  # Remove this if nixpkgs starts setting usecrosscompile in the cross perl.
   perlPackages =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.perlPackages

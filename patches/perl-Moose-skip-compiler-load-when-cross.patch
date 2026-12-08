@@ -1,0 +1,15 @@
+--- a/inc/ExtUtils/HasCompiler.pm
++++ b/inc/ExtUtils/HasCompiler.pm
+@@ -138,7 +138,11 @@
+ 	}
+ 
+ 	# Skip loading when cross-compiling
+-	return 1 if exists $args{skip_load} ? $args{skip_load} : $config->get('usecrosscompile');
++	# nixpkgs cross perl reports usecrosscompile as 'undef', so upstream's
++	# guard never fires. Skip the load whenever the target cannot execute
++	# on the build machine: the object just built is for the host platform
++	# and dlopen() of it fails with 'cannot open shared object file'.
++	return 1 if exists $args{skip_load} ? $args{skip_load} : 1;
+ 
+ 	require DynaLoader;
+ 	local @DynaLoader::dl_require_symbols = "boot_$basename";
