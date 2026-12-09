@@ -129,6 +129,24 @@ in
 
   networking.hostName = lib.mkForce name;
 
+  # Build the `cobalt-router-new` trial boot entry again.
+  #
+  # The module's own default stays `false` (cobalt-router-new.nix:267) because
+  # the specialisation is only sound once the renderer publishes
+  # `canonicalFirewallRules` for the container target. Enabling it here, at the
+  # host site, keeps that conservative default intact for any other consumer of
+  # the module while opting THIS host in.
+  #
+  # Before this is deployed, confirm two things that the disable-note in
+  # cobalt-router-new.nix:273-288 made preconditions:
+  #   1. the pinned renderer chain no longer aborts with
+  #      FS-310-HDS-010-SDS-010-SMS-110 (missing `canonicalFirewallRules`);
+  #   2. `nixosConfigurations.s-nodus` still EVALUATES and BUILDS -- the whole
+  #      host closure is blocked by an eval failure here, not just the entry.
+  # Re-run `nix build .#nixosConfigurations.s-nodus.config.system.build.toplevel`
+  # after any renderer bump; a plain reboot never selects this entry.
+  local.cobaltRouterNew.enableSpecialisation = true;
+
   # The board carries many managed bridges whose members are often carrier-less
   # (AP radios before hostapd starts, the cobalt LAN/WAN taps, the dmz/vpn
   # planes). systemd-networkd-wait-online treats every managed link as required
