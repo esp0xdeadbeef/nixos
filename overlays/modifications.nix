@@ -497,6 +497,22 @@ in
     LIBRARY_PATH = "${prev.buildPackages.pcre2}/lib";
   });
 
+  # Tk 8.6.16 does not compile with gcc 16:
+  #
+  #   tkUnixFont.c:2147:34: error: assignment of read-only location
+  #     '*(const char *)strchr(fallback, 45)'
+  #
+  # `fallback` is `const char *` even though it points into the mutable buffer
+  # returned by ListFonts(), so terminating the face name in place is now an
+  # error rather than a warning. patches/tk-gcc16-strchr-const.patch casts the
+  # const away, which matches the original intent.
+  #
+  # Tk is needed by texlive -> asciidoc -> clevis/luksmeta -> initrd, so this is
+  # on the critical path for any cross build, not a peripheral package.
+  tk = prev.tk.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ../patches/tk-gcc16-strchr-const.patch ];
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
