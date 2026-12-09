@@ -563,7 +563,7 @@ in
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.wireshark-qt
     else
-      prev.runCommand "wireshark-qt-${prev.wireshark-qt.version}-not-cross-built" { } ''
+      prev.runCommand "wireshark-qt-not-cross-built" { } ''
         echo "" >&2
         echo "WARNING: the wireshark Qt GUI is not available in cross builds." >&2
         echo "The Qt6 Quick modules cannot configure for cross in nixpkgs." >&2
