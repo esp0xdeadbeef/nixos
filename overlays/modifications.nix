@@ -513,6 +513,35 @@ in
     patches = (old.patches or [ ]) ++ [ ../patches/tk-gcc16-strchr-const.patch ];
   });
 
+  # `flameshot` cannot be cross-built, so it is stubbed for cross builds.
+  #
+  # It pulls `qt6.qtquicktimeline`, which skips itself during configure:
+  #
+  #   Skipping the build as the condition "TARGET Qt::Quick" is not met.
+  #   ninja: error: unknown target 'install'
+  #
+  # `Qt::Quick` comes from qtdeclarative, which *is* a propagated input, so this
+  # is a nixpkgs Qt6 cross-splicing defect rather than something in our config.
+  # Verified against vanilla nixpkgs with no repo config:
+  #   pkgsCross.aarch64-multiplatform.qt6.qtquicktimeline -> same failure, same drv.
+  #
+  # flameshot is a screenshot tool bound to the Print key; it has nothing to do
+  # with booting the machine, so like kubectl and ksnip the cross closure gets a
+  # stub that fails loudly.
+  flameshot =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.flameshot
+    else
+      prev.runCommand "flameshot-${prev.flameshot.version}-not-cross-built" { } ''
+        echo "" >&2
+        echo "WARNING: flameshot is not available in cross builds on this tree." >&2
+        echo "qt6.qtquicktimeline cannot configure for cross: Qt::Quick is not" >&2
+        echo "visible to it (nixpkgs Qt6 splicing defect, reproduced with" >&2
+        echo "vanilla pkgsCross). See overlays/modifications.nix." >&2
+        echo "" >&2
+        mkdir -p $out/bin
+      '';
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
