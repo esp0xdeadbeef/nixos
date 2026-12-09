@@ -582,6 +582,22 @@ in
     else
       prev.wireshark.override { withQt = false; };
 
+  # ibus fails to build its Vala engine under cross:
+  #
+  #   error: Package `ibus-1.0' not found in specified Vala API directories
+  #          or GObject-Introspection GIR directories
+  #
+  # The Vala compiler is a build tool, but the vapi/gir for ibus-1.0 are produced
+  # by this same build and live in the target output, so it has to be pointed
+  # there explicitly.
+  ibus = prev.ibus.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    preBuild =
+      (old.preBuild or "")
+      + ''
+        export VALAFLAGS="--vapidir=$out/share/vala/vapi --girdir=$out/share/gir-1.0 ''${VALAFLAGS:-}"
+      '';
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
