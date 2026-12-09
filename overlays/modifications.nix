@@ -430,6 +430,12 @@ in
         for t in ld ld.bfd; do
           ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/ldtools/$t" 2>/dev/null || true
         done
+        # meson also compiles *build-machine* helpers (efi/fwup-selftest.c), and
+        # the nix cross stdenv only exposes the cross compiler, so it reports
+        #   efi/meson.build:351:11: ERROR: No build machine compiler for ...
+        # Provide the build platform's cc under the bare name meson looks for.
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/cc "$TMPDIR/ldtools/cc"
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/c++ "$TMPDIR/ldtools/c++" 2>/dev/null || true
         export PATH="$TMPDIR/ldtools:$PATH"
       '';
   });
