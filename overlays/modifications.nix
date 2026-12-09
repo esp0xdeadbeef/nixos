@@ -479,6 +479,24 @@ in
         mkdir -p $out/bin
       '';
 
+  # fish's Rust build helper `xtask` is compiled for the *build* machine, but
+  # `pcre2-sys`'s build script reads PKG_CONFIG_PATH and bakes an absolute
+  # `-L .../pcre2-aarch64-unknown-linux-gnu/lib` into the helper's link, so the
+  # x86_64 helper fails:
+  #
+  #   ld.bfd: skipping incompatible ...-aarch64-.../libpcre2-8.so
+  #   error: could not compile `xtask`
+  #
+  # The pcre2 in fish's buildInputs is correct for the fish binary itself; what
+  # is wrong is the *helper* inheriting it. Pointing PKG_CONFIG_PATH and
+  # LIBRARY_PATH at the build platform's pcre2 for the whole derivation fixes
+  # the helper, and the fish link then just warns. Setting it in preBuild was
+  # too late (verified: pcre2-sys had already run), so it goes in `env`.
+  fish = prev.fish.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    PKG_CONFIG_PATH = "${prev.buildPackages.pcre2.dev}/lib/pkgconfig:${prev.buildPackages.pcre2}/lib/pkgconfig";
+    LIBRARY_PATH = "${prev.buildPackages.pcre2}/lib";
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
