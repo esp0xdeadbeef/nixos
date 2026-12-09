@@ -590,6 +590,18 @@ in
   # The Vala compiler is a build tool, but the vapi/gir for ibus-1.0 are produced
   # by this same build and live in the target output, so it has to be pointed
   # there explicitly.
+  # The closure reaches ibus through `ibus-with-plugins` as well as `ibus`, and
+  # the two are separate derivations (verified: pkgs.ibus is 6djnark7 while the
+  # toplevel wanted myxhxl), so overriding `ibus` alone left one copy unpatched.
+  # Patch both, and keep the shared hook in one binding.
+  ibus-with-plugins = prev.ibus-with-plugins.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    preBuild =
+      (old.preBuild or "")
+      + ''
+        export VALAFLAGS="--vapidir=$out/share/vala/vapi --girdir=$out/share/gir-1.0 ''${VALAFLAGS:-}"
+      '';
+  });
+
   ibus = prev.ibus.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
     preBuild =
       (old.preBuild or "")
