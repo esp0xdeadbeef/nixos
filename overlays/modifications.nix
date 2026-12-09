@@ -436,6 +436,11 @@ in
         # Provide the build platform's cc under the bare name meson looks for.
         ln -sf ${prev.buildPackages.stdenv.cc}/bin/cc "$TMPDIR/ldtools/cc"
         ln -sf ${prev.buildPackages.stdenv.cc}/bin/c++ "$TMPDIR/ldtools/c++" 2>/dev/null || true
+        # meson also probes the archiver by bare name:
+        #   ERROR: Unknown linker(s): [['gcc-ar'], ['ar'], ['gar']]
+        for t in ar gcc-ar ranlib gcc-ranlib; do
+          ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/ldtools/$t" 2>/dev/null || true
+        done
         export PATH="$TMPDIR/ldtools:$PATH"
       '';
   });
