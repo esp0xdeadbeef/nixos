@@ -557,6 +557,21 @@ in
   # are separate and unaffected, so stubbing the GUI keeps the CLI capture
   # tooling. Like kubectl, ksnip and flameshot it is a desktop application with
   # nothing to do with booting the machine.
+  # `wireshark-qt` is a separate attribute from `wireshark`, and the closure
+  # references both, so both are stubbed.
+  wireshark-qt =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.wireshark-qt
+    else
+      prev.runCommand "wireshark-qt-${prev.wireshark-qt.version}-not-cross-built" { } ''
+        echo "" >&2
+        echo "WARNING: the wireshark Qt GUI is not available in cross builds." >&2
+        echo "The Qt6 Quick modules cannot configure for cross in nixpkgs." >&2
+        echo "Use tshark, which is a separate package." >&2
+        echo "" >&2
+        mkdir -p $out/bin
+      '';
+
   wireshark =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.wireshark
