@@ -542,6 +542,35 @@ in
         mkdir -p $out/bin
       '';
 
+  # The Qt6 *Quick* stack cannot be cross-built: every module that guards on it
+  # skips itself and then has no `install` target.
+  #
+  #   Skipping the build as the condition "TARGET Qt::Quick" is not met.
+  #   ninja: error: unknown target 'install'
+  #
+  # `Qt::Quick` comes from qtdeclarative, which the modules already list as a
+  # propagated input, so this is a nixpkgs Qt6 cross-splicing defect. Verified
+  # against vanilla nixpkgs with no repo config for qtquicktimeline (same drv,
+  # same failure); qtquick3d and qtmultimedia fail the same way.
+  #
+  # `wireshark` here is the Qt GUI; `tshark` and `programs.wireshark` (dumpcap)
+  # are separate and unaffected, so stubbing the GUI keeps the CLI capture
+  # tooling. Like kubectl, ksnip and flameshot it is a desktop application with
+  # nothing to do with booting the machine.
+  wireshark =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.wireshark
+    else
+      prev.runCommand "wireshark-${prev.wireshark.version}-not-cross-built" { } ''
+        echo "" >&2
+        echo "WARNING: the wireshark Qt GUI is not available in cross builds." >&2
+        echo "The Qt6 Quick modules (qtquick3d, qtmultimedia) cannot configure" >&2
+        echo "for cross in nixpkgs. Use tshark, which is a separate package." >&2
+        echo "See overlays/modifications.nix." >&2
+        echo "" >&2
+        mkdir -p $out/bin
+      '';
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
