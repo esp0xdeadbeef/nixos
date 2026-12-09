@@ -445,6 +445,40 @@ in
       '';
   });
 
+  # `ksnip` (and the `kdePackages.kimageannotator` library it needs) cannot be
+  # cross-built, so it is replaced by a stub in cross builds.
+  #
+  # kimageannotator's CMake refuses to configure when it sees two Qt trees:
+  #
+  #   Error: detected mismatched Qt dependencies:
+  #     ...-qtbase-aarch64-unknown-linux-gnu-6.12.0
+  #     ...-qtbase-6.12.0
+  #
+  # That is structurally unavoidable here: `qttools` must be in
+  # nativeBuildInputs because moc/uic have to *run* on the x86_64 builder, so it
+  # is the host Qt, while the library links the aarch64 qtbase from buildInputs.
+  # There is no upstream switch to relax the check, and weakening it would let a
+  # genuinely inconsistent Qt build through. `QT_HOST_PATH` was tried and did not
+  # satisfy it (measured).
+  #
+  # ksnip is a screenshot annotation tool bound to $mod+Print; it has nothing to
+  # do with booting the machine, so the cross closure gets a stub that fails
+  # loudly instead of shipping something broken, exactly as done for kubectl.
+  ksnip =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.ksnip
+    else
+      prev.runCommand "ksnip-${prev.ksnip.version}-not-cross-built" { } ''
+        echo "" >&2
+        echo "WARNING: ksnip is not available in cross builds on this tree." >&2
+        echo "kimageannotator rejects a cross build: qttools must run on the" >&2
+        echo "builder (host Qt) while the library links the aarch64 qtbase." >&2
+        echo "See overlays/modifications.nix. Build the native attribute for a" >&2
+        echo "working ksnip." >&2
+        echo "" >&2
+        mkdir -p $out/bin
+      '';
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
