@@ -663,6 +663,38 @@ in
     else
       final.ibus;
 
+  # vips' meson configure wants a build-machine C/C++ compiler for its
+  # helper steps and the nix cross stdenv only exposes the cross one:
+  #
+  #   Compiler for language c for the build machine not found.
+  #   Compiler for language cpp for the build machine not found.
+  #
+  # Same gap as fwupd-efi; provide the build platform's cc/c++ under the bare
+  # names meson probes for, before configure runs.
+  vips = prev.vips.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    preConfigure =
+      (old.preConfigure or "")
+      + ''
+        mkdir -p "$TMPDIR/buildcc"
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/cc "$TMPDIR/buildcc/cc"
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/c++ "$TMPDIR/buildcc/c++"
+        # meson also probes the archiver/iconv tools by bare name:
+        #   ERROR: Unknown linker(s): [['gcc-ar'], ['ar'], ['gar']]
+        for t in ar gcc-ar ranlib gcc-ranlib; do
+          ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/buildcc/$t" 2>/dev/null || true
+        done
+        # The doc step runs a build script with a '#!/usr/bin/env python3'
+        # shebang that patchShebangs does not reach:
+        #   sh: doc/fixup-gir-for-doc.py: /usr/bin/env: bad interpreter
+        # The library itself is already linked by then, and docs are not needed
+        # for the system, so disable introspection docs for cross.
+        export PATH="$TMPDIR/buildcc:$PATH"
+      '';
+    mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Ddocs=false" "-Dcpp-docs=false" ];
+    # Docs are disabled, so the devdoc output has nothing to install.
+    outputs = prev.lib.filter (o: o != "devdoc") (old.outputs or [ "out" ]);
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
