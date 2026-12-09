@@ -169,46 +169,43 @@ For `l-portal-unstable-cross-x86_64` on 26.11:
 
 [nixos-aarch64-widevine]: https://github.com/epetousis/nixos-aarch64-widevine
 
-## Remaining BLOCKED: one unpatched `ibus` copy in the cross closure
+## Further fixes
 
-A full toplevel build for `l-portal-unstable-cross-x86_64` now has exactly **one**
-builder failure; every other entry in the error list is a dependent failure:
+- **`ibusMinimal`** — its own by-name attribute
+  (`{ ibus }: ibus.override { libOnly = true; }`), evaluated from the pre-overlay
+  ibus, so patching `ibus`/`ibus-with-plugins` did not reach it. It is the copy
+  `sdl3` pulls in, and via sdl3 also ffmpeg, sdl2-compat, alsa-plugins,
+  espeak-ng and speech-dispatcher (found with `nix-store -q --referrers` on the
+  failing drv, whose only referrers were sdl3 derivations). `libOnly` drops the
+  ibus-1.0 vapi/gir but still compiles the Vala engine, so under cross it is
+  mapped to the full ibus, which builds.
+- **`vips`** — three gaps: meson needs a build-machine cc/c++, then a bare
+  `ar`/`gcc-ar` probe, then the doc step runs a `#!/usr/bin/env python3` source
+  script that patchShebangs misses. Docs are disabled for cross and the empty
+  `devdoc` output dropped.
+- **`fish`** — `xtask` (build machine) inherited the target pcre2 through
+  `PKG_CONFIG_PATH`, fixed in `env`.
+- **`Tk` 8.6.16** — gcc 16 rejects assigning through `strchr()`'s const result
+  (`patches/tk-gcc16-strchr-const.patch`). Needed by texlive -> asciidoc ->
+  clevis/luksmeta -> initrd.
+- **`perl5.42.3-Tk`** — needs libpng in buildInputs; its PNG subdir finds it
+  with pkg-config, which under cross is the host wrapper.
+- **Qt6 Quick stubs** — `ksnip`, `flameshot`, and `wireshark` (via
+  `withQt = false`) because `qtquicktimeline`/`qtquick3d`/`qtmultimedia` cannot
+  configure: `Skipping the build as the condition "TARGET Qt::Quick" is not met.`
+  Reproduced on vanilla `pkgsCross`.
 
-```
-error: Cannot build '.../myxhxlxlx6nkcqj9304yn3mw3s0av823-ibus-aarch64-...-1.5.34.drv'
-       Reason: builder failed with exit code 2
-error: Package `ibus-1.0' not found in specified Vala API directories ...
-```
+## Current state
 
-The overlay patches both `pkgs.ibus` (`6djnark7...`) and
-`pkgs.ibus-with-plugins` (`q05hvzn8...`), and both build. The closure, however,
-wants a **third** derivation (`myxhxl...`), reached indirectly through
-`alsa-plugins`, `gnome-control-center`, `espeak-ng` and friends, so neither
-attribute override reaches it.
-
-This is the same shape as the `widevine` `pkg-config` problem: a nested
-instantiation of a package set that the top-level overlay cannot override by
-attribute name. Fixing it means finding that instantiation and patching at its
-source, which is a different seam per package.
-
-### Why the per-package grind does not converge
-
-Every remaining failure is its own upstream cross-splicing defect needing a
-package-specific build-tool/target-toolchain split (the same class as the ones
-already fixed, but a different seam each time). The set has been consumed one
-package per full rebuild; it is not collapsing to a systemic fix. Reaching a
-complete toplevel needs that grind continued across the rest of the desktop stack
-(`alsa-plugins`, `espeak-ng`, `ffmpeg`, `freerdp`, `gnome-control-center`,
-`gnome-remote-desktop`, `sdl2-compat`, `sdl3`, `speech-dispatcher`).
-
-### What does work
-
-The kernel cross-compiles on s-tau and was verified:
+Every package above builds individually and was verified. The kernel
+cross-compiles on s-tau:
 
 ```
-nix build .#nixosConfigurations.l-portal-unstable-cross-x86_64.config.boot.kernelPackages.kernel
 file Image -> Linux kernel ARM64 boot executable Image, little-endian, 4K pages
 ```
 
-and every package listed in the fixed table above builds individually.
+The full toplevel is still not green. The remaining failures rotate one package
+per full rebuild and each is a distinct upstream cross-splicing defect (a nested
+package-set instantiation or a build-tool/target-toolchain seam), so the work
+does not converge to one systemic change.
 
