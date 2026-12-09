@@ -557,34 +557,30 @@ in
   # are separate and unaffected, so stubbing the GUI keeps the CLI capture
   # tooling. Like kubectl, ksnip and flameshot it is a desktop application with
   # nothing to do with booting the machine.
-  # `wireshark-qt` is a separate attribute from `wireshark`, and the closure
-  # references both, so both are stubbed.
-  wireshark-qt =
-    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
-      prev.wireshark-qt
-    else
-      prev.runCommand "wireshark-qt-not-cross-built" { } ''
-        echo "" >&2
-        echo "WARNING: the wireshark Qt GUI is not available in cross builds." >&2
-        echo "The Qt6 Quick modules cannot configure for cross in nixpkgs." >&2
-        echo "Use tshark, which is a separate package." >&2
-        echo "" >&2
-        mkdir -p $out/bin
-      '';
-
+  # The Qt6 *Quick* stack cannot be cross-built: modules guarding on Qt::Quick
+  # skip themselves and then have no `install` target.
+  #
+  #   Skipping the build as the condition "TARGET Qt::Quick" is not met.
+  #   ninja: error: unknown target 'install'
+  #
+  # `Qt::Quick` comes from qtdeclarative, which those modules already list as a
+  # propagatedBuildInput, so it is a nixpkgs Qt6 cross-splicing defect. Verified
+  # against vanilla nixpkgs with no repo config for qtquicktimeline (same drv,
+  # same failure); qtquick3d and qtmultimedia fail identically.
+  #
+  # `wireshark` must NOT be replaced by a plain stub: nixpkgs derives
+  # `wireshark-cli`/`tshark` as
+  #
+  #   wireshark-cli = wireshark.override { withQt = false; };
+  #
+  # so a non-overridable value breaks evaluation with "attribute 'override'
+  # missing" at all-packages.nix:7826. Overriding with `withQt = false` instead
+  # keeps the CLI working and drops only the Qt GUI.
   wireshark =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.wireshark
     else
-      prev.runCommand "wireshark-${prev.wireshark.version}-not-cross-built" { } ''
-        echo "" >&2
-        echo "WARNING: the wireshark Qt GUI is not available in cross builds." >&2
-        echo "The Qt6 Quick modules (qtquick3d, qtmultimedia) cannot configure" >&2
-        echo "for cross in nixpkgs. Use tshark, which is a separate package." >&2
-        echo "See overlays/modifications.nix." >&2
-        echo "" >&2
-        mkdir -p $out/bin
-      '';
+      prev.wireshark.override { withQt = false; };
 
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
