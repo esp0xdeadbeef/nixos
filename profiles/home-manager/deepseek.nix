@@ -57,7 +57,10 @@ in
   # endpoint (static, from the flake) plus the xfield catalogue discovered live
   # from the endpoint. models.json is generated and rewritten at activation and
   # by a timer, so it is NOT a store symlink and the xfield list cannot go stale.
-  home.activation.renderPiModels = ''
+  # Run after sops-nix: the discovery script reads the xfield key from the
+  # sops secret file, not the environment, so rendering before sops-nix installs
+  # that secret silently writes models.json without any xfield models.
+  home.activation.renderPiModels = lib.hm.dag.entryAfter [ "sops-nix" ] ''
     ${renderModels}
   '';
 
