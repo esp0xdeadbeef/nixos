@@ -23,6 +23,11 @@ in
     profiles.home-manager.mail.aerc
     profiles.home-manager.mail.geary
     profiles.home-manager.agents-all
+    # Provider profiles: pi (deepseek + discovered xfield catalogue) and the
+    # claude -> deepseek wrapper. Both read the same sops keys the host's NixOS
+    # provider profile declares, i.e. the ones l-esp and s-agents use too.
+    profiles.home-manager.deepseek
+    profiles.home-manager.claude-code
     # profiles.home-manager.desktop-sway
     ./desktop.nix
     ./rclone-wrapper/rclone.nix

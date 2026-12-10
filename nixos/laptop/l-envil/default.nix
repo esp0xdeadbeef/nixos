@@ -25,6 +25,10 @@ in
     profiles.nixos.llm.ollama-base
     profiles.nixos.llm.open-webui
     profiles.nixos.llm-clients.agents-all
+    # Provider profile: declares sops.secrets."deepseek-api" and
+    # sops.secrets."xfield-api" (pinned below to the deadbeef-scoped file).
+    # agents-all selects packages only and does not declare provider secrets.
+    profiles.nixos.llm-clients.claude-deepseek
     profiles.nixos.containers.firefox-vnc
     profiles.nixos.ssh.password-login
     profiles.nixos.users.sudo-nopasswd
@@ -74,6 +78,15 @@ in
     self = "l-envil-builder";
     class = "laptop";
   };
+
+  # The two provider keys this host runs agents with. Both are the same values
+  # l-esp and s-agents use (l-esp reads them from l-esp-default-deadbeef.yaml,
+  # s-agents from s-agents.yaml), so the wrappers on all three hosts talk to one
+  # DeepSeek/xfield account. The file is deadbeef-scoped rather than the default
+  # root-only l-envil-default.yaml so home-manager can read them for the user's
+  # agent config (see the home-manager deepseek/claude-code profiles).
+  sops.secrets."deepseek-api".sopsFile = relativeRepo.sourcePath "secrets/l-envil-default-deadbeef.yaml";
+  sops.secrets."xfield-api".sopsFile = relativeRepo.sourcePath "secrets/l-envil-default-deadbeef.yaml";
 
   # No nix.settings.max-jobs / cores override: the daemon runs at Nix's
   # defaults (max-jobs = auto, cores = 0), so one job per hardware thread and
