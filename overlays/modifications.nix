@@ -716,6 +716,26 @@ in
     outputs = prev.lib.filter (o: o != "devdoc") (old.outputs or [ "out" ]);
   });
 
+  # i3status-rust's `ring`/`boring-sys` C build scripts compile with the cross
+  # `cc` but are handed the build machine's x86 flags:
+  #
+  #   cargo:warning=aarch64-unknown-linux-gnu-gcc: error: unrecognized
+  #   command-line option '-m64'
+  #
+  # cc-rs derives HOST from the running compiler and was passing the host's
+  # `<triple>/release` target dir, so `--target` and `CC_<target>` have to be
+  # made explicit; setting CFLAGS alone does not help (measured), and the
+  # *unwrapped* gcc cannot be used either because it has no crt/libc paths
+  # ("cannot find Scrt1.o" in boring-sys).
+  i3status-rust = prev.i3status-rust.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    env = (old.env or { }) // {
+      CARGO_BUILD_TARGET = "aarch64-unknown-linux-gnu";
+      CC_aarch64_unknown_linux_gnu = "${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}cc";
+      AR_aarch64_unknown_linux_gnu = "${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}ar";
+      CFLAGS_aarch64_unknown_linux_gnu = "-fPIC";
+    };
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
