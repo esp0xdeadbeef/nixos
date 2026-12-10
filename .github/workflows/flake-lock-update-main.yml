@@ -135,14 +135,26 @@ jobs:
 
           host="${{ matrix.host }}"
 
-          # Router VMs whose rendered configuration needs more memory than a
-          # hosted runner has. Measured peak RSS on a 503 GiB box, forcing any
-          # single attribute (the cost is instantiating the rendered config, not
-          # reading one option):
+          # Hosts whose rendered configuration needs more memory than a hosted
+          # runner has. Measured peak RSS on a 503 GiB box, forcing any single
+          # attribute (the cost is instantiating the rendered config, not reading
+          # one option):
           #
-          #   s-router-neon-new   20.9 GiB
-          #   s-router-cobalt-new 18.5 GiB
-          #   s-router-neon-prod   7.7 GiB   (kept -- fits in 16 GiB)
+          #   s-router-neon-new     20.9 GiB
+          #   s-router-cobalt-new   18.5 GiB
+          #   s-nodus               22.4 GiB   (plain 22.3 GiB; the host embeds the
+          #                                     s-router-cobalt-prod guest image
+          #                                     and its cobalt-router-new
+          #                                     specialisation, so the carrier
+          #                                     filter does not make it cheaper)
+          #   s-nodus-nixos-hardware 15.7 GiB  (kept -- fits, small margin)
+          #   s-router-neon-prod     7.7 GiB   (kept -- fits in 16 GiB)
+          #
+          # s-nodus was measured 2026-12-10 with this step's exact carrier
+          # expression: peak RSS 22 425 MiB, 902 s. The same command under
+          # `MemoryMax=16G` was OOM-killed (exit 137) after 273 s, which is how
+          # the 2026-12-10 nightly run 48561599454 died. s-router-cobalt was
+          # retired in b13a0d2a and is no longer in the matrix.
           #
           # Skipping is explicit and visible rather than a red build that says
           # nothing about the lock bump under test. Check them where the RAM
@@ -150,8 +162,8 @@ jobs:
           #   ssh s-sigma 'cd ~/github/nixos && for h in <hosts>; do
           #     nix derivation show ".#nixosConfigurations.$h.config.system.build.toplevel" >/dev/null; done'
           case "${host}" in
-            s-router-neon-new | s-router-cobalt | s-router-cobalt-new)
-              echo "::notice::${host} needs ~19-21 GiB to evaluate; exceeds the 16 GiB runner. See the comment in this step for the s-sigma command."
+            s-nodus | s-router-neon-new | s-router-cobalt-new)
+              echo "::notice::${host} needs more memory than the 16 GiB runner has (measured peaks in the step comment); skipping. Check it on s-sigma with the command in the comment."
               exit 0
               ;;
           esac
