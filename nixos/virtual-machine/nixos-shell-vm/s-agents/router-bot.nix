@@ -10,13 +10,46 @@ let
   routerBotEndDate = "2027-01-01 00:00:00";
 in
 {
+  # Job panes (and their tee/pi children) are owned by this long-lived tmux
+  # server, not by the router-loop oneshot. That separation lets router-loop use
+  # KillMode=control-group without killing a live worker when a scan exits.
+  # tmux -D keeps the server in the foreground and turns exit-empty off, so the
+  # unit's main process and cgroup remain valid until the server is stopped.
+  systemd.services.router-tmux-server = {
+    description = "Router bot tmux server for job panes";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "exec";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ];
+      # An upgrade or a server crash can leave a default-socket server behind.
+      # It belongs to the old process tree, not to this unit, so clear it before
+      # starting the server that owns all future job panes.
+      ExecStartPre = "-${pkgs.tmux}/bin/tmux kill-server";
+      ExecStart = "${pkgs.tmux}/bin/tmux -D";
+      Restart = "on-failure";
+      RestartSec = "5s";
+      StandardInput = "null";
+      KillMode = "control-group";
+      TimeoutStopSec = "30";
+      Nice = 10;
+    };
+  };
+
   # Watch the network-* GitHub Actions runs on main. The worker is a runtime
   # checkout under /persist/home/deadbeef/router-bot; this unit only provides
   # the boot/timer contract so a rebuild recreates it.
   systemd.services.router-loop = {
     description = "Router GitHub Actions failure queue";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
+    after = [ "network-online.target" "router-tmux-server.service" ];
+    wants = [ "network-online.target" "router-tmux-server.service" ];
     unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
     serviceConfig = {
       Type = "oneshot";
@@ -36,8 +69,17 @@ in
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
       StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
+      # The loop must own only its scan children. Workers live in
+      # router-tmux-server.service, so a stopped or timed-out tick can clean its
+      # monitor/gh/jq children without terminating a running job.
+      KillMode = "control-group";
+      TimeoutStopSec = "30";
+      # The Actions scan is routinely longer than five minutes: one observed
+      # monitor pass took about nine minutes before it even handed the tick to
+      # the repository scan. The old 300s limit killed that work and reported a
+      # failed unit every time. Leave room for a slow gh response, but keep a
+      # finite watchdog.
+      TimeoutStartSec = "3600";
       Nice = 10;
       ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-service.sh";
     };
