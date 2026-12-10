@@ -736,6 +736,31 @@ in
     };
   });
 
+  # xdg-desktop-portal-xapp's meson needs a build-machine compiler and
+  # gdbus-codegen, neither of which the cross stdenv exposes:
+  #
+  #   Compiler for language c for the build machine not found.
+  #   src/meson.build:29:22: ERROR: Program 'gdbus-codegen' not found
+  #
+  # Same meson build-machine gap as vips/fwupd-efi; add the build platform's
+  # cc/c++ and code generator to PATH before configure.
+  xdg-desktop-portal-xapp = prev.xdg-desktop-portal-xapp.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    preConfigure =
+      (old.preConfigure or "")
+      + ''
+        mkdir -p "$TMPDIR/buildcc"
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/cc "$TMPDIR/buildcc/cc"
+        ln -sf ${prev.buildPackages.stdenv.cc}/bin/c++ "$TMPDIR/buildcc/c++"
+        for t in ar gcc-ar ranlib gcc-ranlib; do
+          ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/buildcc/$t" 2>/dev/null || true
+        done
+        for t in gdbus-codegen glib-mkenums glib-compile-resources glib-compile-schemas glib-genmarshal; do
+          ln -sf ${prev.buildPackages.glib.dev}/bin/$t "$TMPDIR/buildcc/$t" 2>/dev/null || true
+        done
+        export PATH="$TMPDIR/buildcc:$PATH"
+      '';
+  });
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
