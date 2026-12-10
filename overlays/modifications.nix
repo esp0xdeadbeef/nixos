@@ -310,7 +310,26 @@ in
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.perl5
     else
-      prev.perl5.overrideAttrs (old: {
+    # `perl/default.nix` has:
+    #   withPackages = f: buildEnv.override { extraLibs = f pkgs; }
+    #   pkgs = perlPackages // (overrides pkgs);
+    # so `withPackages` reads the interpreter's lexical `pkgs`, which is only
+    # reachable through the `overrides` argument (an `interpreter.nix` arg,
+    # defaulting to `config.perlPackageOverrides`). Patching `perlPackages` or
+    # `passthru.pkgs` leaves the env drv byte-identical -- verified for both.
+    #
+    # `overrides` must build its entries from the *pre-override* set
+    # (`prev.perlPackages`), not from its own argument: returning `pk.Tk`
+    # recurses infinitely.
+      (prev.perl5.override {
+        overrides = _pk: {
+          Tk = prev.perlPackages.Tk.overrideAttrs (old: {
+            makeMakerFlags =
+              (old.makeMakerFlags or [ ])
+              ++ [ "PNGINC=-I${final.libpng.dev}/include" "PNGLIB=-L${final.libpng.out}/lib -lpng" ];
+          });
+        };
+      }).overrideAttrs (old: {
         passthru = old.passthru // {
           pkgs = old.passthru.pkgs.overrideScope (
             finalPerl: superPerl: {
@@ -715,6 +734,21 @@ in
   # load unconditional. Cross builds only; native Moose is untouched.
   #
   # Remove this if nixpkgs starts setting usecrosscompile in the cross perl.
+  # `perl` is `perl5` in nixpkgs (all-packages.nix: `perl = perl5;`), so repoint it
+  # at the patched interpreter or every `pkgs.perl.withPackages` call -- which is
+  # how the texlive/perl-env in this closure is built -- keeps the old scope.
+  perl = if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then prev.perl else final.perl5;
+
+  # `texlive.infra` is a callPackage whose `perlPackages` argument is bound when
+  # nixpkgs is instantiated, i.e. before this overlay runs, so it kept building a
+  # perl env around the UNPATCHED Tk (verified: its env drv pulls the old Tk while
+  # `pkgs.perlPackages.Tk` is the patched one). Re-supply the patched set.
+  texlive =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.texlive
+    else
+      prev.texlive.override { inherit (final) perlPackages; };
+
   perlPackages =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.perlPackages
