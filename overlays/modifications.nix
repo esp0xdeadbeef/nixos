@@ -761,6 +761,74 @@ in
       '';
   });
 
+  # texlive's upmendex links ICU but omits -licui18n, which is a hard error under
+  # cross:
+  #
+  #   ld.bfd: sort.o: undefined reference to symbol 'ucol_openRules_78'
+  #   libicui18n.so.78: error adding symbols: DSO missing from command line
+  #
+  # `texlive-bin` itself goes through splice.nix and cannot be overridden by
+  # attribute name, but `texlive.bin.core-big` exposes overrideAttrs and is the
+  # same derivation.
+  #
+  # Also re-supplies the patched perlPackages: texlive is a callPackage whose
+  # perlPackages argument is bound before this overlay runs, so it kept building
+  # a perl env around the unpatched Tk.
+  texlive =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.texlive
+    else
+      let
+        base = prev.texlive.override { inherit (final) perlPackages; };
+      in
+      base
+      // {
+        bin = base.bin // {
+          core-big = base.bin.core-big.overrideAttrs (old: {
+            # `__structuredAttrs = true` on this derivation, so environment
+            # variables must be attributes -- exporting them in a shell hook has
+            # no effect on the recursive configure calls (measured).
+            LIBS = "-licui18n";
+            CC_FOR_BUILD = "${prev.buildPackages.stdenv.cc}/bin/cc";
+            BUILD_CC = "${prev.buildPackages.stdenv.cc}/bin/cc";
+            preConfigure =
+              (old.preConfigure or "")
+              + ''
+                mkdir -p "$TMPDIR/buildcc"
+                for t in gcc g++ cc c++ as ld ar; do
+                  ln -sf ${prev.buildPackages.stdenv.cc}/bin/${prev.buildPackages.stdenv.cc.targetPrefix}$t "$TMPDIR/buildcc/$t" 2>/dev/null || true
+                  ln -sf ${prev.buildPackages.stdenv.cc}/bin/${prev.buildPackages.stdenv.cc.targetPrefix}$t "$TMPDIR/buildcc/x86_64-unknown-linux-gnu-$t" 2>/dev/null || true
+                done
+                export PATH="$TMPDIR/buildcc:$PATH"
+              '';
+            # configure records `--with-system-icu` but the upmendex link line
+            # only carries -licuuc -licuio; -licui18n is missing, which is a
+            # hard error under the cross linker:
+            #   sort.o: undefined reference to symbol 'ucol_openRules_78'
+            #   libicui18n.so.78: error adding symbols: DSO missing from command line
+            # The variable is baked by configure, so pass it in configureFlags
+            # (`LIBS` as an attribute does not reach the recursive configure).
+            # The upmendex link line only carries `-licuuc -licuio`;
+            # -licui18n is missing and under the cross linker that is fatal:
+            #   sort.o: undefined reference to symbol 'ucol_openRules_78'
+            #   libicui18n.so.78: error adding symbols: DSO missing from command line
+            #
+            # `LIBS` in configureFlags leaks into luajit's *native*
+            # sub-configure and breaks it, and the upmendex Makefile is written
+            # by config.status during make, so neither a configure flag nor
+            # postConfigure works (both measured). Patch the source Makefile.am.
+            postPatch =
+              (old.postPatch or "")
+              + ''
+                if [ -f texk/upmendex/Makefile.am ]; then
+                  substituteInPlace texk/upmendex/Makefile.am \
+                    --replace-warn '$(ICU_LIBS)' '$(ICU_LIBS) -licui18n' 2>/dev/null || true
+                fi
+              '';
+          });
+        };
+      };
+
   # Moose (and everything depending on it: Any-Moose, MouseX-NativeTraits,
   # X11-XCB, i3) cannot be cross-built because its bundled
   # `inc/ExtUtils/HasCompiler.pm` dlopen()s the test object it just compiled, to
@@ -788,12 +856,6 @@ in
   # nixpkgs is instantiated, i.e. before this overlay runs, so it kept building a
   # perl env around the UNPATCHED Tk (verified: its env drv pulls the old Tk while
   # `pkgs.perlPackages.Tk` is the patched one). Re-supply the patched set.
-  texlive =
-    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
-      prev.texlive
-    else
-      prev.texlive.override { inherit (final) perlPackages; };
-
   perlPackages =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.perlPackages
