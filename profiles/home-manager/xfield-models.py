@@ -11,9 +11,11 @@ Only text-in / text-out chat models are emitted; the image and video endpoints
 cannot be selected for a coding session.
 
 The API key is read from XFIELD_API_KEY (exported from the xfield-api sops
-secret). On any failure the script prints an empty object and exits 0 so a
-network blip during activation degrades to "no xfield models" rather than
-failing the whole home-manager generation.
+secret). The request is retried a few times because activation can run while
+resolvconf/NetworkManager are still settling after a switch. On any failure the
+script prints an empty object and exits 0 so a network blip degrades to "no
+xfield models" rather than failing the whole home-manager generation; the
+pi-models-refresh timer picks the catalogue up once DNS is back.
 
 Usage: xfield-models.py            # print {"providers": {"xfield": {...}}}
 """
@@ -23,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.request
 
 BASE_URL = "https://xfield.cloud.brutal.ai/api/v1"
@@ -115,14 +118,19 @@ def main() -> int:
         f"{BASE_URL}/models",
         headers={"Authorization": f"Bearer {key}"},
     )
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            payload = json.load(response)
-    except Exception as exc:  # noqa: BLE001 - activation must not fail on a blip
-        print(f"xfield-models: discovery failed: {exc}", file=sys.stderr)
-        json.dump(empty, sys.stdout)
-        print()
-        return 0
+    attempts = 3
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                payload = json.load(response)
+            break
+        except Exception as exc:  # noqa: BLE001 - activation must not fail on a blip
+            if attempt == attempts - 1:
+                print(f"xfield-models: discovery failed: {exc}", file=sys.stderr)
+                json.dump(empty, sys.stdout)
+                print()
+                return 0
+            time.sleep(2)
 
     models = [m for m in (to_chat_model(x) for x in payload.get("data", [])) if m]
     if not models:

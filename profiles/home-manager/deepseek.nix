@@ -15,7 +15,14 @@ let
   # Render models.json = static providers merged with the live xfield block.
   # Written to a temp file then moved, so a failed refresh leaves the previous
   # file intact instead of an empty or truncated one.
-  renderModels = ''
+  # Written to a store script rather than inlined into the systemd unit: the
+  # renderer is multi-line, and an ExecStart built with `bash -c
+  # '<multi-line>'` is rejected by systemd ("Unbalanced quoting") because
+  # systemd does not accept newlines inside a quoted argument. That silently
+  # left pi-models-refresh.service unloadable, so the timer could never refresh
+  # models.json and the xfield models only ever existed if the activation-time
+  # DNS lookup happened to succeed.
+  renderModels = pkgs.writeShellScript "pi-models-render" ''
     set -uo pipefail
     out=${lib.escapeShellArg modelsPath}
     tmp="$out.tmp.$$"
@@ -60,7 +67,7 @@ in
     Unit.Description = "Refresh pi models.json (xfield catalogue)";
     Service = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe pkgs.bash} -c ${lib.escapeShellArg renderModels}";
+      ExecStart = "${renderModels}";
     };
   };
   systemd.user.timers.pi-models-refresh = {
