@@ -775,28 +775,35 @@ in
   # The override also re-supplies perlPackages: texlive is a callPackage whose
   # perlPackages argument is bound before this overlay runs, so it otherwise
   # builds a perl env around the unpatched Tk.
+  # upmendex links the libraries named by icu-uc.pc, which is
+  # `-licuuc -licuio` only, but it calls ucol_openRules() from -licui18n. The
+  # cross linker refuses the implicit resolution:
+  #   sort.o: undefined reference to symbol 'ucol_openRules_78'
+  #   libicui18n.so.78: error adding symbols: DSO missing from command line
+  #
+  # The .pc files are in icu's `dev` output, so patch them there.
+  icu = prev.icu.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    # The .pc files end up in icu's `dev` output; nixpkgs moves them with
+    # moveToOutput during fixup, and a postFixup hook runs before that split is
+    # complete, so appending there did nothing (verified: the file still said
+    # -licuuc). Patch `$out/lib/pkgconfig` in postInstall instead -- the files
+    # are still there then and are moved to $dev afterwards, patch included.
+    postInstall =
+      (old.postInstall or "")
+      + ''
+        find "$out/lib/pkgconfig" -name '*.pc' -exec sed -i 's/-licuuc/-licuuc -licui18n/' {} + 2>/dev/null || true
+      '';
+  });
+
   texlive =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.texlive
     else
       let
-        patchedIcu = prev.icu.overrideAttrs (old: {
-          # `postFixup` is overridden by icu's own definition, so patch in
-          # postInstall instead, where the .pc files already exist.
-          postInstall =
-            (old.postInstall or "")
-            + ''
-              for pc in "$dev"/lib/pkgconfig/*.pc "$out"/lib/pkgconfig/*.pc; do
-                if [ -f "$pc" ]; then
-                  substituteInPlace "$pc" --replace-warn '-licuuc' '-licuuc -licui18n' || true
-                fi
-              done
-            '';
-        });
       in
       prev.texlive.override {
         inherit (final) perlPackages;
-        icu = patchedIcu;
+        inherit (final) icu;
       };
 
   perlPackages =
