@@ -833,6 +833,49 @@ in
       installTargets = [ "local-install" ];
     });
 
+  # dblatex runs latex at build time (it is a document converter), and under
+  # cross its `tex` default is the target texlive, which the x86_64 builder
+  # cannot execute:
+  #
+  #   Error: not found: latex, makeindex, pdflatex, kpsewhich
+  #
+  # dblatex takes `tex` as an argument, so point it at the build platform's.
+  dblatex =
+    let
+      buildPkgs = import inputs.nixpkgs-unstable { system = prev.stdenv.buildPlatform.system; };
+    in
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.dblatex
+    else
+      prev.dblatex.override {
+        tex = buildPkgs.texliveBasic.withPackages (ps: [ ps.collection-basic ]);
+      };
+
+  # nixpkgs defines `dblatexFull = dblatex.override { enableAllFeatures = true; }`
+  # from the *original* dblatex, so overriding `dblatex` does not reach it. Derive
+  # it from the patched one instead.
+  dblatexFull =
+    if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
+      prev.dblatexFull
+    else
+    # `tex` is a *default* derived from the `texliveBasic` argument, so it is
+    # `texliveBasic` that has to be swapped -- overriding `tex` alone changed
+    # nothing (verified: drvPath stayed identical).
+      (prev.dblatex.override {
+        enableAllFeatures = true;
+        texliveBasic =
+          (import inputs.nixpkgs-unstable {
+            system = prev.stdenv.buildPlatform.system;
+          }).texliveBasic;
+      }).overrideAttrs
+        (old: {
+          # dblatex *runs* latex at build time but keeps `tex` in buildInputs,
+          # a host-platform slot under cross, so it never reaches PATH:
+          #   Error: not found: latex, makeindex, pdflatex, kpsewhich
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ (old.buildInputs or [ ]);
+          buildInputs = [ ];
+        });
+
   texlive =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.texlive
