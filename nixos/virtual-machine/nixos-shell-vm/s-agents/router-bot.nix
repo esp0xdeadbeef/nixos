@@ -80,6 +80,9 @@ in
       # failed unit every time. Leave room for a slow gh response, but keep a
       # finite watchdog.
       TimeoutStartSec = "3600";
+      # A restart/stop sends SIGTERM; the loop's cleanup trap exits 143 after
+      # killing its scan children, which is an orderly stop, not a failure.
+      SuccessExitStatus = "143 130";
       Nice = 10;
       ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-service.sh";
     };
