@@ -68,7 +68,7 @@
     "codex"
     "crush"
     "forgecode"
-    "gitclaw"
+    "gitagent"
     "hermes-agent"
     "hermes-desktop"
     "hermes-hud"

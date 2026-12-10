@@ -97,7 +97,7 @@ rec {
     "gemini-cli"
     "git-surgeon"
     "gitbutler"
-    "gitclaw"
+    "gitagent"
     "gitnexus"
     "gnhf"
     "gno"
@@ -329,7 +329,7 @@ rec {
       files = [ ];
     };
 
-    gitclaw = emptyPersistence;
+    gitagent = emptyPersistence;
     gnhf = {
       directories = [
         ".gnhf"
