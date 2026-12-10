@@ -192,30 +192,60 @@ For `l-portal-unstable-cross-x86_64` on 26.11:
   which `makeMakerFlags` now supplies.
 - **Qt6 Quick stubs** — `ksnip`, `flameshot`, `wireshark` (via `withQt = false`).
 
+## Fixes added after the first blocker report
+
+- **`ibusMinimal`** — own by-name attribute
+  (`{ ibus }: ibus.override { libOnly = true; }`) evaluated from the pre-overlay
+  ibus, so patching `ibus`/`ibus-with-plugins` missed it. It is the copy `sdl3`
+  pulls in (found with `nix-store -q --referrers`), and via sdl3 also ffmpeg,
+  sdl2-compat, alsa-plugins, espeak-ng, speech-dispatcher.
+- **`texlive`** — a callPackage whose `perlPackages` argument is bound before the
+  overlay runs, so it rebuilt an env around the unpatched Tk. Re-supplied via
+  `texlive.override { inherit perlPackages; }`. This cleared texlive, asciidoc,
+  clevis, luksmeta and the initrd from the failure list.
+- **`i3status-rust`** — `ring`/`boring-sys` got the host's `-m64`. `CFLAGS`
+  alone does nothing and the unwrapped gcc cannot be used (no crt/libc:
+  "cannot find Scrt1.o"). `CARGO_BUILD_TARGET` plus explicit
+  `CC_`/`AR_`/`CFLAGS_` for the triple fixes it.
+- **`xdg-desktop-portal-xapp`** — meson build-machine cc + glib code generators
+  (`gdbus-codegen`, `glib-compile-resources`), which live in `glib.dev`, not
+  `glib.out`.
+- **`vips`**, **`fish`**, **`perl Tk` (PNGINC)**, **`Tk` 8.6.16 (gcc 16)** — see
+  the table above.
+
+How `perl.withPackages` is actually reachable: `perl/default.nix` has
+`withPackages = f: buildEnv.override { extraLibs = f pkgs; }` and
+`pkgs = perlPackages // (overrides pkgs)`, so only the `overrides` interpreter
+argument changes what `withPackages` sees; patching `perlPackages` or
+`passthru.pkgs` left the env drv byte-identical (verified). `overrides` must
+build from `prev.perlPackages`, since returning `pk.Tk` recurses infinitely.
+
 ## Correcting an earlier testing error
 
 Several "this builds" conclusions earlier in the session were invalid:
 `nix build <drvpath>` only *prints* the store path and exits 0; it does not
-build. Re-checked with `nix-store --realise`, which surfaced real failures such
-as the `png.h` one above.
+build. Re-checking with `nix-store --realise` is what surfaced the real failures,
+including the `png.h` one and the `iusstatus-rust` `-m64`.
 
-## Remaining BLOCKED: `perl.withPackages` sees the pre-overlay perl scope
+## Remaining BLOCKED: texlive's upmendex ICU link
 
-The closure builds a perl environment (`perl-5.42.3-env`, used by texlive ->
-asciidoc -> clevis/luksmeta -> initrd) that still contains the **unpatched**
-`perl5.42.3-Tk`:
+`texlive-bin-big` fails while linking `upmendex`:
 
 ```
-pkgs.perlPackages.Tk                             -> jxm10ig... (patched, builds)
-pkgs.perl.withPackages (p: [ p.perlPackages.Tk ]) -> mzs2cpq... (still the old Tk)
+ld.bfd: sort.o: undefined reference to symbol 'ucol_openRules_78'
+libicui18n.so.78: error adding symbols: DSO missing from command line
+collect2: error: ld returned 1 exit status
 ```
 
-`perl/default.nix` defines `withPackages = f: buildEnv.override { extraLibs =
-f pkgs; }`, closing over the interpreter's own lexical `pkgs`. That value is not
-the top-level package set, so no attribute override on `perlPackages`, `perl5` or
-`perl` reaches it -- verified against `c.perlPackages.Tk` (changed) vs the env
-drv (unchanged) after each attempt, including `perl5.override { overrides = ...; }`.
+`upmendex` links ICU but omits `-licui18n`. Adding it via `LIBS`/`ICU_LIBS` is
+the obvious fix, but `texlive-bin` goes through `splice.nix` and cannot be
+overridden by attribute name -- every attempt aborted evaluation there:
 
-Fixing it needs the perl-env derivation itself rebuilt against the patched scope,
-which is a different seam again.
+```
+… while evaluating a branch condition
+  at pkgs/top-level/splice.nix:62:9
+```
+
+So this needs a seam other than an attribute override (patching the texlive
+source or overriding `texlive.bin`, which is reached through the same splice).
 
