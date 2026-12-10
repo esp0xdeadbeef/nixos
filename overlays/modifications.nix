@@ -1,5 +1,25 @@
 { inputs }: final: prev:
 let
+  # Meson packages that build a native helper need a build-machine compiler and
+  # glib's code generators on PATH; the cross stdenv provides neither, and the
+  # generators live in glib.dev, not glib.out.
+  mesonBuildTools =
+    let
+      buildPkgs = import inputs.nixpkgs-unstable { system = prev.stdenv.buildPlatform.system; };
+    in
+    prev.lib.optionalString (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) ''
+      mkdir -p "$TMPDIR/buildcc"
+      ln -sf ${buildPkgs.stdenv.cc}/bin/cc "$TMPDIR/buildcc/cc"
+      ln -sf ${buildPkgs.stdenv.cc}/bin/c++ "$TMPDIR/buildcc/c++"
+      for t in ar gcc-ar ranlib gcc-ranlib; do
+        ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/buildcc/$t" 2>/dev/null || true
+      done
+      for t in gdbus-codegen glib-mkenums glib-compile-resources glib-compile-schemas glib-genmarshal; do
+        ln -sf ${buildPkgs.glib.dev}/bin/$t "$TMPDIR/buildcc/$t" 2>/dev/null || true
+      done
+      export PATH="$TMPDIR/buildcc:$PATH"
+    '';
+
   libvirtCredentialInit = final.writeShellScript "virt-secret-init-encryption-workaround" ''
     set -euo pipefail
 
@@ -875,6 +895,15 @@ in
           nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ (old.buildInputs or [ ]);
           buildInputs = [ ];
         });
+
+  # gnome-session needs meson's build-machine tooling (see mesonBuildTools):
+  #   Compiler for language c for the build machine not found.
+  #   gnome-session/meson.build:64:14: ERROR: Program 'gdbus-codegen' not found
+  gnome-session = prev.gnome-session.overrideAttrs (old: {
+    preConfigure =
+      (old.preConfigure or "")
+      + mesonBuildTools;
+  });
 
   texlive =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
