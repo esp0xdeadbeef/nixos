@@ -177,35 +177,45 @@ For `l-portal-unstable-cross-x86_64` on 26.11:
   `sdl3` pulls in, and via sdl3 also ffmpeg, sdl2-compat, alsa-plugins,
   espeak-ng and speech-dispatcher (found with `nix-store -q --referrers` on the
   failing drv, whose only referrers were sdl3 derivations). `libOnly` drops the
-  ibus-1.0 vapi/gir but still compiles the Vala engine, so under cross it is
-  mapped to the full ibus, which builds.
-- **`vips`** — three gaps: meson needs a build-machine cc/c++, then a bare
-  `ar`/`gcc-ar` probe, then the doc step runs a `#!/usr/bin/env python3` source
-  script that patchShebangs misses. Docs are disabled for cross and the empty
-  `devdoc` output dropped.
+  ibus-1.0 vapi/gir but still compiles the Vala engine, so under cross it maps to
+  the full ibus, which builds.
+- **`vips`** — build-machine cc/c++, then a bare `ar`/`gcc-ar` probe, then a
+  `#!/usr/bin/env python3` doc script patchShebangs misses. Docs disabled for
+  cross and the empty `devdoc` output dropped.
 - **`fish`** — `xtask` (build machine) inherited the target pcre2 through
-  `PKG_CONFIG_PATH`, fixed in `env`.
+  `PKG_CONFIG_PATH`; fixed in `env`.
 - **`Tk` 8.6.16** — gcc 16 rejects assigning through `strchr()`'s const result
-  (`patches/tk-gcc16-strchr-const.patch`). Needed by texlive -> asciidoc ->
-  clevis/luksmeta -> initrd.
-- **`perl5.42.3-Tk`** — needs libpng in buildInputs; its PNG subdir finds it
-  with pkg-config, which under cross is the host wrapper.
-- **Qt6 Quick stubs** — `ksnip`, `flameshot`, and `wireshark` (via
-  `withQt = false`) because `qtquicktimeline`/`qtquick3d`/`qtmultimedia` cannot
-  configure: `Skipping the build as the condition "TARGET Qt::Quick" is not met.`
-  Reproduced on vanilla `pkgsCross`.
+  (`patches/tk-gcc16-strchr-const.patch`).
+- **`perl5.42.3-Tk`** — its PNG subdir builds `imgPNG.o` against libpng but never
+  gets an include path: `No rule to make target 'png.h'`. nixpkgs already lists
+  libpng in buildInputs; Tk's bundled makefiles use their own `PNGINC`/`PNGLIB`,
+  which `makeMakerFlags` now supplies.
+- **Qt6 Quick stubs** — `ksnip`, `flameshot`, `wireshark` (via `withQt = false`).
 
-## Current state
+## Correcting an earlier testing error
 
-Every package above builds individually and was verified. The kernel
-cross-compiles on s-tau:
+Several "this builds" conclusions earlier in the session were invalid:
+`nix build <drvpath>` only *prints* the store path and exits 0; it does not
+build. Re-checked with `nix-store --realise`, which surfaced real failures such
+as the `png.h` one above.
+
+## Remaining BLOCKED: `perl.withPackages` sees the pre-overlay perl scope
+
+The closure builds a perl environment (`perl-5.42.3-env`, used by texlive ->
+asciidoc -> clevis/luksmeta -> initrd) that still contains the **unpatched**
+`perl5.42.3-Tk`:
 
 ```
-file Image -> Linux kernel ARM64 boot executable Image, little-endian, 4K pages
+pkgs.perlPackages.Tk                             -> jxm10ig... (patched, builds)
+pkgs.perl.withPackages (p: [ p.perlPackages.Tk ]) -> mzs2cpq... (still the old Tk)
 ```
 
-The full toplevel is still not green. The remaining failures rotate one package
-per full rebuild and each is a distinct upstream cross-splicing defect (a nested
-package-set instantiation or a build-tool/target-toolchain seam), so the work
-does not converge to one systemic change.
+`perl/default.nix` defines `withPackages = f: buildEnv.override { extraLibs =
+f pkgs; }`, closing over the interpreter's own lexical `pkgs`. That value is not
+the top-level package set, so no attribute override on `perlPackages`, `perl5` or
+`perl` reaches it -- verified against `c.perlPackages.Tk` (changed) vs the env
+drv (unchanged) after each attempt, including `perl5.override { overrides = ...; }`.
+
+Fixing it needs the perl-env derivation itself rebuilt against the patched scope,
+which is a different seam again.
 
