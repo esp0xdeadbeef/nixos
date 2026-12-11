@@ -125,3 +125,25 @@ step needs no console at all.
 2. `secrets/s-delta-runtime.yaml` once the ingress terminates TLS: the domain
    list is a SOPS value (`domain-onboarding.md`), never a `.nix` literal -- and
    the pre-push privacy scan enforces that.
+
+## Mail: MX must not point here
+
+This host runs no MTA. Its public address is the ingress for HTTP(S) only, so an
+`MX` that names the bare host (and therefore follows the `A` record to this box)
+delivers mail to a port nobody listens on: measured `:25 :465 :587 :993` all
+closed here, `postfix`/`dovecot` inactive.
+
+The mail itself still exists on the mail host, which does answer on `:25` — that
+was verified from three vantage points in the fleet (`s-tau`, `s-sigma`, and this
+VPS). An earlier "port 25 closed" reading was the *client's* ISP blocking
+outbound 25, not the server.
+
+BLOCKED on DNS, not on this repository: the fix is three records at the
+registrar's DNS panel (session expired, needs the account owner):
+
+1. delete the `mail` CNAME that points at the zone apex,
+2. add `mail A <mail host's public address>`,
+3. `MX 10 mail.<domain>` (SPF is `v=spf1 mx -all`, so it follows the new MX).
+
+Only then is forwarding 25/465/587/993 from this host worth adding, and even then
+the mail host remains the delivery target until mail runs in the cluster.
