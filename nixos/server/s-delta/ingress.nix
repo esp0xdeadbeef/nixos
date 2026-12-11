@@ -27,11 +27,8 @@ in
 
     upstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [
-        "100.64.0.17"
-        "100.64.0.16"
-      ];
-      example = [ "100.64.0.21" ];
+      default = [ "100.64.0.21:80" ];
+      example = [ "100.64.0.16:8080" ];
       description = ''
         Mesh `host:port` targets, tried in order. These are services on owned
         infrastructure, reached over `nebula.mesh` -- never a public address.
@@ -46,9 +43,8 @@ in
       default = [ ];
       description = ''
         Targets used only while every primary is failing, in declaration order.
-        Empty by default: the ingress targets the cluster nodes only. A laptop
-        is not a fallback for a public site -- it is off, on a different network,
-        and its state is not the cluster's state.
+        This is where a laptop belongs: `l-envil` can serve the site when both
+        R730s are off, and is never preferred over them.
       '';
     };
 
@@ -78,36 +74,83 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # L4, not L7. TLS terminates in the cluster (cert-manager), so this box only
-    # has to move bytes: SNI and the HTTP host header stay end-to-end, and the
-    # certificate private keys never exist on the VPS at all.
     services.nginx = {
       enable = true;
-      streamConfig = ''
-        upstream k3s_tls {
-        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:443 max_fails=2 fail_timeout=10s;") cfg.upstreams}
-        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:443 backup;") cfg.backupUpstreams}
-        }
-
-        upstream k3s_http {
-        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:80 max_fails=2 fail_timeout=10s;") cfg.upstreams}
-        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:80 backup;") cfg.backupUpstreams}
-        }
-
-        server {
-          listen 80;
-          proxy_pass k3s_http;
-          proxy_connect_timeout 3s;
-          proxy_timeout 300s;
-        }
-
-        server {
-          listen 443;
-          proxy_pass k3s_tls;
-          proxy_connect_timeout 3s;
-          proxy_timeout 300s;
-        }
+      # Small responses are answered from here; the origin (the cluster) is only
+      # hit on a miss. 10s freshness: the page changes rarely, and a stale-by-10s
+      # cache is worth far more than a per-request round trip over the mesh.
+      appendHttpConfig = ''
+        proxy_cache_path /var/cache/nginx/site levels=1:2 keys_zone=site:20m
+                         max_size=1g inactive=10m use_temp_path=off;
       '';
+      recommendedProxySettings = true;
+      recommendedTlsSettings = true;
+      recommendedOptimisation = true;
+
+      # Declared once so a vhost and a future per-host vhost cannot drift.
+      upstreams.mesh.servers = lib.listToAttrs (
+        lib.imap0
+          (
+            index: target:
+              lib.nameValuePair target {
+                # Every primary is equal; the backups are only consulted when the
+                # primaries are marked down.
+                backup = index >= lib.length cfg.upstreams;
+              }
+          )
+          (cfg.upstreams ++ cfg.backupUpstreams)
+      );
+
+      virtualHosts."_ingress" = {
+        default = true;
+        serverName = "_";
+
+        addSSL = cfg.tls.enable;
+        sslCertificate = lib.mkIf cfg.tls.enable cfg.tls.certificate;
+        sslCertificateKey = lib.mkIf cfg.tls.enable cfg.tls.certificateKey;
+
+        # Everything as raw config: the location submodule's typed options do not
+        # cover `default_type` with a `return`, and the point of this route is to
+        # read `$upstream_cache_status`, which is only available there.
+        # A cached HEAD of the site: the response headers say what the edge
+        # knows, and a down cluster turns the whole route into 502 rather than a
+        # stale "OK". `x-cache: HIT|MISS|EXPIRED` is the answer to "was this
+        # answered from here", `x-origin` to "what did the cluster say".
+        locations."= /status" = {
+          proxyPass = "http://mesh/";
+          extraConfig = ''
+            proxy_cache site;
+            proxy_cache_valid 200 5s;
+            add_header X-Cache $upstream_cache_status always;
+            add_header X-Origin $upstream_status always;
+            add_header Cache-Control "no-store" always;
+          '';
+        };
+
+        locations."= /healthz" = {
+          # Proves the ingress itself, independently of any backend.
+          return = "200 'ok\n'";
+          extraConfig = ''
+            default_type text/plain;
+            add_header Cache-Control "no-store" always;
+          '';
+        };
+
+        locations."/" = {
+          proxyPass = "http://mesh";
+          proxyWebsockets = true;
+          extraConfig = ''
+            # Retry the next upstream on a connect failure or a 502/504, so a
+            # rebooting R730 costs a retry instead of a broken page.
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 3;
+            proxy_connect_timeout 3s;
+            add_header X-Cache $upstream_cache_status always;
+            proxy_cache site;
+            proxy_cache_valid 200 10s;
+          '';
+        };
+      };
     };
   };
 }

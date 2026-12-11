@@ -58,6 +58,15 @@ in
 
   local.ingress.enable = true;
 
+  # The certificate still lives on this box (lego wrote it); the vhost terminates
+  # TLS here and proxies plain HTTP to the cluster ingress, so the private key
+  # never has to exist in the cluster yet.
+  local.ingress.tls = {
+    enable = true;
+    certificate = "/var/lib/acme/ingress/fullchain.pem";
+    certificateKey = "/var/lib/acme/ingress/key.pem";
+  };
+
   # No /persist state beyond the certificate cache: this host owns no mail, no
   # DNS zones and no site content. See impermanence.nix.
   system.stateVersion = "26.05";
