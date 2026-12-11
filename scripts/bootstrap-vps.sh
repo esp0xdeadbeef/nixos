@@ -13,6 +13,8 @@
 # The dashboard is fetched with `nix run`, not a local checkout. Override the
 # ref with DASHBOARD=github:you/dashboard#dashboard.
 #
+# See docs/vps-bootstrap.md for the procedure and the three traps it encodes.
+#
 # The provider password is read with `read -s` and written to a 0600 temp file
 # that the pane reads; it is never an argument, never in shell history, and
 # never echoed. The replacement password is written to
