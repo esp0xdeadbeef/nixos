@@ -138,12 +138,15 @@ was verified from three vantage points in the fleet (`s-tau`, `s-sigma`, and thi
 VPS). An earlier "port 25 closed" reading was the *client's* ISP blocking
 outbound 25, not the server.
 
-BLOCKED on DNS, not on this repository: the fix is three records at the
-registrar's DNS panel (session expired, needs the account owner):
+Fixed at the registrar's DNS panel (three records, done):
 
 1. delete the `mail` CNAME that points at the zone apex,
 2. add `mail A <mail host's public address>`,
 3. `MX 10 mail.<domain>` (SPF is `v=spf1 mx -all`, so it follows the new MX).
 
-Only then is forwarding 25/465/587/993 from this host worth adding, and even then
-the mail host remains the delivery target until mail runs in the cluster.
+Verified afterwards: `MX 10 mail.<domain>` and `mail.<domain> A <mail host>` resolve
+from 1.1.1.1 and from the authoritative nameservers, and an SMTP probe to
+`mail.<domain>:25` completes `220` / `250 2.1.0 Ok` (MAIL) / `250 2.1.5 Ok` (RCPT).
+
+The VPS still runs no MTA: forwarding 25/465/587/993 from here only becomes
+useful when mail itself runs in the cluster.
