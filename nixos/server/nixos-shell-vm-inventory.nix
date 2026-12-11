@@ -219,12 +219,6 @@ let
       stopGraceSeconds = 30;
     }
     {
-      name = "s-k3s-sigma";
-      description = "k3s agent VM (nixos-shell)";
-      storageSize = "20G";
-      stopGraceSeconds = 30;
-    }
-    {
       name = "s-nebula";
       description = "Nebula VM (nixos-shell)";
     }
