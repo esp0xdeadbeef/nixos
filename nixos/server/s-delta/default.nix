@@ -29,7 +29,6 @@ in
     ./network.nix
     ./packages.nix
     ./ingress.nix
-    ./tls.nix
     ./hardware.nix
     ./ssh.nix
     ./upgrade.nix

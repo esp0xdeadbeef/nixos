@@ -28,8 +28,8 @@ in
     upstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [
-        "100.64.0.16:8080"
-        "100.64.0.17:8080"
+        "100.64.0.17"
+        "100.64.0.16"
       ];
       example = [ "100.64.0.16:8080" ];
       description = ''
@@ -43,7 +43,7 @@ in
 
     backupUpstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "100.64.0.13:8080" ];
+      default = [ "100.64.0.13" ];
       description = ''
         Targets used only while every primary is failing, in declaration order.
         This is where a laptop belongs: `l-envil` can serve the site when both
@@ -77,55 +77,36 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # L4, not L7. TLS terminates in the cluster (cert-manager), so this box only
+    # has to move bytes: SNI and the HTTP host header stay end-to-end, and the
+    # certificate private keys never exist on the VPS at all.
     services.nginx = {
       enable = true;
-      recommendedProxySettings = true;
-      recommendedTlsSettings = true;
-      recommendedOptimisation = true;
+      streamConfig = ''
+        upstream k3s_tls {
+        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:443 max_fails=2 fail_timeout=10s;") cfg.upstreams}
+        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:443 backup;") cfg.backupUpstreams}
+        }
 
-      # Declared once so a vhost and a future per-host vhost cannot drift.
-      upstreams.mesh.servers = lib.listToAttrs (
-        lib.imap0
-          (
-            index: target:
-              lib.nameValuePair target {
-                # Every primary is equal; the backups are only consulted when the
-                # primaries are marked down.
-                backup = index >= lib.length cfg.upstreams;
-              }
-          )
-          (cfg.upstreams ++ cfg.backupUpstreams)
-      );
+        upstream k3s_http {
+        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:80 max_fails=2 fail_timeout=10s;") cfg.upstreams}
+        ${lib.concatMapStringsSep "\n" (s: "  server ${s}:80 backup;") cfg.backupUpstreams}
+        }
 
-      virtualHosts."_ingress" = {
-        default = true;
-        serverName = "_";
+        server {
+          listen 80;
+          proxy_pass k3s_http;
+          proxy_connect_timeout 3s;
+          proxy_timeout 300s;
+        }
 
-        addSSL = cfg.tls.enable;
-        sslCertificate = lib.mkIf cfg.tls.enable cfg.tls.certificate;
-        sslCertificateKey = lib.mkIf cfg.tls.enable cfg.tls.certificateKey;
-
-        locations."= /healthz" = {
-          # Proves the ingress itself, independently of any backend.
-          return = "200 'ok\n'";
-          extraConfig = ''
-            default_type text/plain;
-            add_header Cache-Control "no-store" always;
-          '';
-        };
-
-        locations."/" = {
-          proxyPass = "http://mesh";
-          proxyWebsockets = true;
-          extraConfig = ''
-            # Retry the next upstream on a connect failure or a 502/504, so a
-            # rebooting R730 costs a retry instead of a broken page.
-            proxy_next_upstream error timeout http_502 http_503 http_504;
-            proxy_next_upstream_tries 3;
-            proxy_connect_timeout 3s;
-          '';
-        };
-      };
+        server {
+          listen 443;
+          proxy_pass k3s_tls;
+          proxy_connect_timeout 3s;
+          proxy_timeout 300s;
+        }
+      '';
     };
   };
 }
