@@ -14,7 +14,7 @@
 , ...
 }:
 let
-  workload = (pkgs.formats.yaml { }).generate "csot-web.yaml" {
+  workload = (pkgs.formats.yaml { }).generate "public-site.yaml" {
     apiVersion = "v1";
     kind = "List";
     items = [
@@ -27,14 +27,14 @@ let
         apiVersion = "apps/v1";
         kind = "Deployment";
         metadata = {
-          name = "csot-web";
+          name = "public-site";
           namespace = "web";
         };
         spec = {
           replicas = 1;
-          selector.matchLabels.app = "csot-web";
+          selector.matchLabels.app = "public-site";
           template = {
-            metadata.labels.app = "csot-web";
+            metadata.labels.app = "public-site";
             spec.containers = [
               {
                 name = "nginx";
@@ -55,11 +55,11 @@ let
         apiVersion = "v1";
         kind = "Service";
         metadata = {
-          name = "csot-web";
+          name = "public-site";
           namespace = "web";
         };
         spec = {
-          selector.app = "csot-web";
+          selector.app = "public-site";
           ports = [
             {
               port = 80;
@@ -72,16 +72,16 @@ let
   };
 in
 {
-  services.k3s.manifests.csot-web.source = workload;
+  services.k3s.manifests.public-site.source = workload;
 
   sops.secrets."web_domains" = {
     sopsFile = ../../../../secrets/s-k3s-tau.yaml;
-    restartUnits = [ "csot-web-ingress.service" ];
+    restartUnits = [ "public-site-ingress.service" ];
   };
 
   # One Ingress per host from the SOPS list. Written before k3s starts so the
   # auto-deploy path picks it up, and re-rendered whenever the secret changes.
-  systemd.services.csot-web-ingress = {
+  systemd.services.public-site-ingress = {
     description = "Render the public Ingress from the SOPS host list";
     wantedBy = [ "k3s.service" ];
     before = [ "k3s.service" ];
@@ -90,12 +90,12 @@ in
     script = ''
       set -euo pipefail
       mkdir -p /var/lib/rancher/k3s/server/manifests
-      out=/var/lib/rancher/k3s/server/manifests/csot-web-ingress.yaml
+      out=/var/lib/rancher/k3s/server/manifests/public-site-ingress.yaml
       {
         echo "apiVersion: networking.k8s.io/v1"
         echo "kind: Ingress"
         echo "metadata:"
-        echo "  name: csot-web"
+        echo "  name: public-site"
         echo "  namespace: web"
         echo "spec:"
         echo "  ingressClassName: traefik"
@@ -103,7 +103,7 @@ in
         tr -s ' \n' '\n' < ${config.sops.secrets."web_domains".path} | grep -v '^$' | while read -r d; do
           printf '    - host: %s\n' "$d"
           printf '      http:\n        paths:\n          - path: /\n            pathType: Prefix\n'
-          printf '            backend:\n              service:\n                name: csot-web\n'
+          printf '            backend:\n              service:\n                name: public-site\n'
           printf '                port:\n                  number: 80\n'
         done
       } > "$out"
