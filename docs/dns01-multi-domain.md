@@ -38,3 +38,25 @@ BLOCKED (remaining, tracked): the cluster still publishes one domain's Ingress
 hosts, so the second apex reaches the edge but has no route. Adding it is an
 edit to the guest's web module plus a rebuild of the k3s node, not an edge
 change.
+
+## Cluster-owned `_acme-challenge` (current state)
+
+The cluster runs an authoritative server (`s-k3s-tau/acme-dns.nix`) and the edge
+forwards public `:53` into it, so DNS-01 no longer needs the registrar's panel:
+
+- edge DNAT `:53` -> node `:5353`, plus masquerade (without it the reply leaves
+  from the node's own gateway and never returns to the client)
+- per-zone delegation published once: `_acme-challenge.<zone> NS ns1.<zone>`
+  with `ns1.<zone> A <edge>`, after which resolvers ask the cluster directly
+- verified from public resolvers, not the panel: the TXT answer is the cluster's
+
+BLOCKED (remaining):
+
+1. Zone contents in this repo are held to the no-domain-literals rule, so the
+   per-zone Corefile/db files cannot be committed as literals. They must be
+   rendered from `web_domains` in SOPS at activation, the way the cluster
+   Ingress already is.
+2. No issuer drives the zone yet: cert-manager is not installed, so issuance is
+   still a manual lego run even though the authority is now the cluster.
+3. Mail is not in the cluster at all: MX points at the mail host, which runs
+   postfix/dovecot; nothing in k8s speaks SMTP or IMAP.
