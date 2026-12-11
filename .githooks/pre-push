@@ -185,12 +185,26 @@ def add_pattern(patterns: set[str], value: str, *, split_words: bool = False) ->
 # shorter than MIN_PATTERN_LENGTH and was never added on its own.
 DOMAIN_LABEL_MIN_LENGTH = 4
 
+# A domain's labels include generic words ("mail", "com", "web") that appear in
+# ordinary prose; treating those as identity makes the gate cry wolf on every
+# commit message. Only labels that are not generic are identity.
+GENERIC_DOMAIN_LABELS = {
+    "com", "net", "org", "info", "biz", "dev", "app", "cloud", "host", "hosting",
+    "mail", "email", "smtp", "imap", "pop", "web", "www", "api", "cdn", "dns",
+    "ns1", "ns2", "mx", "mx1", "mx2", "vps", "server", "shop", "store",
+}
+
 
 def add_domain_pattern(patterns: set[str], domain: str) -> None:
     add_pattern(patterns, domain)
     for label in domain.split("."):
-        if len(label) >= DOMAIN_LABEL_MIN_LENGTH and label.casefold() not in IGNORED_VALUES:
-            patterns.add(label.casefold())
+        folded = label.casefold()
+        if (
+            len(folded) >= DOMAIN_LABEL_MIN_LENGTH
+            and folded not in IGNORED_VALUES
+            and folded not in GENERIC_DOMAIN_LABELS
+        ):
+            patterns.add(folded)
 
 
 def add_ip_candidate(secret_ips: set[ipaddress._BaseAddress], value: str) -> None:
