@@ -3,14 +3,14 @@
 Use this when adding another hosted web/mail domain to `s-gamma` and the local
 mail clients. Keep concrete domain names, redirect targets, address literals,
 mailbox labels, and account names out of plaintext Nix files. Put those values
-in Theory7 or encrypted SOPS data.
+in the DNS provider's panel or encrypted SOPS data.
 
 ## Fast path
 
 For the common case where the registrar account already contains the new
 domains, do this in order:
 
-1. In Theory7 `My Domains`, switch the list length to `All` and identify every
+1. In the provider's `My Domains`, switch the list length to `All` and identify every
    newly added active domain.
 2. For each domain, replace parking DNS with the record set below, including
    uppercase TLSA input.
@@ -24,7 +24,7 @@ domains, do this in order:
 7. Activate local Home Manager for aerc/Geary, then deploy `s-gamma`.
 8. Verify DNS, mail maps, and certificate SANs.
 
-## Theory7 checklist
+## DNS provider checklist
 
 In `My Domains`, set the list length to `All` before comparing domains. The
 default first page can hide newly added domains.
@@ -33,21 +33,21 @@ For each new domain, open the DNS Manager zone and replace parking records with
 the production record set:
 
 ```text
-<domain>.                 A      300  <web-ipv4>
-<domain>.                 AAAA   300  <web-ipv6>
-<domain>.                 MX     600  10 <domain>.
-<domain>.                 TXT    600  "v=spf1 mx -all"
-_dmarc.<domain>.          TXT    600  "v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s"
-_domainkey.<domain>.      TXT    600  "o=~"
-mail._domainkey.<domain>. TXT    300  "<dkim-public-key>"
-www.<domain>.             CNAME  300  <domain>.
-mail.<domain>.            CNAME  300  <domain>.
-imap.<domain>.            CNAME  300  mail.<domain>.
-<domain>.                 CAA    600  0 issue "letsencrypt.org"
-_25._tcp.<domain>.        TLSA   600  3 1 1 <uppercase-spki-sha256>
+NAME.                 A      300  <web-ipv4>
+NAME.                 AAAA   300  <web-ipv6>
+NAME.                 MX     600  10 NAME.
+NAME.                 TXT    600  "v=spf1 mx -all"
+_dmarc.NAME.          TXT    600  "v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s"
+_domainkey.NAME.      TXT    600  "o=~"
+mail._domainkey.NAME. TXT    300  "<dkim-public-key>"
+www.NAME.             CNAME  300  NAME.
+mail.NAME.            CNAME  300  NAME.
+imap.NAME.            CNAME  300  mail.NAME.
+NAME.                 CAA    600  0 issue "letsencrypt.org"
+_25._tcp.NAME.        TLSA   600  3 1 1 <uppercase-spki-sha256>
 ```
 
-The TLSA owner is `_25._tcp.<domain>` when MX points at the domain apex. Theory7
+The TLSA owner is `_25._tcp.NAME` when MX points at the domain apex. The provider
 validates TLSA certificate association data as uppercase hex. Generate it from
 the current leaf certificate and uppercase it before pasting:
 
@@ -60,10 +60,11 @@ openssl x509 -in <leaf-cert.pem> -pubkey -noout |
 ```
 
 The UI may display the TLSA data lowercase or line-wrapped after saving. Trust
-the authoritative `dig @ns.theory7.net` result over the visual formatting.
+the answer from the zone's own authoritative nameserver over the visual
+formatting.
 
 After deploying a certificate that adds names, recompute the live certificate
-SPKI hash and compare it with every `_25._tcp.<domain>` record that uses the
+SPKI hash and compare it with every `_25._tcp.NAME` record that uses the
 shared mail certificate. The mail certificate renews with `lego --reuse-key`, so
 routine expiry renewals keep the same key and the published TLSA records stay
 valid; a new key is only issued when the SAN set changes (or the key file is
@@ -95,36 +96,32 @@ ssh root@<server> "cat /persist/var/lib/acme/s-gamma-mail/fullchain.pem" |
   tr '[:lower:]' '[:upper:]'
 ```
 
-Check each authoritative Theory7 nameserver before considering DANE done; a
+Check each authoritative provider nameserver before considering DANE done; a
 single lagging secondary can still serve the stale TLSA record.
 
 Open the domain's DNSSEC page and use `DNSSEC inschakelen`. For domains using
-Theory7 nameservers, the page fetches the PowerDNS key and saves it at the
+the provider's nameservers, the page fetches the PowerDNS key and saves it at the
 registry. Verify both the registry/RDAP state and live DNS; the registry
 database may update before the TLD zone publishes the NS/DS records.
 
 ```bash
-dig @ns.theory7.net <domain> A +short
-dig @ns.theory7.net <domain> AAAA +short
-dig @ns.theory7.net <domain> MX +short
-dig @ns.theory7.net _25._tcp.<domain> TLSA +short
-dig <domain> NS +short
-dig <domain> DS +short
-delv <domain> A
+# The zone's authority is whatever its NS set says -- never a hardcoded
+# resolver name, which would silently rot when a zone moves.
+dig NAME NS +short
+dig NAME DS +short
+delv NAME A
 ```
 
 For `.nl` domains, SIDN RDAP can show nameservers and DS data before all public
 resolvers validate the delegation:
 
 ```bash
-curl -fsSL "https://rdap.sidn.nl/domain/<domain>" |
+curl -fsSL "https://rdap.sidn.nl/domain/NAME" |
   jq '{ldhName,status,nameservers,secureDNS,events}'
-dig +norecurse @ns1.dns.nl <domain> NS
-dig +norecurse @ns1.dns.nl <domain> DS
 ```
 
-If RDAP is updated but `dig <domain> DS` is still empty, wait for TLD-zone or
-resolver-cache propagation. Do not keep re-saving DNSSEC unless Theory7 reports
+If RDAP is updated but `dig NAME DS` is still empty, wait for TLD-zone or
+resolver-cache propagation. Do not keep re-saving DNSSEC unless the provider reports
 an error.
 
 ## SOPS and Nix
@@ -141,8 +138,8 @@ The decrypted `mailbox/env` should contain the concrete domain and mail host,
 plus generic account ids:
 
 ```text
-MAILBOX_DOMAIN=<domain>
-MAILBOX_MAIL_HOST=mail.<domain>
+MAILBOX_DOMAIN=NAME
+MAILBOX_MAIL_HOST=mail.NAME
 MAILBOX_ACCOUNTS=mail-account-NNN mail-account-NNN
 ```
 
@@ -157,7 +154,7 @@ domain name there. If the domain should be a web redirect, edit only the
 encrypted `web/redirects/env` value in `secrets/s-gamma-runtime.yaml`:
 
 ```text
-WEB_REDIRECT_DOMAINS=<domain> www.<domain>
+WEB_REDIRECT_DOMAINS=NAME www.NAME
 WEB_REDIRECT_STATUS=301
 ```
 
@@ -270,7 +267,7 @@ Verify the account sync:
 
 ```bash
 systemctl --user status aerc-account-sync.service geary-account-sync.service --no-pager
-rg -n '<domain>' ~/.config/aerc ~/.config/geary ~/.local/share/geary
+rg -n 'NAME' ~/.config/aerc ~/.config/geary ~/.local/share/geary
 ```
 
 Apply the server config and regenerate runtime files:
@@ -286,8 +283,8 @@ ssh root@<server> systemctl start \
 Verify server mail state and certificate coverage:
 
 ```bash
-ssh root@<server> "postmap -s /run/s-gamma/mail/postfix/vdomains | rg '<domain>'"
-ssh root@<server> "grep -n '<domain>' /run/s-gamma/mail/dovecot/passwd /run/s-gamma/mail/postfix/vaccounts"
+ssh root@<server> "postmap -s /run/s-gamma/mail/postfix/vdomains | rg 'NAME'"
+ssh root@<server> "grep -n 'NAME' /run/s-gamma/mail/dovecot/passwd /run/s-gamma/mail/postfix/vaccounts"
 ssh root@<server> "cat /persist/var/lib/acme/s-gamma-mail/fullchain.pem" |
   openssl x509 -noout -subject -ext subjectAltName
 ```
@@ -309,8 +306,8 @@ curl -I https://<redirect-domain>/any/nonexistent/file
 When public DNS is still propagating, force the check against `s-gamma`:
 
 ```bash
-curl -k -sS -o /dev/null -D - --resolve <domain>:443:<server-ip> https://<domain>/
-curl -k -sS -o /dev/null -D - --resolve <domain>:443:<server-ip> https://<domain>/.well-known/security.txt
+curl -k -sS -o /dev/null -D - --resolve NAME:443:<server-ip> https://NAME/
+curl -k -sS -o /dev/null -D - --resolve NAME:443:<server-ip> https://NAME/.well-known/security.txt
 ```
 
 Expected:

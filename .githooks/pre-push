@@ -21,6 +21,7 @@ MAX_FINDINGS = 100
 ASSIGNMENT_RE = re.compile(
     r"^\s*['\"]?([A-Za-z0-9_.-]+)['\"]?\s*(?::|=)\s*(.*?)\s*,?\s*$"
 )
+HOST_SECRET_RE = re.compile(r"^[sl]-[a-z0-9-]+\.(ya?ml|env)$")
 IDENTITY_KEY_RE = re.compile(
     r"(?:name|display|localpart|label|domain|email|host|fqdn|user|"
     r"public.*ip|ip.*address|address)",
@@ -157,10 +158,16 @@ def is_secret_bearing_path(path: str) -> bool:
 
 def is_privacy_source(path: str) -> bool:
     name = Path(path).name
+    # Per-host secret documents hold the same identity-bearing values as the
+    # mailbox sets (domains, names, addresses) plus infrastructure names that
+    # must never be re-committed -- a DNS authority, a provider, a registrar.
+    # Excluding them left those strings outside the gate entirely.
+    host_document = bool(HOST_SECRET_RE.match(name))
     return is_expected_sops_file(path) and (
         name.startswith("mail-account-")
         or name.startswith("mailbox-")
         or name == "s-routers-public-ips.yaml"
+        or host_document
     )
 
 
@@ -558,14 +565,17 @@ def commit_diff_blobs(repo: Path, commit: str) -> list[tuple[str, str]]:
         if len(meta_parts) < 5:
             continue
         # :<srcmode> <dstmode> <srcsha> <dstsha> <status>
-        src_oid = meta_parts[2].decode("ascii")
-        if src_oid == "0" * 40:
-            # Added file: scan the destination blob, not a non-existent source.
-            src_oid = meta_parts[3].decode("ascii")
-        if src_oid == "0" * 40:
+        #
+        # Scan the *destination* blob: that is the content the push publishes.
+        # Scanning the source blob instead meant the gate inspected the file as
+        # it was before the commit -- so a commit that *removed* a denylisted
+        # value was blocked on the text it had just deleted, and new text was
+        # never the thing under test for modified files.
+        dst_oid = meta_parts[3].decode("ascii")
+        if dst_oid == "0" * 40:
             continue
         path = raw_path.decode("utf-8", errors="surrogateescape")
-        blobs.append((src_oid, path))
+        blobs.append((dst_oid, path))
     if not blobs and fields and fields[0].strip():
         # Unparseable output is not "no changes"; scan the tree instead.
         return tree_blobs(repo, commit)
