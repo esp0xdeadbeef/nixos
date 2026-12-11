@@ -91,7 +91,7 @@ in
           name = "ingress-nginx";
           repo = "https://kubernetes.github.io/ingress-nginx";
           version = cfg.ingress.chartVersion;
-          hash = "sha256-1g7klz8zsr90mwkj54xgl4b0pyqkczhsv81gf9kj588aiixn9xjr";
+          hash = "sha256-WfZke4wKoSJnci+greFnE/sLFqGvkyInryBl/dGn87w=";
           targetNamespace = "ingress-nginx";
           createNamespace = true;
           values = {
