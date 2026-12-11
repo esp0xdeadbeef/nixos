@@ -46,3 +46,36 @@ learn:
 `flake.nix` is deliberately kept as small as it can be: it discovers hosts and
 wires inputs. New behavior belongs in a `default.nix` module or a named profile,
 not in the flake.
+
+# Physical hardware
+
+Only machines that own their hardware are listed. Every other entry in
+`lib.hosts` is a `nixos-shell` guest: a QEMU VM started under tmux on one of the
+hosts below (`/run/nixos-shell/<host>.tmux`), so it shares that host's CPU, RAM
+and disk and has no hardware of its own to document.
+
+Addresses are `nebula.mesh` (`100.64.0.0/24`).
+
+| host | form | CPU | RAM (installed) | storage | GPU |
+|---|---|---|---|---|---|
+| `l-esp` (.10) | HP ZBook Fury 16 G9 | i7-12850HX, 16C/24T | 32 GiB (30.9 usable) | 3.6 TB Samsung 990 PRO | UHD 770 + RTX A1000 |
+| `l-envil` (.13) | Dell XPS 17 9730 | i9-13900H, 14C/20T | 64 GiB (2x 32 GiB DDR5, 61.8 usable) | 4 TB Samsung 990 PRO + 1 TB SK hynix PC801 | Iris Xe + RTX 4070 Max-Q |
+| `l-portal-unstable` (.14) | Lenovo 21BYS03Y00, aarch64 | 4x Cortex-X1C + 4x Cortex-A78C, 8C/8T | 16 GiB (15.0 usable) | 512 GB Micron MTFDKCD512TFK | none |
+| `s-sigma` (.16) | Dell PowerEdge R730 | 2x Xeon E5-2698 v3, 32C/64T | 512 GiB (16x 32 GiB ECC, 503.7 usable) | 3.7 TB SPCC M.2 PCIe SSD (+ 7.4 G IDSDM) | Matrox G200eR2 |
+| `s-tau` (.17) | Dell PowerEdge R730 | 2x Xeon E5-2698 v3, 32C/64T | 512 GiB (16x 32 GiB ECC, 503.7 usable) | 2x 2 TB Samsung 980 PRO, mdraid0 (3.7 T) | Tesla P100 PCIe 16 GB |
+| `s-nodus` (.18) | Banana Pi BPI-R4 Pro, aarch64 | 4C/4T | 4 GiB (3.8 usable) | 954 GB NVMe | none |
+| `s-gamma` (.15) | VPS (KVM guest) | 1 vCPU Cascadelake | 1 GiB (845 MiB usable) | 100 GB virtio (2 G root + 96 G `/persist`) | none |
+
+The RAM column is what is physically installed (`dmidecode -t 17`); the figure
+in parentheses is `MemTotal`, which is always lower because firmware, the iGPU
+and CMA reserve memory before the kernel accounts for it. Do not size anything
+from `MemTotal` alone -- the two R730s hold 16x 32 GiB DIMMs each, and report
+503.7 GiB usable.
+
+`s-gamma` is a rented VPS rather than a machine in the rack. It runs the site
+gateway/router role and has no capacity to spare, so caches, builders and other
+stateful work do not belong on it.
+
+`s-tau`'s 3.7 T is a RAID0 of its two 2 TB disks: capacity without redundancy.
+`nixos/server/*/build_disko/` is the authority on how each host's disks are laid
+out; the table above describes the hardware, not the partitioning.
