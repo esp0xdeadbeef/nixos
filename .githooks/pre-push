@@ -177,6 +177,22 @@ def add_pattern(patterns: set[str], value: str, *, split_words: bool = False) ->
                 patterns.add(folded_word)
 
 
+
+# A domain is not the only way it leaks. A repository names its objects after
+# the domain's *label* ("<label>-web", "<label>-ingress"), and a pattern that
+# only matches the full domain never fires on that -- measured: a host object
+# called "<label>-web" passed the scan untouched because the label itself is
+# shorter than MIN_PATTERN_LENGTH and was never added on its own.
+DOMAIN_LABEL_MIN_LENGTH = 4
+
+
+def add_domain_pattern(patterns: set[str], domain: str) -> None:
+    add_pattern(patterns, domain)
+    for label in domain.split("."):
+        if len(label) >= DOMAIN_LABEL_MIN_LENGTH and label.casefold() not in IGNORED_VALUES:
+            patterns.add(label.casefold())
+
+
 def add_ip_candidate(secret_ips: set[ipaddress._BaseAddress], value: str) -> None:
     for match in IP_TOKEN_RE.finditer(value):
         token = match.group(0)
@@ -219,10 +235,10 @@ def denylist_from_plaintext(
         if IDENTITY_KEY_RE.search(key):
             add_pattern(patterns, value, split_words=True)
             for domain in DOMAIN_RE.findall(value):
-                add_pattern(patterns, domain)
+                add_domain_pattern(patterns, domain)
             for localpart, domain in EMAIL_RE.findall(value):
                 add_pattern(patterns, localpart)
-                add_pattern(patterns, domain)
+                add_domain_pattern(patterns, domain)
                 add_pattern(patterns, f"{localpart}@{domain}")
         if SECRET_KEY_RE.search(key):
             add_pattern(patterns, value)

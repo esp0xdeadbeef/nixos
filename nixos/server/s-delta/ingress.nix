@@ -31,7 +31,7 @@ in
         "100.64.0.17"
         "100.64.0.16"
       ];
-      example = [ "100.64.0.16:8080" ];
+      example = [ "100.64.0.21" ];
       description = ''
         Mesh `host:port` targets, tried in order. These are services on owned
         infrastructure, reached over `nebula.mesh` -- never a public address.
