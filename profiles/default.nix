@@ -29,6 +29,7 @@
     };
     containers = {
       firefox-vnc = import ./nixos/containers/firefox-vnc.nix;
+      k3s = import ./nixos/containers/k3s.nix;
       nixos-container = import ./nixos/containers/nixos-container;
     };
     editors = {
