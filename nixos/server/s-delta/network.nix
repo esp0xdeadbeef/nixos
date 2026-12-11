@@ -19,6 +19,14 @@
     forwardPorts = [
       { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "udp"; }
       { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "tcp"; }
+      # Mail transports belong to the cluster too: MX already points at the
+      # mail host today, but the edge must be able to carry 25/465/587/993 into
+      # the node the moment a mail workload exists there, otherwise "mail in
+      # the cluster" is unreachable no matter what runs in k8s.
+      { sourcePort = 25; destination = "100.64.0.21:25"; proto = "tcp"; }
+      { sourcePort = 465; destination = "100.64.0.21:465"; proto = "tcp"; }
+      { sourcePort = 587; destination = "100.64.0.21:587"; proto = "tcp"; }
+      { sourcePort = 993; destination = "100.64.0.21:993"; proto = "tcp"; }
     ];
   };
 
@@ -29,6 +37,10 @@
       80
       443
       53
+      25
+      465
+      587
+      993
     ];
     allowedUDPPorts = [ 53 ];
     filterForward = false;
@@ -41,6 +53,8 @@
     # query makes the reply return through this edge, where conntrack restores
     # the original destination.
     extraCommands = ''
+      iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993 -j MASQUERADE
       iptables -t nat -C POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE 2>/dev/null ||
         iptables -t nat -A POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE
       iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE 2>/dev/null ||
