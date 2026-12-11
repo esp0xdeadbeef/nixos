@@ -5,11 +5,13 @@
 # its identity. Keeping it a profile means the second node is a copy of a
 # `default.nix`, not a copy of the k3s wiring.
 #
-# Traefik and servicelb are disabled deliberately: ingress is ingress-nginx
-# (TLS terminates here, see cert-manager) and a LoadBalancer implementation that
-# says "yes" while nothing routes to it is worse than one that says "no".
+# servicelb is disabled deliberately: a LoadBalancer implementation that says
+# "yes" while nothing routes to it is worse than one that says "no". Traefik is
+# kept -- it is k3s's own ingress, maintained with k3s, and it is the thing the
+# public L4 forwarder in front of this node dials.
 { config
 , lib
+, pkgs
 , ...
 }:
 let
@@ -45,20 +47,13 @@ in
 
     ingress = {
       enable = lib.mkEnableOption ''
-        ingress-nginx, declared as a k3s-managed Helm chart
+        the cluster ingress on the node's :80/:443
 
-        The chart is applied by k3s itself (`autoDeployCharts`) so the controller
-        is part of the host's configuration: a reboot re-creates it, and nobody
-        has to remember that a `kubectl apply` once happened. `hostNetwork` is on
-        purpose -- this cluster is one node and the ingress must own the node's
-        :80/:443, which is exactly what the L4 forwarder in front of it dials.
+        On the server only: Traefik runs as a DaemonSet with hostPort 80/443 (see
+        the HelmChartConfig below), so the address the public forwarder dials is
+        the node's mesh address and nothing has to be port-forwarded inside the
+        cluster.
       '';
-
-      chartVersion = lib.mkOption {
-        type = lib.types.str;
-        default = "4.12.1";
-        description = "ingress-nginx chart version (the app version is pinned inside the chart).";
-      };
     };
 
     tlsSans = lib.mkOption {
@@ -78,44 +73,43 @@ in
       }
     ];
 
-    services.k3s = {
-      enable = true;
-      inherit (cfg) role;
-      extraFlags = [
-        "--disable=traefik"
-        "--disable=servicelb"
-      ] ++ map (san: "--tls-san=${san}") cfg.tlsSans;
+    services.k3s =
+      {
+        enable = true;
+        inherit (cfg) role;
+        extraFlags = [
+          "--disable=servicelb"
+        ] ++ map (san: "--tls-san=${san}") cfg.tlsSans;
 
-      autoDeployCharts = lib.mkIf cfg.ingress.enable {
-        ingress-nginx = {
-          name = "ingress-nginx";
-          repo = "https://kubernetes.github.io/ingress-nginx";
-          version = cfg.ingress.chartVersion;
-          hash = "sha256-WfZke4wKoSJnci+greFnE/sLFqGvkyInryBl/dGn87w=";
-          targetNamespace = "ingress-nginx";
-          createNamespace = true;
-          values = {
-            controller = {
-              hostNetwork = true;
-              dnsPolicy = "ClusterFirstWithHostNet";
-              kind = "DaemonSet";
-              service.enabled = false;
-              # One node: no point asking for two replicas with anti-affinity.
-              replicaCount = 1;
-              admissionWebhooks.enabled = true;
+        # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is
+        # being retired by the Kubernetes project, so this deliberately does not
+        # declare it. servicelb stays disabled: Traefik is a DaemonSet with
+        # hostPort 80/443, which is what the public L4 forwarder dials.
+        manifests = lib.mkIf (cfg.role == "server" && cfg.ingress.enable) {
+          traefik-config = {
+            source = (pkgs.formats.yaml { }).generate "traefik-config.yaml" {
+              apiVersion = "helm.cattle.io/v1";
+              kind = "HelmChartConfig";
+              metadata = {
+                name = "traefik";
+                namespace = "kube-system";
+              };
+              spec.valuesContent = builtins.toJSON {
+                deployment.kind = "DaemonSet";
+                ports.web.hostPort = 80;
+                ports.websecure.hostPort = 443;
+                affinity = { };
+              };
             };
           };
         };
+      }
+      // lib.optionalAttrs (cfg.role == "agent" && cfg.serverAddr != null) {
+        inherit (cfg) serverAddr;
+      }
+      // lib.optionalAttrs (cfg.tokenFile != null) {
+        inherit (cfg) tokenFile;
       };
-    }
-    # Only an agent has a server to dial and a token to present; k3s rejects
-    # serverAddr/tokenFile outright on the server role.
-    // lib.optionalAttrs (cfg.role == "agent" && cfg.serverAddr != null) {
-      inherit (cfg) serverAddr;
-    }
-    // lib.optionalAttrs (cfg.tokenFile != null) {
-      inherit (cfg) tokenFile;
-    };
 
     networking.firewall = {
       allowedTCPPorts = [
