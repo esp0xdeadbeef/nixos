@@ -51,8 +51,7 @@ in
     # cluster a certificate, rather than crash-looping the unit.
     settings.ssl = "no";
     settings.disable_plaintext_auth = "no";
-    settings.protocols.imap = true;
-    settings.protocols.pop3 = false;
+    settings.protocols = "imap";
   };
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 993 ];
