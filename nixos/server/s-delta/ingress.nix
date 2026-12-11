@@ -148,6 +148,9 @@ in
             add_header X-Cache $upstream_cache_status always;
             proxy_cache site;
             proxy_cache_valid 200 10s;
+            # Without $host the cache returns one host's page for another:
+            # measured a wildcard request answered with the admin page.
+            proxy_cache_key "$scheme$host$request_uri";
           '';
         };
       };
