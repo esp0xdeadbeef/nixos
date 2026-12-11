@@ -2806,11 +2806,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1796988284,
-        "narHash": "sha256-a8zUt+eAgVruO62+zty0nuKFoVVWJ2lQbJt19y5i4hA=",
+        "lastModified": 1796988655,
+        "narHash": "sha256-BgJcbSpBj3JlTZXnLpiA0dbMrizp8KsFBNtyY4t1dfg=",
         "owner": "esp0xdeadbeef",
         "repo": "network-labs",
-        "rev": "2cf03c6013fa6e03aeae743f19f322f452b14a06",
+        "rev": "dfd03869b88948ad766eee13f8fefa16851652b6",
         "type": "github"
       },
       "original": {
