@@ -31,6 +31,7 @@
   local.k3s = {
     enable = true;
     role = "server";
+    ingress.enable = true;
     # The API is dialled over the mesh; this is the address agents join with.
     tlsSans = [ "100.64.0.21" ];
   };
