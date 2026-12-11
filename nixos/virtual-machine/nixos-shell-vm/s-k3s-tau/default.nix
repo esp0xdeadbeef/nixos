@@ -15,6 +15,7 @@
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.network.nebula-mesh
     profiles.nixos.containers.k3s
+    ./web.nix
   ];
 
   sops.secrets = lib.genAttrs [
