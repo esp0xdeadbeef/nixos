@@ -54,11 +54,19 @@ in
   config = lib.mkIf cfg.enable {
     services.k3s = {
       enable = true;
-      inherit (cfg) role serverAddr tokenFile;
+      inherit (cfg) role;
       extraFlags = [
         "--disable=traefik"
         "--disable=servicelb"
       ] ++ map (san: "--tls-san=${san}") cfg.tlsSans;
+    }
+    # Only an agent has a server to dial and a token to present; k3s rejects
+    # serverAddr/tokenFile outright on the server role.
+    // lib.optionalAttrs (cfg.role == "agent") {
+      inherit (cfg) serverAddr;
+    }
+    // lib.optionalAttrs (cfg.tokenFile != null) {
+      inherit (cfg) tokenFile;
     };
 
     networking.firewall = {

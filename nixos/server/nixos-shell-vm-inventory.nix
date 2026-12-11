@@ -213,6 +213,18 @@ let
       description = "Infra VM (nixos-shell)";
     }
     {
+      name = "s-k3s-tau";
+      description = "k3s control plane VM (nixos-shell)";
+      storageSize = "20G";
+      stopGraceSeconds = 30;
+    }
+    {
+      name = "s-k3s-sigma";
+      description = "k3s agent VM (nixos-shell)";
+      storageSize = "20G";
+      stopGraceSeconds = 30;
+    }
+    {
       name = "s-nebula";
       description = "Nebula VM (nixos-shell)";
     }
