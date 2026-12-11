@@ -17,6 +17,7 @@
     profiles.nixos.containers.k3s
     ./web.nix
     ./acme-dns.nix
+    ./pages.nix
   ];
 
   sops.secrets = lib.genAttrs [
