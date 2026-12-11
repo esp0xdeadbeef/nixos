@@ -4624,11 +4624,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796804914,
-        "narHash": "sha256-7BYvqt6bQmXPuhXP2KAlBgzvpsVeItpv4me/PD6KJmI=",
+        "lastModified": 1796986603,
+        "narHash": "sha256-gxCx+EWEMPaDah6/mieF9jk6c8EUcvPol8HsVUxduEU=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "2c9020d00112b9fc9a729b0075b7cd6a9da0811b",
+        "rev": "5f5e3b01b40b5c0c98070ff6e8f0362173e42d57",
         "type": "github"
       },
       "original": {

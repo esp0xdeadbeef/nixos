@@ -30,6 +30,10 @@ keys:
   - &s-router-access age1e5jk0alk58pksmvqtvfkhwv8prlyd748m8jn7aq5jp88yjfwl9zqx0yn6l
   - &s-router-test age1ry9jff7wmz6aenhhvna4qk280jtnruhhffzwyd6uwa2dljy0p5wqajh9p9
   - &s-router-nixos age1uzapfs5d9x0vt7qpfq9tyqwg8c9yquc745p8qhxulhew30yshcds4n64km
+  # The live s-router-nixos VM's two SOPS identities: the persistent keyFile
+  # and the persistent root SSH key. Both are stable across VM reimages.
+  - &s-router-nixos-live-hat age15flvqymk7rzq7wfcuy2gkmx2kgy958xwzeekeddvl5stnv2vl5fs6l23w5
+  - &s-router-nixos-runtime age1hv6xks8nsj42un0damuxmm2k9j59ypaffuasqudh82ue57z4ksssq7repx
   - &s-agents-r age1hclj2nd6nakml6jc5l2fmnl7yye9m7at2v7fvfjzktpw9j6f2apqlgnn2l
   - &s-agents-u age1d9eldxdnv8mqr2hh36etd747ncdkqlpa2833pmu8c84vxnvxav7sdvezm2
   - &l-envil-llm-jail age1my0wzset83fpqn8aac7kd4zcdjjmeapxnqy6r9qg36jhe7t8x43qdf7frg
@@ -577,6 +581,8 @@ creation_rules:
           - *l-esp-deadbeef
           - *s-router-test
           - *s-router-nixos
+          - *s-router-nixos-live-hat
+          - *s-router-nixos-runtime
   - path_regex: '^(secrets/)*s-router-clab.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
