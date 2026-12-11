@@ -59,3 +59,55 @@ breaking it:
   never `NS`) move, so a failed experiment is a record flip back.
 - **The OS install.** `nixos-anywhere --flake .#<host> root@<address>` wipes the
   box; run it once the host config and its secrets exist.
+
+# Installing when kexec cannot fit
+
+`nixos-anywhere` normally kexecs a NixOS installer. That image's initrd is a
+single **423 MB contiguous** segment, and a 1 GiB cloud VM cannot place it: the
+running kernel ends at ~0x1d4d89bf, RAM tops out near 951 MiB, and once the
+provider image's userspace is up the buddy allocator's largest block is order 10
+(~4 MiB). The load syscall then fails with `Invalid argument`, and
+`kexec_file_load` is not available on these kernels at all.
+
+What does work on such a box (verified on `s-delta`, 1 vCPU / 1 GB / 20 GB):
+
+1. **Boot the provider rescue system** (Hetzner: Rescue → "Enable rescue &
+   power cycle", with the operator key selected). It runs from RAM, so the
+   target disk is unused and `/dev/sda` is free.
+2. **Install Nix in the rescue system**: `apt-get install -y nix-bin`.
+3. **Run only the disko phase**, so the layout comes from the flake and not from
+   hand-written `parted`:
+   ```
+   nixos-anywhere --flake path:/home/deadbeef/github/nixos#s-delta \
+     --phases disko root@<ip>
+   ```
+4. **Move the store onto the disk it just made.** The rescue root is a ~476 MB
+   overlay; anything nix writes to `/nix` there fills it (`No space left on
+   device` copying even `disko`). After disko has mounted the new layout at
+   `/mnt`:
+   ```
+   mount --bind /mnt/nix /nix        # store now has the full disk
+   mkdir -p /mnt/tmp && chmod 1777 /mnt/tmp
+   echo TMPDIR=/mnt/tmp >> /etc/environment   # keep temp off the overlay
+   ```
+5. **Install** (the Debian `nix` has no `nixos-install`; take it from nixpkgs):
+   ```
+   nix shell nixpkgs#nixos-install-tools -c nixos-install \
+     --no-root-passwd --root /mnt --system <toplevel-from-the-flake>
+   ```
+6. **Reboot.** GRUB is installed on `/dev/sda` by `nixos-install`, and the rescue
+   system is one-shot: the next boot is the installed NixOS.
+
+Notes that cost real time, worth not rediscovering:
+
+- `nixos-anywhere` copies the closure to the target's `/nix`. Without step 4 that
+  is RAM, and it fails part-way through with `No space left on device` — the log
+  looks like a network problem and is not one.
+- The stock kexec `run` script injects the installer's keys by appending a cpio
+  with `ssh/authorized_keys` taken from the host's `/root/.ssh`. A hand-rolled
+  kexec that skips that step gives a booted installer that answers `Permission
+  denied (publickey)` — put the key in `/root/.ssh/authorized_keys` *before*
+  kexecing.
+- `hcloud`/console rescue: the rescue root password only appears in the console
+  HTML while the enable dialog is up; the SSH key selected in that dialog is the
+  thing to rely on.
