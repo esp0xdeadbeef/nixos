@@ -7,6 +7,7 @@
     nmap
     nftables
     dig
+    tshark
   ];
 
 }
