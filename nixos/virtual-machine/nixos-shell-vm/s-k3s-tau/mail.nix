@@ -46,6 +46,11 @@ in
 
   services.dovecot2 = {
     enable = true;
+    # No certificate exists on this node yet, and dovecot refuses to start
+    # without one: run IMAP plain on the mesh until the issuer can hand the
+    # cluster a certificate, rather than crash-looping the unit.
+    settings.ssl = "no";
+    settings.disable_plaintext_auth = "no";
     settings.protocols.imap = true;
     settings.protocols.pop3 = false;
   };

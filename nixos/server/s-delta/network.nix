@@ -27,6 +27,9 @@
       { sourcePort = 465; destination = "100.64.0.21:465"; proto = "tcp"; }
       { sourcePort = 587; destination = "100.64.0.21:587"; proto = "tcp"; }
       { sourcePort = 993; destination = "100.64.0.21:993"; proto = "tcp"; }
+      # IMAP without TLS while the cluster has no certificate of its own; 993
+      # stays wired so switching it on is a server-side change only.
+      { sourcePort = 143; destination = "100.64.0.21:143"; proto = "tcp"; }
     ];
   };
 
@@ -41,6 +44,7 @@
       465
       587
       993
+      143
     ];
     allowedUDPPorts = [ 53 ];
     filterForward = false;
@@ -53,8 +57,8 @@
     # query makes the reply return through this edge, where conntrack restores
     # the original destination.
     extraCommands = ''
-      iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993 -j MASQUERADE 2>/dev/null ||
-        iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993 -j MASQUERADE
+      iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE
       iptables -t nat -C POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE 2>/dev/null ||
         iptables -t nat -A POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE
       iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE 2>/dev/null ||
