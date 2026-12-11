@@ -90,7 +90,6 @@ in
         ingress-nginx = {
           name = "ingress-nginx";
           repo = "https://kubernetes.github.io/ingress-nginx";
-          chart = "ingress-nginx";
           version = cfg.ingress.chartVersion;
           hash = "sha256-1g7klz8zsr90mwkj54xgl4b0pyqkczhsv81gf9kj588aiixn9xjr";
           targetNamespace = "ingress-nginx";
