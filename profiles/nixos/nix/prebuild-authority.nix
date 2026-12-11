@@ -220,6 +220,13 @@ in
 
         # Copy from a peer that already has it; only build when none does.
         #
+        # Copy the OUTPUT, never `$drv^*`: a peer that has only the
+        # derivation (and its input closure) makes `nix copy "$drv^*"`
+        # succeed without the realised output. The old form therefore
+        # reported "copied" and skipped the build, so a run could finish
+        # with every host still missing its toplevel. Copying `$out` fails
+        # unless the peer really has the realised closure.
+        #
         # `--no-check-sigs` because a peer's own build outputs are unsigned: only
         # s-sigma carries a `cacheSigningKeyFile`, so nothing s-tau builds has a
         # signature to verify, and `require-sigs` would reject the copy. The peer
@@ -231,22 +238,38 @@ in
         # The durable fix is a builder-cache signing key for s-tau (like
         # s-sigma's, in SOPS) trusted by both hosts, after which this flag can go.
         realise() {
+          local drv="$1" out="$2"
+
+          # A previous run may already have realised it locally; the cache
+          # being up to date is not a reason to recopy it from a peer.
+          if [ -e "$out" ]; then
+            echo "fleet-prebuild: already present"
+            return 0
+          fi
+
           for peer in ${lib.escapeShellArgs cfg.copyPeers}; do
-            if ${pkgs.nix}/bin/nix copy --no-check-sigs --from "$peer" "$1^*" 2>/dev/null; then
+            if ${pkgs.nix}/bin/nix copy --no-check-sigs --from "$peer" "$out" 2>/dev/null \
+              && [ -e "$out" ]; then
               echo "fleet-prebuild: copied from $peer"
               return 0
             fi
           done
-          ${pkgs.nix}/bin/nix build --keep-going --no-link "$1"
+          # `$drv^*` is load-bearing: `nix build "$drv"` treats the .drv as an
+          # ordinary store path, which already exists, and exits 0 without
+          # realising its outputs. The `^*` selects the derivation's outputs.
+          ${pkgs.nix}/bin/nix build --keep-going --no-link "$drv^*"
         }
 
         built=0
         failed=""
         for host in $hosts; do
-          if drv="$(${pkgs.nix}/bin/nix eval --raw \
-              "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel.drvPath" 2>/dev/null)"; then
+          if toplevel="$(${pkgs.nix}/bin/nix eval --json \
+              "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel" \
+              --apply 'p: { drv = p.drvPath; out = p.outPath; }' 2>/dev/null)"; then
+            drv="$(printf '%s' "$toplevel" | ${pkgs.jq}/bin/jq -r .drv)"
+            out="$(printf '%s' "$toplevel" | ${pkgs.jq}/bin/jq -r .out)"
             echo "fleet-prebuild: warming $host"
-            if realise "$drv"; then
+            if realise "$drv" "$out"; then
               built=$((built + 1))
             else
               failed="$failed $host"
