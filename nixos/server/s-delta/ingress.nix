@@ -1,0 +1,131 @@
+# The public ingress: nginx here, services on owned hardware.
+#
+# This host is the only machine with a public address. It terminates the
+# connection and forwards to a mesh target, so the thing that scales with
+# traffic is a stateless proxy (certs + a vhost) rather than a machine that also
+# has to hold state.
+#
+# Two properties are deliberate:
+#
+#  * **Catch-all vhost.** `server_name _` means the ingress needs no domain
+#    names to boot. Which host it serves is decided by the `Host` header, which
+#    is forwarded to the upstream unchanged -- and concrete domains are a SOPS
+#    value in this repo, not a `.nix` literal (see domain-onboarding.md).
+#  * **Failure moves to the next upstream.** `max_fails`/`fail_timeout` plus
+#    `proxy_next_upstream` is what makes "whichever node is on" true: the
+#    ingress does not need to know which R730 is awake today.
+{ config
+, lib
+, ...
+}:
+let
+  cfg = config.local.ingress;
+in
+{
+  options.local.ingress = {
+    enable = lib.mkEnableOption "the public ingress (nginx -> nebula upstreams)";
+
+    upstreams = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [
+        "100.64.0.16:8080"
+        "100.64.0.17:8080"
+      ];
+      example = [ "100.64.0.16:8080" ];
+      description = ''
+        Mesh `host:port` targets, tried in order. These are services on owned
+        infrastructure, reached over `nebula.mesh` -- never a public address.
+
+        A target that answers on its own port (not 80/443) keeps the ingress
+        free of assumptions about how the service is deployed.
+      '';
+    };
+
+    backupUpstreams = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "100.64.0.13:8080" ];
+      description = ''
+        Targets used only while every primary is failing, in declaration order.
+        This is where a laptop belongs: `l-envil` can serve the site when both
+        R730s are off, and is never preferred over them.
+      '';
+    };
+
+    tls = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Also listen on 443 with an existing certificate. Left off until the
+          domain list is in SOPS: `security.acme` wants its names at build time,
+          and this repo keeps concrete domains out of `.nix` files.
+        '';
+      };
+
+      certificate = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/acme/ingress/fullchain.pem";
+        description = "Full chain path, produced by whatever ACME client owns the domain list.";
+      };
+
+      certificateKey = lib.mkOption {
+        type = lib.types.str;
+        default = "/var/lib/acme/ingress/key.pem";
+        description = "Private key path for `tls.certificate`.";
+      };
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    services.nginx = {
+      enable = true;
+      recommendedProxySettings = true;
+      recommendedTlsSettings = true;
+      recommendedOptimisation = true;
+
+      # Declared once so a vhost and a future per-host vhost cannot drift.
+      upstreams.mesh.servers = lib.listToAttrs (
+        lib.imap0
+          (
+            index: target:
+              lib.nameValuePair target {
+                # Every primary is equal; the backups are only consulted when the
+                # primaries are marked down.
+                backup = index >= lib.length cfg.upstreams;
+              }
+          )
+          (cfg.upstreams ++ cfg.backupUpstreams)
+      );
+
+      virtualHosts."_ingress" = {
+        default = true;
+        serverName = "_";
+
+        addSSL = cfg.tls.enable;
+        sslCertificate = lib.mkIf cfg.tls.enable cfg.tls.certificate;
+        sslCertificateKey = lib.mkIf cfg.tls.enable cfg.tls.certificateKey;
+
+        locations."= /healthz" = {
+          # Proves the ingress itself, independently of any backend.
+          return = "200 'ok\n'";
+          extraConfig = ''
+            default_type text/plain;
+            add_header Cache-Control "no-store" always;
+          '';
+        };
+
+        locations."/" = {
+          proxyPass = "http://mesh";
+          proxyWebsockets = true;
+          extraConfig = ''
+            # Retry the next upstream on a connect failure or a 502/504, so a
+            # rebooting R730 costs a retry instead of a broken page.
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 3;
+            proxy_connect_timeout 3s;
+          '';
+        };
+      };
+    };
+  };
+}

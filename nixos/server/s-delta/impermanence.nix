@@ -1,0 +1,17 @@
+{ profiles, ... }:
+
+{
+  imports = [
+    profiles.nixos.impermanence.minimal
+  ];
+
+  # s-gamma's list (dkim, dovecot, knot, postfix, rspamd, vmail) is state for
+  # services this host does not run. Only the ACME cache survives a reboot --
+  # everything else here is rebuilt from the flake.
+  profiles.impermanence.minimal = {
+    enable = true;
+    extraSystemDirectories = [
+      "/var/lib/acme"
+    ];
+  };
+}
