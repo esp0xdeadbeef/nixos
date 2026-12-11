@@ -905,6 +905,25 @@ in
       + mesonBuildTools;
   });
 
+  # lua-language-server's build scripts invoke bare `gcc`, which the cross
+  # stdenv does not provide (only the prefixed name):
+  #   sh: line 1: gcc: command not found
+  lua-language-server = prev.lua-language-server.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    preBuild =
+      (old.preBuild or "")
+      + ''
+        mkdir -p "$TMPDIR/cc"
+        for t in gcc g++ cc c++ ar ld; do
+          ln -sf ${prev.stdenv.cc}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/cc/$t" 2>/dev/null || true
+        done
+        export PATH="$TMPDIR/cc:$PATH"
+      '';
+    # The build compiles fine; it then *runs* its lua test suite, which needs the
+    # freshly built aarch64 binaries:
+    #   Run test: 3rd/bee.lua/test/test.lua
+    checkPhase = "true";
+  });
+
   texlive =
     if prev.stdenv.buildPlatform == prev.stdenv.hostPlatform then
       prev.texlive
