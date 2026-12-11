@@ -52,6 +52,14 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # An agent without a server to dial is a configuration error, not a default.
+    assertions = [
+      {
+        assertion = cfg.role != "agent" || cfg.serverAddr != null;
+        message = "local.k3s: role = \"agent\" needs serverAddr (the control plane's nebula address).";
+      }
+    ];
+
     services.k3s = {
       enable = true;
       inherit (cfg) role;
@@ -62,7 +70,7 @@ in
     }
     # Only an agent has a server to dial and a token to present; k3s rejects
     # serverAddr/tokenFile outright on the server role.
-    // lib.optionalAttrs (cfg.role == "agent") {
+    // lib.optionalAttrs (cfg.role == "agent" && cfg.serverAddr != null) {
       inherit (cfg) serverAddr;
     }
     // lib.optionalAttrs (cfg.tokenFile != null) {

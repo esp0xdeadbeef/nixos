@@ -19,6 +19,7 @@ in
   local.k3s = {
     enable = true;
     role = "agent";
+    serverAddr = "https://100.64.0.21:6443";
   };
 
 
