@@ -153,11 +153,13 @@ useful when mail itself runs in the cluster.
 
 ## Wildcard subdomains
 
-`*` is an `A` record pointing at this host, so any subdomain reaches the
-catch-all vhost and is proxied to the cluster ingress:
+`*` is a **CNAME** to the apex, so the public address is written down exactly
+once (the apex `A`/`AAAA`); every other name -- wildcard, `www`, `imap` -- is a
+pointer. Any subdomain therefore reaches the catch-all vhost and is proxied to
+the cluster ingress:
 
 ```
-dig +short probe-uuid-1.<domain> @1.1.1.1   -> this host's address
+dig +short probe-uuid-2.<domain> @1.1.1.1   -> CNAME to the apex -> this host's address
 curl -H 'Host: probe-uuid-1.<domain>' http://<host>/  -> 404 (Traefik: reached, no route)
 curl https://<domain>/                      -> 200 (the apex workload)
 ```
