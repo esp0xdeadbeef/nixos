@@ -15,6 +15,8 @@ let
   render = pkgs.writeShellApplication {
     name = "render-cluster-pages";
     runtimeInputs = [ pkgs.coreutils pkgs.gnugrep ];
+    # The heredocs are deliberately quoted: they contain YAML, not shell.
+    excludeShellChecks = [ "SC2016" ];
     text = ''
             set -euo pipefail
             domains=$(tr -s ' \n' '\n' < ${lib.escapeShellArg secretPath} | grep -v '^$' || true)
