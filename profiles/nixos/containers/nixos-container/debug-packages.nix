@@ -10,6 +10,7 @@
     iproute2
     tcpdump
     tmux
+    tshark
     kea
     dhcpcd
     networkmanager
