@@ -43,11 +43,12 @@ in
 
     backupUpstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "100.64.0.13" ];
+      default = [ ];
       description = ''
         Targets used only while every primary is failing, in declaration order.
-        This is where a laptop belongs: `l-envil` can serve the site when both
-        R730s are off, and is never preferred over them.
+        Empty by default: the ingress targets the cluster nodes only. A laptop
+        is not a fallback for a public site -- it is off, on a different network,
+        and its state is not the cluster's state.
       '';
     };
 
