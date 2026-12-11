@@ -16,6 +16,7 @@
     profiles.nixos.network.nebula-mesh
     profiles.nixos.containers.k3s
     ./web.nix
+    ./acme-dns.nix
   ];
 
   sops.secrets = lib.genAttrs [

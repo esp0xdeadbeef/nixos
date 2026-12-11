@@ -8,15 +8,43 @@
 {
   networking.useDHCP = lib.mkDefault true;
 
+  # DNS-01 has to be answerable by the cluster, not by the registrar's panel:
+  # Let's Encrypt queries `_acme-challenge.<domain>` at whatever NS the zone
+  # delegates to, so the public :53 on this edge is forwarded into the k3s node
+  # where the authoritative zone actually lives. 53 -> 5353 because the node
+  # already binds 53 for its own cluster DNS.
+  networking.nat = {
+    enable = true;
+    externalInterface = "enp1s0";
+    forwardPorts = [
+      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "udp"; }
+      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "tcp"; }
+    ];
+  };
+
   networking.firewall = {
     enable = true;
     allowedTCPPorts = [
       22
       80
       443
+      53
     ];
+    allowedUDPPorts = [ 53 ];
+    filterForward = false;
     # The mesh is not a trusted zone: every upstream is a specific 100.64.0.x
     # address, so opening the port to the world buys nothing.
     checkReversePath = lib.mkForce false;
+
+    # The DNAT target lives on the mesh, so replies from the cluster would leave
+    # from s-tau and never come back to the client. Masquerading the forwarded
+    # query makes the reply return through this edge, where conntrack restores
+    # the original destination.
+    extraCommands = ''
+      iptables -t nat -C POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE
+      iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE
+    '';
   };
 }
