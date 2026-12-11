@@ -249,3 +249,38 @@ overridden by attribute name -- every attempt aborted evaluation there:
 So this needs a seam other than an attribute override (patching the texlive
 source or overriding `texlive.bin`, which is reached through the same splice).
 
+## BLOCKED: build machine offline
+
+The cross build has to run on s-tau (100.64.0.17). At the time of writing that
+machine and s-sigma (100.64.0.16) are unreachable:
+
+```
+100.64.0.13  ssh: connect to host 100.64.0.13 port 22: Connection timed out
+100.64.0.14  ssh: connect to host 100.64.0.14 port 22: Connection timed out
+100.64.0.16  ssh: connect to host 100.64.0.16 port 22: Connection timed out
+100.64.0.17  ssh: connect to host 100.64.0.17 port 22: Connection timed out
+100.64.0.18  s-nodus  (reachable)
+```
+
+This is not a routing fault on the building side: `nebula-mesh.service` is
+active, `nebula.mesh` is UP at 100.64.0.10, and `ping -c 2 100.64.0.18` returns
+2/2 packets at ~2 ms. s-nodus, reached over the same mesh, also cannot reach
+.16 or .17, so those hosts are down.
+
+Roughly 25 minutes of polling produced no recovery. Nothing in this repository
+can bring them back.
+
+### Resuming
+
+Once s-tau answers, re-run:
+
+```
+nixos-rebuild boot --flake path:/home/deadbeef/github/nixos#l-portal-unstable-cross-x86_64 \
+  --target-host deadbeef@100.64.0.14 --sudo --show-trace
+```
+
+and continue with whichever package fails next. The kernel already
+cross-compiles, and every fix above was verified individually with
+`nix-store --realise` -- note that `nix build <drvpath>` only prints the path and
+does not build, which is what made several earlier conclusions wrong.
+
