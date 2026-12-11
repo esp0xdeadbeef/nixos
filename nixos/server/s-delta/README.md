@@ -150,3 +150,25 @@ from 1.1.1.1 and from the authoritative nameservers, and an SMTP probe to
 
 The VPS still runs no MTA: forwarding 25/465/587/993 from here only becomes
 useful when mail itself runs in the cluster.
+
+## Wildcard subdomains
+
+`*` is an `A` record pointing at this host, so any subdomain reaches the
+catch-all vhost and is proxied to the cluster ingress:
+
+```
+dig +short probe-uuid-1.<domain> @1.1.1.1   -> this host's address
+curl -H 'Host: probe-uuid-1.<domain>' http://<host>/  -> 404 (Traefik: reached, no route)
+curl https://<domain>/                      -> 200 (the apex workload)
+```
+
+HTTPS for arbitrary subdomains needs a **wildcard certificate**, which is
+DNS-01 only — and the apex is served by the registrar's nameservers, so there is
+no API to write `_acme-challenge` through. Two ways out, both deliberate:
+
+1. delegate a subdomain (`NS k3s.<domain>` -> own knot) and have cert-manager
+   solve DNS-01 over RFC2136, or
+2. use a registrar API token.
+
+Until one exists, an unknown subdomain answers on HTTP and gets the default
+certificate on HTTPS.
