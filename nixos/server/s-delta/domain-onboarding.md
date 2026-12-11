@@ -107,6 +107,11 @@ database may update before the TLD zone publishes the NS/DS records.
 ```bash
 # The zone's authority is whatever its NS set says -- never a hardcoded
 # resolver name, which would silently rot when a zone moves.
+authority=$(dig +short NS NAME | head -1)
+dig @"$authority" NAME A +short
+dig @"$authority" NAME AAAA +short
+dig @"$authority" NAME MX +short
+dig @"$authority" _25._tcp.NAME TLSA +short
 dig NAME NS +short
 dig NAME DS +short
 delv NAME A
