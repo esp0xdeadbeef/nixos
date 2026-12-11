@@ -65,6 +65,14 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # containerd refuses to create a pod sandbox without /etc/hosts ("failed to
+    # generate sandbox hosts file"), and this guest profile does not get one:
+    # every pod then sits in ContainerCreating forever.
+    environment.etc."hosts".text = ''
+      127.0.0.1 localhost
+      ::1 localhost
+    '';
+
     # An agent without a server to dial is a configuration error, not a default.
     assertions = [
       {
