@@ -25,8 +25,6 @@ in
 
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
-    ./overwrites.nix
-    ./container-settings.nix
     profiles.nixos.containers.k3s
   ];
 }
