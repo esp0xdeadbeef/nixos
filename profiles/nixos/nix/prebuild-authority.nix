@@ -226,7 +226,7 @@ in
         # is still authenticated -- ssh-ng over the overlay with a host-specific
         # key that this host authorises -- so this accepts content from a trusted
         # machine, not unsigned content in general. What CLIENTS trust is
-        # unaffected: nix-serve signs the narinfo with `s-cache-1` when it serves.
+        # unaffected: harmonia signs the narinfo with `s-cache-1` when it serves.
         #
         # The durable fix is a builder-cache signing key for s-tau (like
         # s-sigma's, in SOPS) trusted by both hosts, after which this flag can go.

@@ -18,6 +18,14 @@
 #     nix-serve on a unix socket and bridged it with `socat`, because VMs could
 #     not reach the host's port. A host on nebula has a routable address within
 #     the mesh, so clients need nothing but that address.
+#
+# The server is harmonia, not nix-serve: nix-serve is an unmaintained Perl app
+# that needs Nix's Perl bindings, which Nix 2.35 removed. nixpkgs builds
+# `nix-serve` with `nix.libs.nix-perl-bindings or null`, so when the bindings
+# disappeared it silently produced a package whose Starman master listens but
+# whose every worker dies on `Can't locate Nix/Config.pm` -- clients connect and
+# then never receive a byte. harmonia is the maintained replacement and signs
+# through the same key file.
 { config
 , lib
 , ...
@@ -34,7 +42,7 @@ in
       default = null;
       example = "100.64.0.16";
       description = ''
-        Address nix-serve listens on. Set it to the host's nebula address so
+        Address harmonia listens on. Set it to the host's nebula address so
         only mesh members can reach the cache; null would listen on every
         interface, which puts an unsigned-by-anyone HTTP cache on the LAN.
       '';
@@ -43,7 +51,7 @@ in
     port = lib.mkOption {
       type = lib.types.port;
       default = 5000;
-      description = "Port nix-serve listens on.";
+      description = "Port harmonia listens on.";
     };
 
     secretKeyFile = lib.mkOption {
@@ -69,7 +77,7 @@ in
         assertion = cfg.bindAddress != null;
         message = ''
           local.nix.cacheServer.enable is true but bindAddress is null. Binding
-          nix-serve to every interface exposes the cache to whatever network the
+          harmonia to every interface exposes the cache to whatever network the
           host is on; set the nebula address explicitly.
         '';
       }
@@ -77,23 +85,40 @@ in
         assertion = cfg.secretKeyFile != null;
         message = ''
           local.nix.cacheServer.enable is true but no secretKeyFile is set.
-          nix-serve would serve paths without signatures, and every client keeps
+          harmonia would serve paths without signatures, and every client keeps
           `require-sigs` on, so each fetched path would be rejected -- a cache
           that looks healthy and substitutes nothing.
         '';
       }
     ];
 
-    services.nix-serve = {
+    services.harmonia.cache = {
       enable = true;
-      inherit (cfg) port secretKeyFile;
-      bindAddress = cfg.bindAddress;
-      openFirewall = cfg.openFirewall;
+      signKeyPaths = lib.optional (cfg.secretKeyFile != null) cfg.secretKeyFile;
+      settings = {
+        bind = "${cfg.bindAddress}:${toString cfg.port}";
+        # Four workers is enough for a fleet of this size; the upstream default
+        # in the NixOS module is the same value, repeated here so the cache's
+        # concurrency is part of this profile rather than a module default.
+        workers = 4;
+      };
     };
 
-    # nix-serve signs what it serves from the store; the key must be readable by
-    # the service and by nothing else. sops-nix writes it 0400 root-owned, which
-    # is why the service runs as root rather than a dedicated user.
+    # harmonia is socket-activated. The listening address is the nebula address,
+    # which does not exist until nebula-mesh has configured its tun device, and
+    # sockets.target is reached long before that. IP_FREEBIND lets the socket be
+    # created before the address appears; without it the bind fails at boot and
+    # a socket unit, unlike a Restart=always service, never retries.
+    systemd.sockets.harmonia = {
+      after = [ "nebula-mesh.service" ];
+      socketConfig.FreeBind = true;
+    };
+
+    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
+
+    # harmonia signs what it serves itself. This separate setting is for paths
+    # the Nix daemon realises on this host: they must carry the same signature
+    # when other hosts copy them directly from the builder.
     nix.settings.secret-key-files = lib.mkIf (cfg.secretKeyFile != null) [ cfg.secretKeyFile ];
   };
 }

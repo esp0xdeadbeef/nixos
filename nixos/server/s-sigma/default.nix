@@ -78,7 +78,7 @@ in
   #
   # `improvement.md` ("Multi-site build coordination") requires exactly one
   # authority: two independent timers enumerate the same closure and start the
-  # same derivations concurrently, and nothing in nix-serve offers a claim or
+  # same derivations concurrently, and nothing in harmonia offers a claim or
   # lock, so duplicate work is the default rather than the exception. s-sigma is
   # the authority because it is the host that already realises the aarch64
   # closures and has the RAM to evaluate the router configs (measured: a normal

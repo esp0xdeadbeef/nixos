@@ -43,12 +43,12 @@ let
       publicKey = "cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=";
     };
 
-    # The fleet's own store, served by s-sigma's nix-serve over nebula
+    # The fleet's own store, served by s-sigma's harmonia over nebula
     # (profiles/nixos/nix/cache-server.nix, signed with `s-cache-1`).
     #
     # Subscribing to it does not make rebuilds cheap on its own: a path the
     # builder's GC has already collected is gone from here too, because
-    # nix-serve serves the live store. Keeping a builder's realisations alive is
+    # harmonia serves the live store. Keeping a builder's realisations alive is
     # `remote-builder-server.nix`'s post-build hook; this entry is the client
     # half -- fetch what still exists instead of dispatching it again.
     #
