@@ -113,6 +113,8 @@ in
       allowedTCPPorts = [
         80 # ingress HTTP (and ACME HTTP-01 if a service still needs it)
         443 # ingress HTTPS
+        8000 # traefik web entrypoint when it runs with host networking
+        8443 # traefik websecure entrypoint
         6443 # API, reachable over nebula only
       ];
       allowedUDPPorts = [

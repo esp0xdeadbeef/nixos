@@ -29,7 +29,7 @@ in
       type = lib.types.listOf lib.types.str;
       # k3s keeps servicelb enabled, so the Traefik LoadBalancer binds 80/443
       # on the node through klipper-lb and the edge can dial the plain port.
-      default = [ "100.64.0.21:80" ];
+      default = [ "100.64.0.21:8000" ];
       example = [ "100.64.0.16:8080" ];
       description = ''
         Mesh `host:port` targets, tried in order. These are services on owned
