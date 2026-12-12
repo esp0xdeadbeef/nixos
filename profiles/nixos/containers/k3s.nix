@@ -87,13 +87,15 @@ in
         enable = true;
         inherit (cfg) role;
         extraFlags = [
-          # servicelb stays *enabled*: the LoadBalancer is what binds 80/443 on
-          # the node through klipper-lb. Disabling it while also expecting a
-          # hand-declared DaemonSet is how the ingress vanished on rebuild.
-
-          # The ingress must be reachable over the mesh, not the VM's LAN NIC:
-          # klipper-lb binds whatever the node advertises as external, and the
-          # edge dials the nebula address.
+          # servicelb off: no LoadBalancer is used, the ingress binds 80/443
+          # itself. traefik off: k3s's addon is a one-shot Helm job whose
+          # manifest is re-applied on every start, which resets the Service and
+          # any hostPort/hostNetwork settings -- the ingress then silently
+          # disappears and the edge times out. Traefik is declared in
+          # s-k3s-tau/ingress.nix instead.
+          "--disable=servicelb"
+          "--disable=traefik"
+          # The ingress must be reachable over the mesh, not the VM's LAN NIC.
         ] ++ lib.optional (cfg.tlsSans != [ ]) "--node-external-ip=${lib.head cfg.tlsSans}"
         ++ map (san: "--tls-san=${san}") cfg.tlsSans;
 
