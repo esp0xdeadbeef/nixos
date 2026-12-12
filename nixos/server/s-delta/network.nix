@@ -4,10 +4,34 @@
 # through a SOPS env file that a unit has to apply. Hetzner does not: the
 # address is on the NIC already (DHCP for IPv4, a routed /64 for IPv6), so the
 # only decisions here are "use DHCP" and "what may be reached".
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, relativeRepo, ... }:
 {
   networking.useDHCP = lib.mkDefault true;
 
+  # Hetzner routes a /64 to this server but does not deliver it by SLAAC, so the
+  # address has to be configured. It is a public address and therefore a secret
+  # as far as this repository is concerned: it is read at runtime, never written
+  # into the tree.
+  sops.secrets.public_ipv6 = {
+    sopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
+    restartUnits = [ "s-delta-ipv6.service" ];
+  };
+
+  systemd.services.s-delta-ipv6 = {
+    description = "Configure the routed IPv6 address on the public NIC";
+    wantedBy = [ "network-online.target" "nginx.service" "knot.service" ];
+    after = [ "network-online.target" "sops-install-secrets.service" ];
+    wants = [ "network-online.target" "sops-install-secrets.service" ];
+    path = with pkgs; [ iproute2 coreutils ];
+    serviceConfig.Type = "oneshot";
+    serviceConfig.RemainAfterExit = true;
+    script = ''
+      set -euo pipefail
+      addr=$(cat ${config.sops.secrets.public_ipv6.path})
+      ip -6 addr replace "$addr" dev enp1s0
+      ip -6 route replace default via fe80::1 dev enp1s0
+    '';
+  };
 
   # DNS-01 has to be answerable by the cluster, not by the registrar's panel:
   # Let's Encrypt queries `_acme-challenge.<domain>` at whatever NS the zone

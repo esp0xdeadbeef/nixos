@@ -89,21 +89,32 @@ in
       # what DNAT into the mesh kept doing.
       streamConfig = ''
         upstream mail25  { server 100.64.0.21:25  max_fails=2 fail_timeout=10s; server 100.64.0.22:25  backup; }
-        upstream mail465 { server 100.64.0.21:465 max_fails=2 fail_timeout=10s; server 100.64.0.22:465 backup; }
         upstream mail587 { server 100.64.0.21:587 max_fails=2 fail_timeout=10s; server 100.64.0.22:587 backup; }
         upstream imap143 { server 100.64.0.21:143 max_fails=2 fail_timeout=10s; server 100.64.0.22:143 backup; }
-        upstream imap993 { server 100.64.0.21:993 max_fails=2 fail_timeout=10s; server 100.64.0.22:993 backup; }
         server { listen 25;  proxy_pass mail25;  proxy_connect_timeout 10s; }
-        server { listen 465; proxy_pass mail465; proxy_connect_timeout 10s; }
+        server {
+          listen 465 ssl;
+          ssl_certificate     ${cfg.tls.certificate};
+          ssl_certificate_key ${cfg.tls.certificateKey};
+          proxy_pass mail587;
+          proxy_connect_timeout 10s;
+        }
         server { listen 587; proxy_pass mail587; proxy_connect_timeout 10s; }
         server { listen 143; proxy_pass imap143; proxy_connect_timeout 10s; }
-        server { listen 993; proxy_pass imap993; proxy_connect_timeout 10s; }
+        # Clients validate the name they dialled, so the public names must be
+        # served by *this* certificate. The backend is reached over nebula
+        # (already encrypted), so TLS ends here and the hop inside the mesh is
+        # plain -- dovecot/postfix keep exactly the config they had.
+        server {
+          listen 993 ssl;
+          ssl_certificate     ${cfg.tls.certificate};
+          ssl_certificate_key ${cfg.tls.certificateKey};
+          proxy_pass imap143;
+          proxy_connect_timeout 10s;
+        }
       '';
 
       appendHttpConfig = ''
-        upstream mail465 { server 100.64.0.21:465 max_fails=2 fail_timeout=10s; server 100.64.0.22:465 backup; }
-        upstream imap993 { server 100.64.0.21:993 max_fails=2 fail_timeout=10s; server 100.64.0.22:993 backup; }
-
         proxy_cache_path /var/cache/nginx/site levels=1:2 keys_zone=site:20m
                          max_size=1g inactive=10m use_temp_path=off;
       '';
