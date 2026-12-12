@@ -10,6 +10,10 @@
 , ...
 }:
 {
+  # Without this the sops-nix installer unit is never generated and
+  # /run/secrets stays empty, so every SOPS-backed service waits forever.
+  sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
+
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     inputs.sops-nix.nixosModules.sops
