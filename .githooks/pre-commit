@@ -14,10 +14,14 @@ set -euo pipefail
 #    permission naming the exact files.
 #  * check-prod-pins.sh: the *flake.lock pins* of the prod and legacy-prod
 #    network shapes cannot move without an approved snapshot diff.
+#  * check-flake-lock-paths.sh: no input may be locked to a local `path:` URL.
+#    An `--override-input path:...` evaluation rewrites flake.lock while leaving
+#    flake.nix untouched, which publishes a lock no other machine can evaluate.
 scripts/check-sops-encrypted.sh --staged
 
 scripts/check-prod-paths.sh --staged
 scripts/check-sops-recipients.sh
+scripts/check-flake-lock-paths.sh --staged
 
 if git diff --cached --name-only -- flake.lock | grep -qx flake.lock; then
   scripts/check-prod-pins.sh

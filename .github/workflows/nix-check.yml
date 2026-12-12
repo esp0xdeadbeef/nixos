@@ -132,6 +132,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: flake.lock is not path-locked
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A lock written by an `--override-input path:...` evaluation resolves
+          # only on the machine that wrote it, and check-prod-pins.sh cannot see
+          # it (it compares the prod pins it knows about; a path lock moves every
+          # input at once). Cheap, so it runs before anything evaluates the flake.
+          scripts/check-flake-lock-paths.sh
+
       - uses: DeterminateSystems/determinate-nix-action@v3
 
       - name: Host discovery and module registries evaluate

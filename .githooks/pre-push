@@ -790,6 +790,28 @@ def main() -> int:
             if guard.returncode != 0:
                 return guard.returncode
 
+    # No push may publish a lock that pins inputs to a local `path:` URL. An
+    # `--override-input path:...` evaluation rewrites flake.lock and leaves
+    # flake.nix alone, so nothing else in this gate notices; the lock simply
+    # stops resolving on any machine but the one that wrote it. Checked per
+    # pushed tip -- the lock is a property of the tree being published, and a
+    # path pin anywhere in a pushed revision is a path pin in its tip.
+    lock_guard = (
+        Path(__file__).resolve().parent.parent / "scripts" / "check-flake-lock-paths.sh"
+    )
+    if lock_guard.is_file():
+        published_revs = [
+            local_sha
+            for _local_ref, local_sha, _remote_ref, _remote_sha in updates
+            if local_sha and set(local_sha) != {"0"}
+        ]
+        if published_revs:
+            guard = subprocess.run(
+                [str(lock_guard), "--revs", *sorted(set(published_revs))], check=False
+            )
+            if guard.returncode != 0:
+                return guard.returncode
+
     try:
         for command in ("age-keygen", "curl", "git", "sops"):
             require_command(command)
