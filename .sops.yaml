@@ -64,6 +64,22 @@ creation_rules:
           - *l-esp-root
           - *l-esp-deadbeef
           - *s-router-legacy-prod
+  # The cluster hosts run the mailbox sets, so they are recipients in their own
+  # right -- but only for the set that belongs to them, never for the prod
+  # mailbox files.
+  - path_regex: '^(secrets/)*mail-(account|mailbox)-cluster\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-k3s-tau
+          - *s-k3s-sigma
+          - *l-envil-root
+          - *l-envil-deadbeef
+          - *l-esp-root
+          - *l-esp-deadbeef
+          - *l-portal-root
+          - *l-portal-deadbeef
+
   - path_regex: '^(secrets/)*mailbox-[A-Za-z0-9_-]+\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
