@@ -103,6 +103,7 @@ in
       set -euo pipefail
       pw=$(cat ${config.sops.secrets.mail_test_password.path})
       printf 'postmaster:{PLAIN}%s:1000:1000::/var/vmail/postmaster::\n' "$pw" > /etc/dovecot/users
+      chown root:dovecot /etc/dovecot/users
       chmod 0640 /etc/dovecot/users
     '';
   };
