@@ -8,26 +8,6 @@
 {
   networking.useDHCP = lib.mkDefault true;
 
-  # Forwarded connections into the mesh need their replies to come back through
-  # this edge; without it the peer sees the node's mesh address and drops the
-  # answer. Scoped to the forwarded service ports only, so nothing else that
-  # traverses this host is rewritten.
-  systemd.services.mesh-masquerade = {
-    description = "Masquerade forwarded mail/DNS traffic into the mesh";
-    after = [ "firewall.service" ];
-    wants = [ "firewall.service" ];
-    wantedBy = [ "multi-user.target" ];
-    serviceConfig.Type = "oneshot";
-    serviceConfig.RemainAfterExit = true;
-    script = ''
-      nft=${lib.getExe' pkgs.nftables "nft"}
-      $nft list chain ip nat nixos-nat-post | grep -q 'dport { 25, 80, 143, 443, 465, 587 }' || {
-        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport { 80, 443, 5353 } masquerade
-        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" udp dport 5353 masquerade
-        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport 5353 masquerade
-      }
-    '';
-  };
 
   # DNS-01 has to be answerable by the cluster, not by the registrar's panel:
   # Let's Encrypt queries `_acme-challenge.<domain>` at whatever NS the zone
@@ -37,9 +17,11 @@
   networking.nat = {
     enable = true;
     externalInterface = "enp1s0";
+    # Declarative NAT: the router module owns the ruleset, and the mesh is an
+    # internal interface so replies are handled without hand-written nft.
+    internalInterfaces = [ "nebula.mesh" ];
     forwardPorts = [
-      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "udp"; }
-      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "tcp"; }
+      # knot on this host owns :53 directly; nothing is forwarded into k8s.
       # Mail transports belong to the cluster too: MX already points at the
       # mail host today, but the edge must be able to carry 25/465/587/993 into
       # the node the moment a mail workload exists there, otherwise "mail in

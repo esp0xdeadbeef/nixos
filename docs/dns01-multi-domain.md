@@ -299,3 +299,18 @@ So the agent now decrypts its secrets, but no nebula service is generated in tha
 guest, therefore no mesh address and no route to the control plane. BLOCKED
 there: the nebula profile on the second node needs the same service wiring the
 first node has (its unit does not exist in the image at all).
+
+### DNS on the Hetzner box (in progress)
+
+`s-delta/dns.nix` existed but was never imported, and it pointed at the mail
+host's secret. It is now imported, pointed at `secrets/s-delta.yaml`, and holds
+`dns/knot_conf`, `dns/zone_001` (the apex zone) and `dns/zone_002` (the second
+zone) built with apex/mail/MX/wildcard/`_acme-challenge` records, so the box is
+meant to be authoritative on :53 itself instead of forwarding into k8s or being
+managed in the registrar panel. The domain names themselves live in
+`secrets/s-delta.yaml` (`dns_zones`), not in the repository.
+
+BLOCKED: knot does not start on that host ("Failed to start Authoritative-only
+DNS server"), the zone directory written by the prestart is not being picked up,
+and the 53 forward into k8s was removed at the same time, so the box currently
+answers no DNS. Web (200) is unaffected because it is proxied over http.

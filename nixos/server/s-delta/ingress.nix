@@ -29,7 +29,9 @@ in
       type = lib.types.listOf lib.types.str;
       # k3s keeps servicelb enabled, so the Traefik LoadBalancer binds 80/443
       # on the node through klipper-lb and the edge can dial the plain port.
-      default = [ "100.64.0.21:80" ];
+      # The second node is a backup target: nginx fails over on its own, which
+      # works on an L3 mesh where a VIP cannot float.
+      default = [ "100.64.0.21:80" "100.64.0.22:80" ];
       example = [ "100.64.0.16:8080" ];
       description = ''
         Mesh `host:port` targets, tried in order. These are services on owned
@@ -86,14 +88,22 @@ in
       # neither kube-proxy nor conntrack can black-hole it -- which is exactly
       # what DNAT into the mesh kept doing.
       streamConfig = ''
-        server { listen 25;  proxy_pass 100.64.0.21:25;  proxy_connect_timeout 10s; }
-        server { listen 465; proxy_pass 100.64.0.21:465; proxy_connect_timeout 10s; }
-        server { listen 587; proxy_pass 100.64.0.21:587; proxy_connect_timeout 10s; }
-        server { listen 143; proxy_pass 100.64.0.21:143; proxy_connect_timeout 10s; }
-        server { listen 993; proxy_pass 100.64.0.21:993; proxy_connect_timeout 10s; }
+        upstream mail25  { server 100.64.0.21:25  max_fails=2 fail_timeout=10s; server 100.64.0.22:25  backup; }
+        upstream mail465 { server 100.64.0.21:465 max_fails=2 fail_timeout=10s; server 100.64.0.22:465 backup; }
+        upstream mail587 { server 100.64.0.21:587 max_fails=2 fail_timeout=10s; server 100.64.0.22:587 backup; }
+        upstream imap143 { server 100.64.0.21:143 max_fails=2 fail_timeout=10s; server 100.64.0.22:143 backup; }
+        upstream imap993 { server 100.64.0.21:993 max_fails=2 fail_timeout=10s; server 100.64.0.22:993 backup; }
+        server { listen 25;  proxy_pass mail25;  proxy_connect_timeout 10s; }
+        server { listen 465; proxy_pass mail465; proxy_connect_timeout 10s; }
+        server { listen 587; proxy_pass mail587; proxy_connect_timeout 10s; }
+        server { listen 143; proxy_pass imap143; proxy_connect_timeout 10s; }
+        server { listen 993; proxy_pass imap993; proxy_connect_timeout 10s; }
       '';
 
       appendHttpConfig = ''
+        upstream mail465 { server 100.64.0.21:465 max_fails=2 fail_timeout=10s; server 100.64.0.22:465 backup; }
+        upstream imap993 { server 100.64.0.21:993 max_fails=2 fail_timeout=10s; server 100.64.0.22:993 backup; }
+
         proxy_cache_path /var/cache/nginx/site levels=1:2 keys_zone=site:20m
                          max_size=1g inactive=10m use_temp_path=off;
       '';

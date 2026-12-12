@@ -3,7 +3,7 @@ let
   hostName = name;
   networkAddressesService = "${hostName}-network-addresses";
   networkAddressesUnit = "${networkAddressesService}.service";
-  runtimeSopsFile = relativeRepo.sourcePath "secrets/s-gamma-runtime.yaml";
+  runtimeSopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
 
   dnsKnotConfPath = config.sops.secrets."dns/knot_conf".path;
   dnsZonePath = config.sops.secrets."dns/zone_001".path;
@@ -70,11 +70,7 @@ in
     settingsFile = dnsKnotConfPath;
   };
 
-  systemd.services.${networkAddressesService}.before = [ "knot.service" ];
-
   systemd.services.knot = {
-    after = [ networkAddressesUnit ];
-    requires = [ networkAddressesUnit ];
     preStart = lib.mkBefore ''
       ${waitForReadableFiles "knot" [
         dnsKnotConfPath
