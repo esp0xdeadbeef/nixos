@@ -20,6 +20,29 @@ in
   # explicit here rather than silently unenforced.
   nixpkgs.config.permittedInsecurePackages = [ "dovecot-2.3.21.1" ];
 
+  # The node has no publicly-trusted certificate yet (issuance for the cluster
+  # is the next step, not this one), but running mail without TLS is not an
+  # option: clients would send credentials in the clear. A local self-signed
+  # pair makes STARTTLS real immediately and is replaced in place later.
+  systemd.services.mail-tls = {
+    description = "Self-signed TLS material for the mail services";
+    wantedBy = [ "postfix.service" "dovecot2.service" ];
+    before = [ "postfix.service" "dovecot2.service" ];
+    serviceConfig.Type = "oneshot";
+    serviceConfig.RemainAfterExit = true;
+    script = ''
+      set -euo pipefail
+      dir=/var/lib/mail/tls
+      mkdir -p "$dir"
+      if [ ! -s "$dir/cert.pem" ]; then
+        ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 397 \
+          -subj "/CN=${mailName}" \
+          -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
+        chmod 600 "$dir/key.pem"
+      fi
+    '';
+  };
+
   services.postfix = {
     enable = true;
     hostname = mailName;
@@ -30,11 +53,21 @@ in
       mydestination = lib.mkForce "";
       inet_interfaces = "all";
       message_size_limit = 52428800;
+      smtpd_tls_security_level = "may";
+      smtpd_tls_cert_file = "/var/lib/mail/tls/cert.pem";
+      smtpd_tls_key_file = "/var/lib/mail/tls/key.pem";
+      smtpd_sasl_type = "dovecot";
+      smtpd_sasl_path = "private/auth";
     };
     mapFiles = {
       virtual_mailbox_domains = pkgs.writeText "virtual_mailbox_domains" "";
     };
     enableSubmission = true;
+    enableSubmissions = true;
+    submissionsOptions = {
+      smtpd_tls_security_level = "may";
+      smtpd_sasl_auth_enable = "yes";
+    };
   };
 
   services.dovecot2 = {
@@ -42,9 +75,15 @@ in
     # No certificate exists on this node yet, and dovecot refuses to start
     # without one: run IMAP plain on the mesh until the issuer can hand the
     # cluster a certificate, rather than crash-looping the unit.
-    settings.ssl = "no";
-    settings.disable_plaintext_auth = "no";
+    settings.ssl = "yes";
+    settings.ssl_cert = "/var/lib/mail/tls/cert.pem";
+    settings.ssl_key = "/var/lib/mail/tls/key.pem";
     settings.protocols = "imap";
+    settings.service.auth.unix_listener."/var/spool/postfix/private/auth" = {
+      mode = "0666";
+      user = "postfix";
+      group = "postfix";
+    };
   };
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 993 ];

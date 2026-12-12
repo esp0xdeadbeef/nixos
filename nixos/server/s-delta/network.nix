@@ -4,9 +4,30 @@
 # through a SOPS env file that a unit has to apply. Hetzner does not: the
 # address is on the NIC already (DHCP for IPv4, a routed /64 for IPv6), so the
 # only decisions here are "use DHCP" and "what may be reached".
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 {
   networking.useDHCP = lib.mkDefault true;
+
+  # Forwarded connections into the mesh need their replies to come back through
+  # this edge; without it the peer sees the node's mesh address and drops the
+  # answer. Scoped to the forwarded service ports only, so nothing else that
+  # traverses this host is rewritten.
+  systemd.services.mesh-masquerade = {
+    description = "Masquerade forwarded mail/DNS traffic into the mesh";
+    after = [ "firewall.service" ];
+    wants = [ "firewall.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig.Type = "oneshot";
+    serviceConfig.RemainAfterExit = true;
+    script = ''
+      nft=${lib.getExe' pkgs.nftables "nft"}
+      $nft list chain ip nat nixos-nat-post | grep -q 'dport { 25, 143, 465, 587 }' || {
+        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport { 25, 143, 465, 587 } masquerade
+        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" udp dport 5353 masquerade
+        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport 5353 masquerade
+      }
+    '';
+  };
 
   # DNS-01 has to be answerable by the cluster, not by the registrar's panel:
   # Let's Encrypt queries `_acme-challenge.<domain>` at whatever NS the zone
