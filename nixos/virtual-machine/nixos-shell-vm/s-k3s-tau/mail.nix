@@ -50,8 +50,8 @@
     description = "TLS material for the mail services";
     # Both daemons read this pair; either one starting first fails once and the
     # manager then treats the whole image as unhealthy.
-    wantedBy = [ "postfix.service" "dovecot.service" "dovecot2.service" ];
-    before = [ "postfix.service" "dovecot.service" "dovecot2.service" ];
+    wantedBy = [ "postfix.service" "dovecot.service" ];
+    before = [ "postfix.service" "dovecot.service" ];
     serviceConfig.Type = "oneshot";
     serviceConfig.RemainAfterExit = true;
     script = ''
@@ -72,11 +72,11 @@
   # The profile reads these paths but does not declare them.
   sops.secrets."mail/server/env" = {
     sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
-    restartUnits = [ "postfix.service" "dovecot2.service" ];
+    restartUnits = [ "postfix.service" "dovecot.service" ];
   };
   sops.secrets."mail/network/env" = {
     sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
-    restartUnits = [ "postfix.service" "dovecot2.service" ];
+    restartUnits = [ "postfix.service" "dovecot.service" ];
   };
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
