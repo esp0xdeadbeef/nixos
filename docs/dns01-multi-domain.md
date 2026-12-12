@@ -93,3 +93,16 @@ the deployed system, and therefore no secret path is ever created. BLOCKED on
 that: without /run/secrets the runtime renderer cannot produce accounts, TLS
 paths or Postfix maps, so `doveadm auth test` and the SMTP→IMAP round trip
 cannot be demonstrated on the profile-based stack.
+
+### Ingress: current failing hop
+
+klipper-lb now advertises the mesh address (`traefik LoadBalancer ... 100.64.0.21`),
+and on the node itself `curl -H 'Host: …' http://100.64.0.21/` returns 200. From
+the edge the same request is 504, i.e. the DNAT'd connection is accepted and the
+response never comes back across the mesh. The forward filter was disabled in the
+k3s profile (`filterForward = mkForce false`) but the guest is still building the
+same VM image, so that change has not reached the running system yet — the image
+hash reported by vm-update is unchanged before and after the edit.
+
+BLOCKED there: until that image actually rebuilds, the ingress address answers
+locally and times out remotely, and the edge serves 504 for every host.
