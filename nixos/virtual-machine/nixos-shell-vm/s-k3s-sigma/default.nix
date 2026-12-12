@@ -28,10 +28,19 @@ in
 
   # An agent needs the cluster's node token; it is a secret, so it comes from
   # SOPS rather than being embedded in the store path of a flag.
-  sops.secrets.k3s-node-token = {
-    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma.yaml";
-    restartUnits = [ "k3s.service" ];
-  };
+  # The mesh identity comes from this host's own SOPS document; without these
+  # declarations nebula has no certificate and therefore no route to the server.
+  sops.secrets = lib.genAttrs [
+    "nebula-ca-crt"
+    "nebula-host-crt"
+    "nebula-host-key"
+    "nebula-lighthouse-public-ip"
+    "nebula-cobalt-lighthouse-public-ip"
+    "k3s-node-token"
+  ]
+    (_: {
+      sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma.yaml";
+    });
 
   local.k3s = {
     enable = true;
