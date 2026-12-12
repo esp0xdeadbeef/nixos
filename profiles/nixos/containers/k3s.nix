@@ -95,79 +95,84 @@ in
         # hostPort 80/443, which is what the public L4 forwarder dials.
         manifests = lib.mkIf (cfg.role == "server" && cfg.ingress.enable) {
           ingress = {
-            source = (pkgs.formats.yaml { }).generate "ingress.yaml" [
-              {
-                apiVersion = "v1";
-                kind = "ServiceAccount";
-                metadata = { name = "traefik"; namespace = "kube-system"; };
-              }
-              {
-                apiVersion = "rbac.authorization.k8s.io/v1";
-                kind = "ClusterRole";
-                metadata.name = "traefik";
-                rules = [
-                  {
-                    apiGroups = [ "" ];
-                    resources = [ "services" "endpoints" "secrets" "pods" "nodes" ];
-                    verbs = [ "get" "list" "watch" ];
-                  }
-                  {
-                    apiGroups = [ "extensions" "networking.k8s.io" ];
-                    resources = [ "ingresses" "ingressclasses" ];
-                    verbs = [ "get" "list" "watch" ];
-                  }
-                  {
-                    apiGroups = [ "extensions" "networking.k8s.io" ];
-                    resources = [ "ingresses/status" ];
-                    verbs = [ "update" ];
-                  }
-                  {
-                    apiGroups = [ "discovery.k8s.io" ];
-                    resources = [ "endpointslices" ];
-                    verbs = [ "get" "list" "watch" ];
-                  }
-                ];
-              }
-              {
-                apiVersion = "rbac.authorization.k8s.io/v1";
-                kind = "ClusterRoleBinding";
-                metadata.name = "traefik";
-                roleRef = { apiGroup = "rbac.authorization.k8s.io"; kind = "ClusterRole"; name = "traefik"; };
-                subjects = [{ kind = "ServiceAccount"; name = "traefik"; namespace = "kube-system"; }];
-              }
-              {
-                apiVersion = "apps/v1";
-                kind = "DaemonSet";
-                metadata = { name = "traefik"; namespace = "kube-system"; labels.app = "traefik"; };
-                spec = {
-                  selector.matchLabels.app = "traefik";
-                  template = {
-                    metadata.labels.app = "traefik";
-                    spec = {
-                      serviceAccountName = "traefik";
-                      containers = [
-                        {
-                          name = "traefik";
-                          image = "rancher/mirrored-library-traefik:3.5.1";
-                          args = [
-                            "--entrypoints.web.address=:80"
-                            "--entrypoints.websecure.address=:443"
-                            "--providers.kubernetesingress.ingressclass=traefik"
-                            "--api.dashboard=false"
-                            "--log.level=INFO"
-                          ];
-                          ports = [
-                            { name = "web"; containerPort = 80; hostPort = 80; protocol = "TCP"; }
-                            { name = "websecure"; containerPort = 443; hostPort = 443; protocol = "TCP"; }
-                          ];
-                          securityContext = { allowPrivilegeEscalation = false; capabilities.drop = [ "ALL" ]; };
-                        }
-                      ];
+            # One document per object: k3s parses these files as YAML
+            # multi-docs, and a single top-level list is rejected outright
+            # ("did not find expected <document start>"), which is how the
+            # ingress silently failed to exist at all.
+            source = pkgs.writeText "ingress.yaml" (lib.concatStringsSep "---\n"
+              (map builtins.toJSON [
+                {
+                  apiVersion = "v1";
+                  kind = "ServiceAccount";
+                  metadata = { name = "traefik"; namespace = "kube-system"; };
+                }
+                {
+                  apiVersion = "rbac.authorization.k8s.io/v1";
+                  kind = "ClusterRole";
+                  metadata.name = "traefik";
+                  rules = [
+                    {
+                      apiGroups = [ "" ];
+                      resources = [ "services" "endpoints" "secrets" "pods" "nodes" ];
+                      verbs = [ "get" "list" "watch" ];
+                    }
+                    {
+                      apiGroups = [ "extensions" "networking.k8s.io" ];
+                      resources = [ "ingresses" "ingressclasses" ];
+                      verbs = [ "get" "list" "watch" ];
+                    }
+                    {
+                      apiGroups = [ "extensions" "networking.k8s.io" ];
+                      resources = [ "ingresses/status" ];
+                      verbs = [ "update" ];
+                    }
+                    {
+                      apiGroups = [ "discovery.k8s.io" ];
+                      resources = [ "endpointslices" ];
+                      verbs = [ "get" "list" "watch" ];
+                    }
+                  ];
+                }
+                {
+                  apiVersion = "rbac.authorization.k8s.io/v1";
+                  kind = "ClusterRoleBinding";
+                  metadata.name = "traefik";
+                  roleRef = { apiGroup = "rbac.authorization.k8s.io"; kind = "ClusterRole"; name = "traefik"; };
+                  subjects = [{ kind = "ServiceAccount"; name = "traefik"; namespace = "kube-system"; }];
+                }
+                {
+                  apiVersion = "apps/v1";
+                  kind = "DaemonSet";
+                  metadata = { name = "traefik"; namespace = "kube-system"; labels.app = "traefik"; };
+                  spec = {
+                    selector.matchLabels.app = "traefik";
+                    template = {
+                      metadata.labels.app = "traefik";
+                      spec = {
+                        serviceAccountName = "traefik";
+                        containers = [
+                          {
+                            name = "traefik";
+                            image = "rancher/mirrored-library-traefik:3.5.1";
+                            args = [
+                              "--entrypoints.web.address=:80"
+                              "--entrypoints.websecure.address=:443"
+                              "--providers.kubernetesingress.ingressclass=traefik"
+                              "--api.dashboard=false"
+                              "--log.level=INFO"
+                            ];
+                            ports = [
+                              { name = "web"; containerPort = 80; hostPort = 80; protocol = "TCP"; }
+                              { name = "websecure"; containerPort = 443; hostPort = 443; protocol = "TCP"; }
+                            ];
+                            securityContext = { allowPrivilegeEscalation = false; capabilities.drop = [ "ALL" ]; };
+                          }
+                        ];
+                      };
                     };
                   };
-                };
-              }
-            ];
+                }
+              ]));
           };
         };
       }
