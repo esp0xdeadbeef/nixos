@@ -31,11 +31,28 @@
  *   - spec: sha256 of all the goal's words (recomputed here), and
  *   - solution: a git commit created DURING THIS RUN in the goal repo, or in any
  *     repository directly under it (a goal that spans several checkouts has no
- *     commit in their common parent); for GOAL BLOCKED its message must document
- *     the blocker (contain the word BLOCKED).
+ *     commit in their common parent).
+ *
+ * GOAL DONE ends the run. GOAL BLOCKED ends it too — blocking is legitimate
+ * when the world is genuinely down (.17 unreachable, no deploy target, a spec
+ * that contradicts itself) — but only as a RECORD, never as a claim. A goal is
+ * not finished by declaring it blocked, and the cheap version of "blocked" is
+ * what made the escape free:
+ *   - its SUBJECT starts with `BLOCKED` (`feat(x): BLOCKED - …` is a progress
+ *     commit and is rejected: measured, 95 of 255 "blocked" commits in one repo
+ *     were real work tagged with the word);
+ *   - its BODY carries the ledger `tried:`, `output:`, `cannot:`;
+ *   - the `tried:` command was ACTUALLY EXECUTED in this session (the extension
+ *     reads the branch's tool calls and matches it). A blocker nobody probed is
+ *     a guess about the world, and guesses are what the loop exists to replace;
+ *   - its repository existed before the run (measured: `cd ~/github && git init`
+ *     plus a copied workflow file satisfied every earlier check);
+ *   - the turn does not complain about its own budget. Tokens, context and time
+ *     are not properties of the goal, and the loop owns that budget, not the
+ *     agent. An excuse is rejected with that stated, not silently ignored.
  * The stop line and the two proof lines may appear in either order: the proof is
- * read from the whole message. An effort complaint is not a blocker. ON by
- * default (setting a goal starts the loop), never persisted on.
+ * read from the whole message. ON by default (setting a goal starts the loop),
+ * never persisted on.
  *
  * The assertions in this file run at import, gated on a /dev/shm sentinel keyed
  * to the file's own hash: once per boot, and again after any edit. They can also
@@ -85,8 +102,12 @@ const HUGE_FILE_BYTES = 2_000_000;
 //   - GOAL DONE  requires `spec: <sha256>` = the hash of ALL the words of the
 //     goal + its inlined files (recomputed by this extension from disk) and,
 //     in a git repo, `solution: <commit>` = a commit that actually exists in that
-//     repository or in a repository directly below it.
-//   - GOAL BLOCKED requires `spec: <sha256>` plus the blocker text.
+//     repository or in a repository directly below it. It ends the run.
+//   - GOAL BLOCKED requires `spec: <sha256>` plus a blocker record: a commit
+//     whose subject starts with BLOCKED, whose body carries `tried:` / `output:` /
+//     `cannot:`, whose `tried:` command was actually executed in this session,
+//     in a repository that predates the run, in a turn that does not complain
+//     about its own budget. It ends the run when all of that holds.
 // A stop line without a verified proof is rejected and the loop continues.
 const AUTO_MAX_ITERATIONS = 2000;
 const AUTO_MAX_WALL_CLOCK_MS = 24 * 60 * 60 * 1000;
@@ -110,9 +131,20 @@ const AUTO_PROMPT =
 	"  spec: <64-hex sha256 of all the words of the goal files, concatenated in the order listed in this message:\n" +
 	"        cat file1 file2 ... | sha256sum — or of the goal text itself when there are no files>\n" +
 	"  solution: <git commit hash created DURING THIS RUN, in the goal repo>  (required for both escapes)\n" +
-	"    GOAL DONE  — the commit implements the goal.\n" +
-	"    GOAL BLOCKED — the commit documents the blocker and its message contains the word BLOCKED;\n" +
-	"        there is no escape by hash alone, and an effort complaint is not a blocker.\n" +
+	"    GOAL DONE — the commit implements the goal. It ends the run.\n" +
+	"    GOAL BLOCKED — the commit is the blocker RECORD, and it ends the run only when the\n" +
+	"        world is the thing that is broken. Its subject must START with `BLOCKED` and its\n" +
+	"        body must carry: `tried: <a command you actually ran>` / `output: <that command's real output>`\n" +
+	"        / `cannot: <why no workaround exists>`. The extension matches `tried:` against the\n" +
+	"        commands this session really executed; a blocker you did not probe is rejected.\n" +
+	"        The repository must predate this run (never a `git init` you just did).\n" +
+	"        `feat(x): BLOCKED - …` is a progress commit, not a blocker, and is rejected.\n" +
+	"NO BUDGET EXCUSES. Tokens, context, time, a filling context window, compaction, " +
+	"'I need a fresh session', 'I am running low on room' — none of it is a blocker and none of it " +
+	"is accepted, because none of it is a property of the goal. You do not manage this process's " +
+	"budget; the loop does, and it will keep handing you turns. Your estimate of your own limits is " +
+	"not evidence about the world. The size of the work that remains is never a reason to stop, " +
+	"and neither is the size of the goal.\n" +
 	`Write any goal bookkeeping note to ${GOAL_NOTE_PATH} (never into the repo: no .goal/ dir, no .goal file).\n` +
 	"Compute the spec hash yourself with the exact cat|sha256sum command; do not invent hex. " +
 	"Commit before claiming either escape; the extension verifies the commit exists, is new, and matches the escape.";
@@ -129,10 +161,14 @@ const PROOF_CONTRACT = [
 	"2. State either (a) PROVEN DONE, or (b) IMPOSSIBLE, and show the evidence:",
 	"   - PROVEN DONE: the concrete check/command/output that validates it was",
 	"     actually executed. Include the command and its real output, not a claim.",
-	"   - IMPOSSIBLE: a validated argument for why it cannot be completed here",
-	"     (what you tried, the exact error/blocker, and why no workaround exists).",
-	"3. Only after that evidence, proceed. If you cannot supply evidence, say so",
-	"   explicitly instead of claiming progress.",
+	"   - IMPOSSIBLE: a validated argument about the WORLD (what you tried, the",
+	"     exact error, why no workaround exists). IMPOSSIBLE is not a statement",
+	"     about your session: out of tokens, out of context, out of time, a filling",
+	"     window, compaction, 'needs a fresh session' are not evidence that the",
+	"     goal cannot be done, and must not appear in your reasoning at all.",
+	"3. Only after that evidence, proceed. If you cannot supply evidence, do not",
+	"   claim progress — take the next concrete step instead. The size of the work",
+	"   that remains is never a reason to stop.",
 	NO_REPO_GOAL_DIR,
 ].join("\n");
 
@@ -284,21 +320,22 @@ function candidateRepos(cwd: string, goal: string | null): string[] {
 interface CommitInfo {
 	hash: string;
 	ct: number; // committer timestamp, seconds
-	msg: string;
+	msg: string; // subject
+	body: string; // everything after the subject, trimmed
 }
 
 // Read a commit's timestamp + message, or null if it does not exist.
 function commitInfo(repo: string, hash: string): CommitInfo | null {
 	if (!repo || !/^[0-9a-f]{7,40}$/i.test(hash)) return null;
 	try {
-		const out = execFileSync("git", ["-C", repo, "show", "-s", "--format=%ct%x00%s", `${hash}^{commit}`], {
+		const out = execFileSync("git", ["-C", repo, "show", "-s", "--format=%ct%x00%s%x00%b", `${hash}^{commit}`], {
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "ignore"],
 		});
-		const [ctRaw, ...msg] = out.split("\0");
+		const [ctRaw, subject = "", ...body] = out.split("\0");
 		const ct = Number.parseInt(ctRaw, 10);
 		if (!Number.isFinite(ct)) return null;
-		return { hash, ct, msg: msg.join("\0").trim() };
+		return { hash, ct, msg: subject.trim(), body: body.join("\0").trim() };
 	} catch {
 		return null;
 	}
@@ -371,31 +408,169 @@ function substanceReasons(args: { changedPaths: string[]; goalPath: string | nul
 	return [];
 }
 
-// Does a commit message document a blocker? Word-bounded: /BLOCK/i also matches
-// "unblocked", "blockers" and "blocking", which is how a normal commit message
-// would accidentally satisfy the GOAL BLOCKED requirement.
-function mentionsBlocker(message: string): boolean {
-	return /\bBLOCKED\b/i.test(message);
+// Does a commit SUBJECT announce a blocker? It has to be the leading word, not a
+// decoration on a progress commit. Measured 2026-11-24: 255 commits in one repo
+// carried "blocked" and 95 of them were real work ("feat(090): BLOCKED - Case 1
+// step 1 observed…"), because the old rule accepted the word anywhere in the
+// message. Any commit could then arm the escape, so blocking never cost anything
+// and the word stopped meaning "I cannot proceed".
+function blockerSubjectOk(subject: string): boolean {
+	return /^\s*BLOCKED\b/i.test(subject);
+}
+
+// A blocker is a RECORD of the world, so it has three fields that cannot be
+// written without having looked: the probe, its output, and why the probe's
+// answer leaves no way round. `tried:` is additionally matched against the
+// commands this session actually executed — the one thing a lazy claim cannot
+// fabricate without doing the thing a blocker is supposed to represent.
+const BLOCKER_FIELDS = ["tried", "output", "cannot"] as const;
+
+function ledgerValue(body: string, field: string): string | null {
+	const re = new RegExp(`(?:^|\\n)\\s*${field}\\s*:\\s*(.*)`, "i");
+	const m = re.exec(body);
+	const v = m?.[1]?.trim() ?? "";
+	return v.length > 0 ? v : null;
+}
+
+function normalizeCommand(text: string): string {
+	return text.replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`]+$/g, "");
+}
+
+function blockerRecordReasons(args: {
+	subject: string;
+	body: string;
+	hash: string;
+	executed: string[];
+}): string[] {
+	const { subject, body, hash, executed } = args;
+	const reasons: string[] = [];
+	if (!blockerSubjectOk(subject)) {
+		reasons.push(
+			`blocker commit ${hash} has subject "${subject.slice(0, 90)}" — a blocker record's subject must START with BLOCKED. ` +
+				`"feat(x): BLOCKED - …" is a progress commit wearing the word, which is how the escape stopped meaning anything`,
+		);
+	}
+	const missing = BLOCKER_FIELDS.filter((f) => ledgerValue(body, f) === null);
+	if (missing.length > 0) {
+		reasons.push(
+			`blocker commit ${hash} body is missing ${missing.map((f) => `"${f}:"`).join(", ")} — a blocker is a record: ` +
+				`tried: <the command you ran> / output: <its real output> / cannot: <why no workaround exists>`,
+		);
+	}
+	const tried = ledgerValue(body, "tried");
+	if (tried) {
+		const want = normalizeCommand(tried);
+		const ran = executed.some((cmd) => {
+			const got = normalizeCommand(cmd);
+			if (want.length < 6 || got.length < 6) return false;
+			return got.includes(want) || want.includes(got);
+		});
+		if (!ran) {
+			reasons.push(
+				`the blocker's "tried:" command was not executed in this session ("${tried.slice(0, 120)}") — ` +
+					`run the probe, then quote it; a blocker nobody measured is a guess about the world`,
+			);
+		}
+	}
+	return reasons;
+}
+
+// A resource complaint is not a blocker and is not an answer. Measured: runs
+// ended (or tried to end) on "out of tokens", "context is nearly full", "running
+// out of time" — none of which is a property of the goal. The loop owns the
+// budget, so the agent's estimate of its own limits is not evidence. Deliberately
+// narrower than /token|context/i: "in this context the route is ambiguous" and
+// "the context contains the exact error" are real sentences about the work.
+const RESOURCE_EXCUSES: RegExp[] = [
+	/\bout of (tokens?|context|time|budget|room)\b/i,
+	/\b(running|nearly|almost) out of (tokens?|context|time)\b/i,
+	/\b(running|getting) low on (tokens?|context|time|room)\b/i,
+	/\btokens? (budget|limit|window|cap)\b/i,
+	/\bcontext (window|limit|budget|cap)\b/i,
+	/\bcontext is (getting )?(full|nearly full|too (small|large))\b/i,
+	/\bnot enough (tokens?|context|time)\b/i,
+	/\b(time|token|context) (limit|cap) (is |was )?(reached|hit|exceeded)\b/i,
+	/\bhit the (token|context|time) (limit|cap|ceiling)\b/i,
+	/\bbefore (the )?compaction\b/i,
+	/\bneeds? a fresh session\b/i,
+];
+
+function resourceExcuse(text: string): string | null {
+	for (const re of RESOURCE_EXCUSES) {
+		const m = re.exec(text);
+		if (m) return m[0];
+	}
+	return null;
+}
+
+// Commands the session really executed, read from the branch's own tool calls.
+// Used only to check a blocker's `tried:` line: a record whose probe was never
+// run is a claim, and the whole point of this check is to separate those.
+function executedCommands(ctx: ExtensionContext | null): string[] {
+	const out: string[] = [];
+	if (!ctx) return out;
+	try {
+		for (const entry of ctx.sessionManager.getBranch() as Array<{ type?: string; message?: { content?: unknown } }>) {
+			if (entry.type !== "message") continue;
+			const content = entry.message?.content;
+			if (!Array.isArray(content)) continue;
+			for (const block of content) {
+				if (!block || typeof block !== "object") continue;
+				const b = block as { type?: string; arguments?: { command?: unknown } };
+				if (b.type !== "toolCall") continue;
+				const cmd = b.arguments?.command;
+				if (typeof cmd === "string" && cmd.trim().length > 0) out.push(cmd);
+			}
+		}
+	} catch {
+		return out;
+	}
+	return out;
+}
+
+// Did the repository exist before the run started? A repository created DURING
+// the run cannot hold a blocker: the run is what created it. Measured: `cd
+// ~/github && git init -q` plus a copied workflow file satisfied every earlier
+// check, because "a fresh commit in some repository" was the whole rule.
+function repoPredates(repo: string, runStartSec: number): boolean {
+	if (runStartSec <= 0) return true;
+	try {
+		const out = execFileSync("git", ["-C", repo, "log", "--max-parents=0", "-1", "--format=%ct"], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		const ct = Number.parseInt(out.trim().split("\n").pop() ?? "", 10);
+		return Number.isFinite(ct) && ct <= runStartSec;
+	} catch {
+		return true;
+	}
 }
 
 // Why an escape proof was rejected, one line per reason, in the order the agent
 // can act on them. Pure on purpose: the wording of these messages is the part
 // that costs a loop when it is wrong, so it is asserted by goal.test.ts rather
 // than left inside the settle handler.
-function proofRejections(args: {
+interface ProofRejectionArgs {
 	kind: "done" | "blocked";
 	cwd: string;
 	proof: EscapeProof;
 	want: string;
 	specOk: boolean;
 	repos: string[];
-	cwd: string;
 	sol: CommitInfo | null;
 	solFresh: boolean;
-	solSaysBlocked: boolean;
 	solSubstance: string[];
-}): string[] {
-	const { kind, proof, want, specOk, repos, cwd, sol, solFresh, solSaysBlocked, solSubstance } = args;
+	// GOAL BLOCKED only: the record reasons (already computed by
+	// blockerRecordReasons), whether the holding repository predates the run, and
+	// the budget complaint found in the turn, if any.
+	solBlocker: string[];
+	solRepo: string | null;
+	solRepoOld: boolean;
+	excuse: string | null;
+}
+
+function proofRejections(args: ProofRejectionArgs): string[] {
+	const { kind, proof, want, specOk, repos, sol, solFresh, solSubstance, solBlocker, solRepo, solRepoOld, excuse } = args;
 	const reasons: string[] = [];
 
 	// Distinguish "you did not supply it" from "it is wrong", and print the
@@ -428,10 +603,20 @@ function proofRejections(args: {
 		} else {
 			reasons.push(...solSubstance);
 		}
-		if (kind === "blocked" && sol && !solSaysBlocked) {
-			reasons.push(
-				`blocker commit ${sol.hash} does not document a blocker — its message must contain the word BLOCKED`,
-			);
+		if (kind === "blocked" && sol) {
+			reasons.push(...solBlocker);
+			if (!solRepoOld) {
+				reasons.push(
+					`the repository holding ${sol.hash}${solRepo ? ` (${solRepo})` : ""} was created during this run — ` +
+						`a repository invented to hold the note is not work, and not a blocker`,
+				);
+			}
+			if (excuse) {
+				reasons.push(
+					`"${excuse}" is a budget complaint, not a blocker — tokens, context and time are not properties of the goal, ` +
+						`this loop owns that budget, and the size of the work that remains is not evidence about the world`,
+				);
+			}
 		}
 	}
 	return reasons;
@@ -731,22 +916,118 @@ function goalSelfTestCases(): SelfTestCase[] {
 			},
 		},
 
-		// -- mentionsBlocker ---------------------------------------------------
+		// -- blockerSubjectOk: the word must lead the subject -------------------
 		{
-			name: "mentionsBlocker: accepts an actual blocker",
+			name: "blockerSubjectOk: a blocker announcement leads the subject",
 			run: () => {
-				eq(mentionsBlocker("BLOCKED: the upstream schema has no canonical routes"), true);
-				eq(mentionsBlocker("this is blocked by the missing secret"), true);
+				eq(blockerSubjectOk("BLOCKED: the upstream schema has no canonical routes"), true);
+				eq(blockerSubjectOk("blocked - 100.64.0.17 does not answer on 22"), true);
 			},
 		},
 		{
-			name: "mentionsBlocker: rejects the look-alikes a normal commit contains",
+			name: "blockerSubjectOk: real work wearing the word is not a blocker",
 			run: () => {
-				// /BLOCK/i accepted every one of these, so GOAL BLOCKED could be
-				// satisfied by a message that documents no blocker at all.
-				eq(mentionsBlocker("unblocked the pipeline"), false);
-				eq(mentionsBlocker("lists the blockers for next week"), false);
-				eq(mentionsBlocker("blocking on review"), false);
+				// Measured: 95 of 255 "blocked" commits in one repo were progress. The
+				// old rule (the word anywhere in the message) made every one of them an
+				// escape, which is why blocking became free.
+				eq(blockerSubjectOk("feat(090): BLOCKED - Case 1 step 1 observed on IE9"), false);
+				eq(blockerSubjectOk("docs(SMT): BLOCKED — the FS-625 chain has no implementation"), false);
+				eq(blockerSubjectOk("unblocked the pipeline"), false);
+				eq(blockerSubjectOk("this is blocked by the missing secret"), false);
+			},
+		},
+
+		// -- blockerRecordReasons: a blocker is a probe, not a sentence --------
+		{
+			name: "blockerRecordReasons: a probed blocker with a full ledger passes",
+			run: () => {
+				eq(
+					blockerRecordReasons({
+						subject: "BLOCKED: 100.64.0.17 is unreachable from this host",
+						body:
+							"tried: 100.64.0.17 22\n" +
+							"output: nc: connect to 100.64.0.17 port 22 (tcp) failed: Connection refused\n" +
+							"cannot: the console is 100.64.0.16 only and there is no route from this host",
+						hash: COMMIT,
+						executed: ["ssh root@100.64.0.16 'nc -z -w2 100.64.0.17 22'"],
+					}),
+					[],
+				);
+			},
+		},
+		{
+			name: "blockerRecordReasons: a blocker nobody probed is rejected",
+			run: () => {
+				const reasons = blockerRecordReasons({
+					subject: "BLOCKED: the deploy target is down",
+					body: "tried: kubectl apply -f deploy/\noutput: connection refused\ncannot: the box is down",
+					hash: COMMIT,
+					executed: ["ls", "git status --short"],
+				});
+				eq(reasons.length, 1, "one reason");
+				matches(reasons[0], /was not executed in this session/, "reason names the missing probe");
+			},
+		},
+		{
+			name: "blockerRecordReasons: a ledger missing tried/output/cannot names every field",
+			run: () => {
+				const reasons = blockerRecordReasons({
+					subject: "BLOCKED: the host is down",
+					body: "I could not reach it, so I stopped.",
+					hash: COMMIT,
+					executed: [],
+				});
+				eq(reasons.length, 1, "one reason");
+				matches(reasons[0], /missing "tried:", "output:", "cannot:"/, "reason names every field");
+			},
+		},
+
+		// -- resourceExcuse: budget talk is named, real prose is not -----------
+		{
+			name: "resourceExcuse: tokens, context and time complaints are named",
+			run: () => {
+				ok(resourceExcuse("I am out of tokens, so I will stop here") !== null, "out of tokens");
+				ok(resourceExcuse("the context window is nearly full") !== null, "context window");
+				ok(resourceExcuse("running low on time") !== null, "running low on time");
+				ok(resourceExcuse("I need a fresh session to finish this") !== null, "fresh session");
+				ok(resourceExcuse("before compaction I will hand off") !== null, "compaction");
+			},
+		},
+		{
+			name: "resourceExcuse: sentences about the work are not excuses",
+			run: () => {
+				// The rule must not fire on the same nouns used about the work, or it
+				// becomes a rule the agent routes around by not describing anything.
+				eq(resourceExcuse("in this context the route is ambiguous"), null);
+				eq(resourceExcuse("the context contains the exact error already"), null);
+				eq(resourceExcuse("the missing token lives in secrets/s-delta.yaml"), null);
+			},
+		},
+
+		// -- repoPredates: the synthetic repository measured on 2026-11-24 -----
+		{
+			name: "repoPredates: a repository whose root commit is from this run is not old",
+			run: () => {
+				withTmpDir((repo) => {
+					const now = Math.floor(Date.now() / 1000);
+					const git = (...args: string[]) =>
+						execFileSync("git", ["-C", repo, ...args], {
+							stdio: ["ignore", "ignore", "ignore"],
+							env: {
+								...process.env,
+								GIT_AUTHOR_NAME: "selftest",
+								GIT_AUTHOR_EMAIL: "selftest@example.invalid",
+								GIT_COMMITTER_NAME: "selftest",
+								GIT_COMMITTER_EMAIL: "selftest@example.invalid",
+							},
+						});
+					git("init", "-q");
+					writeFileSync(join(repo, "a"), "x\n");
+					git("add", "-A");
+					git("commit", "-q", "-m", "seed");
+					eq(repoPredates(repo, now - 86400), false, "the root commit is from this run");
+					eq(repoPredates(repo, now + 86400), true, "a repository older than the run is fine");
+				});
 			},
 		},
 
@@ -833,6 +1114,86 @@ function goalSelfTestCases(): SelfTestCase[] {
 			},
 		},
 
+		// -- commitInfo + blockerRecordReasons, end to end ---------------------
+		{
+			name: "commitInfo: reads the subject and the ledger body out of a real commit",
+			run: () => {
+				withTmpDir((repo) => {
+					const git = (...args: string[]) =>
+						execFileSync("git", ["-C", repo, ...args], {
+							encoding: "utf8",
+							stdio: ["ignore", "pipe", "ignore"],
+							env: {
+								...process.env,
+								GIT_AUTHOR_NAME: "selftest",
+								GIT_AUTHOR_EMAIL: "selftest@example.invalid",
+								GIT_COMMITTER_NAME: "selftest",
+								GIT_COMMITTER_EMAIL: "selftest@example.invalid",
+							},
+						});
+					git("init", "-q");
+					writeFileSync(join(repo, "probe.log"), "Connection refused\n");
+					git("add", "-A");
+					git(
+						"commit",
+						"-q",
+						"-m",
+						"BLOCKED: 100.64.0.17 is unreachable from this host",
+						"-m",
+						"tried: nc -z 100.64.0.17 22\noutput: Connection refused\ncannot: the console is 100.64.0.16 only",
+					);
+					const hash = git("rev-parse", "HEAD").trim();
+					const info = commitInfo(repo, hash);
+					ok(info !== null, "the commit is readable");
+					eq(info?.msg, "BLOCKED: 100.64.0.17 is unreachable from this host", "subject");
+					ok(/(?:^|\n)cannot: /.test(info?.body ?? ""), "the ledger body survives %b parsing");
+					// The same commit, judged with the probe actually in the session: passes.
+					eq(
+						blockerRecordReasons({
+							subject: info?.msg ?? "",
+							body: info?.body ?? "",
+							hash,
+							executed: ["nc -z 100.64.0.17 22"],
+						}),
+						[],
+					);
+					// The same commit, judged in a session that never probed: rejected.
+					const unprobed = blockerRecordReasons({
+						subject: info?.msg ?? "",
+						body: info?.body ?? "",
+						hash,
+						executed: [],
+					});
+					eq(unprobed.length, 1, "one reason");
+					matches(unprobed[0], /was not executed in this session/, "reason");
+				});
+			},
+		},
+		{
+			name: "executedCommands: reads tool calls out of the branch, not the prose around them",
+			run: () => {
+				const ctx = {
+					sessionManager: {
+						getBranch: () => [
+							{
+								type: "message",
+								message: {
+									role: "assistant",
+									content: [
+										{ type: "text", text: "I should run `nc -z 100.64.0.17 22` next turn" },
+										{ type: "toolCall", name: "bash", arguments: { command: "nc -z 100.64.0.17 22" } },
+									],
+								},
+							},
+							{ type: "message", message: { role: "user", content: "go on" } },
+						],
+					},
+				} as unknown as ExtensionContext;
+				eq(executedCommands(ctx), ["nc -z 100.64.0.17 22"], "only the executed command is returned");
+				eq(executedCommands(null), [], "no context means no commands, not a crash");
+			},
+		},
+
 		// -- proofRejections: the message the agent actually receives ----------
 		{
 			name: "proofRejections: a complete, fresh, matching proof has no reasons",
@@ -895,27 +1256,57 @@ function goalSelfTestCases(): SelfTestCase[] {
 			},
 		},
 		{
-			name: "proofRejections: GOAL BLOCKED without a blocker in the message is rejected",
+			name: "proofRejections: GOAL BLOCKED without a blocker record is rejected with every reason",
 			run: () => {
 				const reasons = proofRejections({
 					...base(),
 					kind: "blocked",
 					proof: { ...base().proof, kind: "blocked" },
-					solSaysBlocked: false,
+					solBlocker: ["a blocker record's subject must START with BLOCKED"],
 				});
 				eq(reasons.length, 1, "reason count");
-				matches(reasons[0], /must contain the word BLOCKED/, "reason");
+				matches(reasons[0], /must START with BLOCKED/, "reason");
 			},
 		},
 		{
-			name: "proofRejections: GOAL BLOCKED with a real blocker passes",
+			name: "proofRejections: GOAL BLOCKED in a repository made during the run is rejected",
+			run: () => {
+				const reasons = proofRejections({
+					...base(),
+					kind: "blocked",
+					proof: { ...base().proof, kind: "blocked" },
+					solRepoOld: false,
+				});
+				eq(reasons.length, 1, "reason count");
+				matches(reasons[0], /was created during this run/, "reason");
+			},
+		},
+		{
+			name: "proofRejections: a budget complaint is rejected as an excuse, not honoured",
+			run: () => {
+				const reasons = proofRejections({
+					...base(),
+					kind: "blocked",
+					proof: { ...base().proof, kind: "blocked" },
+					excuse: "out of tokens",
+				});
+				eq(reasons.length, 1, "reason count");
+				matches(reasons[0], /budget complaint, not a blocker/, "reason");
+				matches(reasons[0], /out of tokens/, "reason quotes the excuse back");
+			},
+		},
+		{
+			name: "proofRejections: a probed, documented blocker passes (the .17 case)",
 			run: () => {
 				eq(
 					proofRejections({
 						...base(),
 						kind: "blocked",
 						proof: { ...base().proof, kind: "blocked" },
-						solSaysBlocked: true,
+						sol: { hash: COMMIT, ct: 100, msg: "BLOCKED: 100.64.0.17 is unreachable", body: "tried: nc -z 100.64.0.17 22\noutput: Connection refused\ncannot: no route" },
+						solBlocker: [],
+						solRepoOld: true,
+						excuse: null,
 					}),
 					[],
 				);
@@ -931,10 +1322,13 @@ function goalSelfTestCases(): SelfTestCase[] {
 			specOk: true,
 			repos: ["/repo"],
 			cwd: "/work",
-			sol: { hash: COMMIT, ct: 100, msg: "did the work" },
+			sol: { hash: COMMIT, ct: 100, msg: "did the work", body: "" },
 			solFresh: true,
-			solSaysBlocked: false,
 			solSubstance: [],
+			solBlocker: [],
+			solRepo: "/repo",
+			solRepoOld: true,
+			excuse: null,
 		};
 	}
 }
@@ -1012,7 +1406,12 @@ export {
 	parseEscape,
 	specHash,
 	candidateRepos,
-	mentionsBlocker,
+	blockerSubjectOk,
+	blockerRecordReasons,
+	resourceExcuse,
+	repoPredates,
+	commitInfo,
+	executedCommands,
 	commitChangedPaths,
 	substanceReasons,
 	proofRejections,
@@ -1312,7 +1711,6 @@ export default function goalExtension(pi: ExtensionAPI) {
 			}
 			const solExists = sol !== null;
 			const solFresh = solExists && (runStartSec === 0 || sol.ct >= runStartSec - 1);
-			const solSaysBlocked = solExists && mentionsBlocker(sol.msg);
 			// Where the goal document lives, so the substance rule can separate "changed
 			// the work" from "changed the note that asked for the work".
 			const goalPath = loadGoalFiles(cwd, goal)[0]?.abs ?? null;
@@ -1325,18 +1723,31 @@ export default function goalExtension(pi: ExtensionAPI) {
 						})
 					: [];
 			const solHasSubstance = solSubstance.length === 0;
+			// A blocker is verified as a record, not as a word: leading BLOCKED: subject,
+			// the tried/output/cannot ledger, a probe this session actually ran, a
+			// repository that predates the run, and no budget complaint in the turn.
+			const isBlocked = proof.kind === "blocked";
+			const executed = isBlocked ? executedCommands(lastCtx) : [];
+			const excuse = isBlocked ? resourceExcuse(lastAssistantText) : null;
+			const solBlocker: string[] =
+				isBlocked && sol !== null
+					? blockerRecordReasons({ subject: sol.msg, body: sol.body, hash: sol.hash, executed })
+					: [];
+			const solRepoOld = solRepo === null ? false : repoPredates(solRepo, runStartSec);
 
 			// No commit-based escapes outside a git repo; hash alone is nothing.
 			const doneOk =
 				proof.kind === "done" && specOk && repos.length > 0 && solExists && solFresh && solHasSubstance;
 			const blockedOk =
-				proof.kind === "blocked" &&
+				isBlocked &&
 				specOk &&
 				repos.length > 0 &&
 				solExists &&
 				solFresh &&
-				solSaysBlocked &&
-				solHasSubstance;
+				solHasSubstance &&
+				solRepoOld &&
+				excuse === null &&
+				solBlocker.length === 0;
 
 			if (doneOk || blockedOk) {
 				autoRun = false;
@@ -1346,7 +1757,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 					lastCtx.ui.notify(
 						doneOk
 							? `Auto-continue stopped: GOAL DONE proof verified (spec hash + solution commit ${sol?.hash} in ${solRepo}).`
-							: `Auto-continue stopped: GOAL BLOCKED accepted (spec hash + blocker commit ${sol?.hash} in ${solRepo}).`,
+							: `Auto-continue stopped: GOAL BLOCKED accepted (blocker record ${sol?.hash} in ${solRepo}: "${sol?.msg.slice(0, 120)}").`,
 						"info",
 					);
 				}
@@ -1363,8 +1774,11 @@ export default function goalExtension(pi: ExtensionAPI) {
 				cwd,
 				sol,
 				solFresh,
-				solSaysBlocked,
 				solSubstance,
+				solBlocker,
+				solRepo,
+				solRepoOld,
+				excuse,
 			});
 			autoIterations += 1;
 			if (lastCtx) updateStatus(lastCtx);
@@ -1377,10 +1791,14 @@ export default function goalExtension(pi: ExtensionAPI) {
 						display: true,
 						content:
 							`Your escape was REJECTED by the goal extension: ${reasons.join("; ")}. ` +
-							`For GOAL BLOCKED the blocker must be real and committed: write the blocker analysis to ${GOAL_NOTE_PATH}, ` +
-							`commit the repo work (or a commit whose message contains BLOCKED), and give that commit as the solution line. ` +
-							`Never write a .goal/ dir or a goal note into the repo — only ${GOAL_NOTE_PATH}. ` +
-							`An effort complaint ("too much work", "context too small") is not a blocker. ` +
+							`GOAL BLOCKED is legitimate when the WORLD is broken (.17 is down, no deploy target, a spec that contradicts itself) ` +
+							`and is accepted only as a record: run the probe, commit a subject that STARTS with BLOCKED: and a body with ` +
+							`tried: <that command> / output: <its real output> / cannot: <why no workaround exists>, in a repository that ` +
+							`already existed before this run. Write any working note to ${GOAL_NOTE_PATH}. ` +
+							`Never write a .goal/ dir or a goal note into the repo. ` +
+							`Being out of tokens, out of context or out of time is NOT a blocker and is not accepted: you do not own this ` +
+							`process's budget, the loop does, and your estimate of your own limits is not evidence about the goal. ` +
+							`The size of the work that remains is not a blocker either. Keep working on the goal. ` +
 							`For GOAL DONE the solution commit must implement the goal and be created during this run.\n\n` +
 							`${AUTO_PROMPT}`,
 					},
