@@ -182,3 +182,20 @@ while the same objects applied by hand serve all four hosts correctly.
 
 BLOCKED on that failed admission; the next diagnostic is to boot the failed image
 (`vjcaq68i…`) directly and read its console/activaton output.
+
+### Manager health probe (found, not yet satisfied)
+
+The conf's health command is `nixos-shell-vm-qga-systemd-health`, and its guest
+side is:
+
+    systemctl list-units --state=failed --no-legend --plain --no-pager
+    -> non-empty output means the image is unhealthy
+
+So a *single* failed unit in the candidate rolls the whole VM back to the previous
+image. The running image has no failed units, which is why it stays; every newer
+candidate has been rejected, so the guest never moves past the 01:28 image.
+
+BLOCKED on identifying which unit fails in the candidate. Units that can plausibly
+fail on first boot (missing secret before sops-nix installs it) were made
+order-dependent on `sops-install-secrets` and the pages renderer now exits 0 when
+its secret is absent, but that was not enough to make a candidate pass.
