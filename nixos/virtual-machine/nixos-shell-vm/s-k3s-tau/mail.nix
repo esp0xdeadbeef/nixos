@@ -109,14 +109,14 @@ in
       install -d -m 0750 /var/lib/dovecot
       hash=$(${config.services.dovecot2.package}/bin/doveadm pw -s SHA512-CRYPT -p "$pw")
       printf 'postmaster:%s\n' "$hash" > /var/lib/dovecot/users
-      chown root:dovecot /var/lib/dovecot/users
+      chown root:dovecot2 /var/lib/dovecot/users
       chmod 0640 /var/lib/dovecot/users
     '';
   };
 
   systemd.tmpfiles.rules = [
     "d /var/lib/mail-domains 0755 root root -"
-    "d /var/lib/dovecot 0750 root dovecot -"
+    "d /var/lib/dovecot 0750 root dovecot2 -"
     "d /var/vmail 0750 vmail vmail -"
     "d /var/vmail/postmaster 0750 vmail vmail -"
   ];
