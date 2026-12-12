@@ -59,6 +59,9 @@ in
       home_mailbox = "Maildir/";
       inet_interfaces = "all";
       message_size_limit = 52428800;
+      # Default mailbox_size_limit is smaller than the message limit, and local(8)
+      # refuses to run at all in that state.
+      mailbox_size_limit = 0;
       # CoreDNS cannot answer PTR for mesh addresses, and postfix does the
       # lookup synchronously before greeting: clients see a completed handshake
       # and no banner. Logging IPs instead of names is the right trade here.
