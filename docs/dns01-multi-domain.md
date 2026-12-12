@@ -141,3 +141,23 @@ BLOCKED on two concrete things, both observed on the node:
 2. After the latest image, Traefik binds `*:80`/`*:443` on the node yet a mesh peer
    gets a timeout to those ports, i.e. the listener is up and unreachable — a
    filtering/ordering problem at the node, not a manifest problem.
+
+### The delivery loop is what is broken
+
+Evidence gathered on the host and guest:
+
+    systemctl cat s-k3s-tau-vm.service -> ExecStart ... ivkzzydd...-nixos-shell-vm-manager-s-k3s-tau.conf
+    (the same conf path as hours ago, across several host rebuilds)
+
+    nix-store -q --references /run/current-system | grep -c ingress.yaml   -> 0
+    (the booted guest generation does not reference the new manifest, while
+     /nix/store/x33lcr4a...-ingress.yaml does exist in the store)
+
+So the guest image is pinned by the manager's own conf, not by the host
+generation, and `vm-update` admits a candidate that never becomes the running
+image (`vm-rollout` answers "no pending candidate"). Every Nix change to the
+guest is therefore invisible, no matter how correct it is.
+
+BLOCKED on that pin. With the same manifest applied by hand the ingress works:
+all four hosts answered 200 and an unknown host 404, with the declared
+IngressClass present.
