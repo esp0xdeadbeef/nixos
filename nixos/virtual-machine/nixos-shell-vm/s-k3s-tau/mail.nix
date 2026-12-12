@@ -124,7 +124,7 @@ in
     "d /var/lib/mail-domains 0755 root root -"
     "d /var/lib/dovecot 0750 root dovecot2 -"
     "d /var/vmail 0750 vmail vmail -"
-    "d /var/vmail/postmaster 0750 vmail vmail -"
+    "d /var/vmail/postmaster 0770 postmaster vmail -"
   ];
 
   users.users.vmail = { isSystemUser = true; group = "vmail"; home = "/var/vmail"; };
