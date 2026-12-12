@@ -74,6 +74,9 @@ in
     };
     mapFiles = {
       virtual_mailbox_domains = pkgs.writeText "virtual_mailbox_domains" "";
+      # The stock alias map rewrites postmaster -> root, so mail for the
+      # mailbox lands in root's Maildir instead of the account dovecot serves.
+      aliases = pkgs.writeText "aliases" "";
     };
     enableSubmission = true;
     enableSubmissions = true;
