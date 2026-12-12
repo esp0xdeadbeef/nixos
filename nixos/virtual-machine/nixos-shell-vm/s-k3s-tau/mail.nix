@@ -38,7 +38,11 @@ in
         ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 397 \
           -subj "/CN=${mailName}" \
           -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
-        chmod 600 "$dir/key.pem"
+        # postfix and dovecot run as their own users: a 0600 root key means
+        # neither can load it and smtpd never greets a client.
+        chown root:postfix "$dir/key.pem" "$dir/cert.pem"
+        chmod 0640 "$dir/key.pem"
+        chmod 0644 "$dir/cert.pem"
       fi
     '';
   };
@@ -86,7 +90,10 @@ in
     };
   };
 
-  networking.firewall.allowedTCPPorts = [ 25 465 587 993 ];
+  # dovecot reads the same key as postfix.
+  users.users.dovecot.extraGroups = [ "postfix" ];
+
+  networking.firewall.allowedTCPPorts = [ 25 465 587 993 143 ];
 
   # The domain list is a runtime secret path, so it cannot be read at build
   # time; cluster-pages renders it into the mail directory alongside the rest.
