@@ -98,6 +98,9 @@
   # dovecot 2.4 renamed this: `disable_plaintext_auth` is gone and is a fatal
   # config error, which took the whole mail runtime down.
   services.dovecot2.settings.auth_allow_cleartext = lib.mkForce true;
+  # ...but dollying cleartext auth out is fatal while ssl is *required*: the
+  # public hop terminates TLS at the edge, so imaps itself is not offered here.
+  services.dovecot2.settings.ssl = lib.mkForce "yes";
 
   # Same reason on submission: the edge already did TLS, so AUTH must be
   # allowed on the internal hop.
