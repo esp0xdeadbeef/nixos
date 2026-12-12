@@ -72,10 +72,6 @@ in
     # cannot create a pod sandbox without it, so every pod (including the
     # ingress) sits in ContainerCreating. The force is deliberate.
     environment.etc.hosts.enable = lib.mkForce true;
-    environment.etc."hosts".text = ''
-      127.0.0.1 localhost
-      ::1 localhost
-    '';
 
 
     # An agent without a server to dial is a configuration error, not a default.
