@@ -45,6 +45,9 @@ let
           metadata.labels.app = "traefik";
           spec = {
             serviceAccountName = "traefik";
+            # Without this the projected token is missing and the ingress
+            # provider refuses to start ("open .../serviceaccount/token").
+            automountServiceAccountToken = true;
             hostNetwork = true;
             dnsPolicy = "ClusterFirstWithHostNet";
             containers = [
