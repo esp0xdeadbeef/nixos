@@ -199,3 +199,27 @@ BLOCKED on identifying which unit fails in the candidate. Units that can plausib
 fail on first boot (missing secret before sops-nix installs it) were made
 order-dependent on `sops-install-secrets` and the pages renderer now exits 0 when
 its secret is absent, but that was not enough to make a candidate pass.
+
+### What actually serves the site today
+
+After a full VM stop/start:
+
+    every configured apex 200, admin panels 200, unknown host 404
+    kubectl get ds -n kube-system | grep traefik -> (no DaemonSet)
+    kubectl get ingressclass -> traefik (default)
+
+So the ingress is k3s's own addon Traefik, while the two objects that make routing
+work at all — the IngressClass and the `ingressClassName` on the rendered
+Ingresses — live in etcd and survive reboots. The declared DaemonSet in the repo
+is therefore redundant today: the addon wins because it installs at boot, and the
+cluster objects persist.
+
+BLOCKED on two remaining items, both measured:
+
+1. The manager still rejects every candidate image (`current` stays the 01:28
+   image after each 35-minute host rebuild), so declarative changes to the guest
+   cannot be delivered. The probe fails an image if any unit is failed; the
+   candidate's failing unit has not been identified because the rejected image
+   cannot be inspected without booting it in isolation.
+2. Mailboxes: postfix/dovecot run, but the mailbox-set secrets are declared only
+   in the never-booted image, so `doveadm auth test cluster@…` still fails.
