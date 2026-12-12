@@ -397,4 +397,40 @@ in
       ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-nixos-eval-watch.sh";
     };
   };
+  # The deterministic transaction manager is the only component allowed to
+  # merge a pushed FS branch into main. Run it on its own timer as well as from
+  # the loop, so a pushed branch cannot sit forever when a loop tick is busy.
+  systemd.services.router-txn-manager = {
+    description = "Router transaction merge gate";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ] ++ environment ++ [
+        "ROUTER_TXN_TEST_TIMEOUT=7200"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "0";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-txn-manager.sh";
+    };
+  };
+
+  systemd.timers.router-txn-manager = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "5min";
+      Persistent = true;
+    };
+  };
+
 }
