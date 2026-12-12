@@ -104,14 +104,18 @@ in
     script = ''
       set -euo pipefail
       pw=$(cat ${config.sops.secrets.mail_test_password.path})
-      printf 'postmaster:{PLAIN}%s\n' "$pw" > /etc/dovecot/users
-      chown root:dovecot /etc/dovecot/users
-      chmod 0640 /etc/dovecot/users
+      # /etc is a symlink into the store: a file written there disappears on the
+      # next switch, which is why authentication silently broke after rollout.
+      install -d -m 0750 /var/lib/dovecot
+      printf 'postmaster:{PLAIN}%s\n' "$pw" > /var/lib/dovecot/users
+      chown root:dovecot /var/lib/dovecot/users
+      chmod 0640 /var/lib/dovecot/users
     '';
   };
 
   systemd.tmpfiles.rules = [
     "d /var/lib/mail-domains 0755 root root -"
+    "d /var/lib/dovecot 0750 root dovecot -"
     "d /var/vmail 0750 vmail vmail -"
     "d /var/vmail/postmaster 0750 vmail vmail -"
   ];
@@ -135,7 +139,7 @@ in
     settings.ssl_key = "/var/lib/mail/tls/key.pem";
     settings.protocols = "imap";
     settings.mail_location = "maildir:~/Maildir";
-    settings.passdb = [{ driver = "passwd-file"; args = "/etc/dovecot/users"; }];
+    settings.passdb = [{ driver = "passwd-file"; args = "/var/lib/dovecot/users"; }];
     settings.userdb = [{ driver = "static"; args = "uid=vmail gid=vmail home=/var/vmail/%u"; }];
     settings.disable_plaintext_auth = "no";
   };
