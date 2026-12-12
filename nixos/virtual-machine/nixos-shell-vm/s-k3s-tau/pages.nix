@@ -103,6 +103,7 @@ let
               echo "kind: Ingress"
               echo "metadata: { name: home-page, namespace: home }"
               echo "spec:"
+              echo "  ingressClassName: traefik"
               echo "  rules:"
               for d in $domains; do
                 printf '    - host: %s\n' "$d"
@@ -113,6 +114,7 @@ let
               echo "kind: Ingress"
               echo "metadata: { name: admin, namespace: home }"
               echo "spec:"
+              echo "  ingressClassName: traefik"
               echo "  rules:"
               for d in $domains; do
                 printf '    - host: admin.%s\n' "$d"
