@@ -54,7 +54,10 @@ in
     # Virtual domains are the configured hosted domains; nothing is delivered
     # locally on this node, everything is virtual-mailbox territory.
     settings.main = {
-      mydestination = lib.mkForce "";
+      # The demonstration mailbox is a system account with a Maildir, so
+      # postfix local delivery and dovecot read the same files.
+      mydestination = "${mailName}, localhost";
+      home_mailbox = "Maildir/";
       inet_interfaces = "all";
       message_size_limit = 52428800;
       # CoreDNS cannot answer PTR for mesh addresses, and postfix does the
@@ -115,6 +118,12 @@ in
   ];
 
   users.users.vmail = { isSystemUser = true; group = "vmail"; home = "/var/vmail"; };
+  users.users.postmaster = {
+    isSystemUser = true;
+    group = "vmail";
+    home = "/var/vmail/postmaster";
+    createHome = true;
+  };
   users.groups.vmail = { };
 
   services.dovecot2 = {
@@ -126,7 +135,7 @@ in
     settings.ssl_cert = "/var/lib/mail/tls/cert.pem";
     settings.ssl_key = "/var/lib/mail/tls/key.pem";
     settings.protocols = "imap";
-    settings.mail_location = "maildir:/var/vmail/%u";
+    settings.mail_location = "maildir:~/Maildir";
     settings.passdb = [{ driver = "passwd-file"; args = "/etc/dovecot/users"; }];
     settings.userdb = [{ driver = "static"; args = "uid=vmail gid=vmail home=/var/vmail/%u"; }];
     settings.disable_plaintext_auth = "no";
