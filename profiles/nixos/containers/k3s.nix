@@ -68,6 +68,10 @@ in
     # containerd refuses to create a pod sandbox without /etc/hosts ("failed to
     # generate sandbox hosts file"), and this guest profile does not get one:
     # every pod, including the ingress, then sits in ContainerCreating forever.
+    # The nixos-shell-vm helper module disables this file, and containerd
+    # cannot create a pod sandbox without it, so every pod (including the
+    # ingress) sits in ContainerCreating. The force is deliberate.
+    environment.etc.hosts.enable = lib.mkForce true;
     environment.etc."hosts".text = ''
       127.0.0.1 localhost
       ::1 localhost
