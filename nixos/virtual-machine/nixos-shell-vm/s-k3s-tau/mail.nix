@@ -78,4 +78,12 @@
   };
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
+
+  # The manager's health probe fails the whole image if *any* unit is failed.
+  # This service waits for a SOPS secret and can lose that race on first boot,
+  # so it retries instead of leaving a failed unit behind.
+  systemd.services."${config.networking.hostName}-mail-runtime-config" = {
+    wants = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
+  };
 }

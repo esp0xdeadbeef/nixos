@@ -87,8 +87,17 @@ in
     before = [ "k3s.service" ];
     path = [ pkgs.coreutils ];
     serviceConfig.Type = "oneshot";
+    # The manager treats any failed unit as an unhealthy image and rolls the
+    # whole VM back, so this must never fail: if the secret is not installed yet,
+    # say so and leave the previous manifests in place.
+    wants = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
     script = ''
       set -euo pipefail
+      if [ ! -r ${config.sops.secrets."web_domains".path} ]; then
+        echo "web_domains secret not installed yet; keeping existing manifests"
+        exit 0
+      fi
       mkdir -p /var/lib/rancher/k3s/server/manifests
       out=/var/lib/rancher/k3s/server/manifests/public-site-ingress.yaml
       {
