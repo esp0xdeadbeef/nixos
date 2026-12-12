@@ -22,7 +22,7 @@
     script = ''
       nft=${lib.getExe' pkgs.nftables "nft"}
       $nft list chain ip nat nixos-nat-post | grep -q 'dport { 25, 80, 143, 443, 465, 587 }' || {
-        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport { 25, 80, 143, 443, 465, 587 } masquerade
+        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport { 80, 443, 5353 } masquerade
         $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" udp dport 5353 masquerade
         $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport 5353 masquerade
       }
@@ -44,13 +44,8 @@
       # mail host today, but the edge must be able to carry 25/465/587/993 into
       # the node the moment a mail workload exists there, otherwise "mail in
       # the cluster" is unreachable no matter what runs in k8s.
-      { sourcePort = 25; destination = "100.64.0.21:25"; proto = "tcp"; }
-      { sourcePort = 465; destination = "100.64.0.21:465"; proto = "tcp"; }
-      { sourcePort = 587; destination = "100.64.0.21:587"; proto = "tcp"; }
-      { sourcePort = 993; destination = "100.64.0.21:993"; proto = "tcp"; }
       # IMAP without TLS while the cluster has no certificate of its own; 993
       # stays wired so switching it on is a server-side change only.
-      { sourcePort = 143; destination = "100.64.0.21:143"; proto = "tcp"; }
     ];
   };
 

@@ -81,6 +81,18 @@ in
       # Small responses are answered from here; the origin (the cluster) is only
       # hit on a miss. 10s freshness: the page changes rarely, and a stale-by-10s
       # cache is worth far more than a per-request round trip over the mesh.
+      # Mail is proxied, not DNAT'd. A userland TCP proxy makes this host the
+      # client to the cluster, so the reply path is this host's own socket and
+      # neither kube-proxy nor conntrack can black-hole it -- which is exactly
+      # what DNAT into the mesh kept doing.
+      streamConfig = ''
+        server { listen 25;  proxy_pass 100.64.0.21:25;  proxy_connect_timeout 10s; }
+        server { listen 465; proxy_pass 100.64.0.21:465; proxy_connect_timeout 10s; }
+        server { listen 587; proxy_pass 100.64.0.21:587; proxy_connect_timeout 10s; }
+        server { listen 143; proxy_pass 100.64.0.21:143; proxy_connect_timeout 10s; }
+        server { listen 993; proxy_pass 100.64.0.21:993; proxy_connect_timeout 10s; }
+      '';
+
       appendHttpConfig = ''
         proxy_cache_path /var/cache/nginx/site levels=1:2 keys_zone=site:20m
                          max_size=1g inactive=10m use_temp_path=off;
