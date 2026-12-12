@@ -56,7 +56,7 @@ in
     settings.main = {
       # The demonstration mailbox is a system account with a Maildir, so
       # postfix local delivery and dovecot read the same files.
-      mydestination = "${mailName}, localhost";
+      mydestination = "${mailName} localhost";
       home_mailbox = "Maildir/";
       inet_interfaces = "all";
       message_size_limit = 52428800;
@@ -105,7 +105,7 @@ in
     script = ''
       set -euo pipefail
       pw=$(cat ${config.sops.secrets.mail_test_password.path})
-      printf 'postmaster:{PLAIN}%s:1000:1000::/var/vmail/postmaster::\n' "$pw" > /etc/dovecot/users
+      printf 'postmaster:{PLAIN}%s\n' "$pw" > /etc/dovecot/users
       chown root:dovecot /etc/dovecot/users
       chmod 0640 /etc/dovecot/users
     '';
