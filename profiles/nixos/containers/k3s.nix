@@ -82,11 +82,20 @@ in
       }
     ];
 
+    systemd.tmpfiles.rules = [
+      "d /persist/var/lib/rancher 0700 root root -"
+    ];
+
     services.k3s =
       {
         enable = true;
         inherit (cfg) role;
         extraFlags = [
+          # The VM root filesystem is rebuilt from the image on every start, so
+          # /var/lib/rancher would be empty each boot and the node would come up
+          # as a brand-new cluster: no nodes, no ingresses, nothing. Keep the
+          # control-plane state on the persistent disk instead.
+          "--data-dir=/persist/var/lib/rancher"
           # servicelb off: no LoadBalancer is used, the ingress binds 80/443
           # itself. traefik off: k3s's addon is a one-shot Helm job whose
           # manifest is re-applied on every start, which resets the Service and
