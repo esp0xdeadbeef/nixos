@@ -16,6 +16,9 @@
   # Activation-script mode cannot install secrets on an impermanent guest, and
   # the service that does it only exists when this is on.
   sops.useSystemdActivation = true;
+  # There is no ssh host key at the default path on this guest; the age key is
+  # the identity sops-nix should use.
+  sops.age.sshKeyPaths = [ ];
 
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")

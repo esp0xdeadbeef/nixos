@@ -12,8 +12,14 @@
     profiles.nixos.mail.mailbox-sets
   ];
 
-  # Discover secrets/mailbox-*.yaml; account entries come from mail-account-*.yaml.
-  local.mail.mailboxSets.enable = true;
+  # The node is not a recipient of secrets/mailbox-*.yaml, and sops-install-secrets
+  # decrypts every declared secret -- one unreadable file aborts the whole
+  # install and leaves /run/secrets empty. An explicit empty list keeps the
+  # mailbox sets off this host until that recipient decision is made.
+  local.mail.mailboxSets = {
+    enable = true;
+    names = [ ];
+  };
 
   profiles.mail.server = {
     enable = true;
