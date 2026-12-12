@@ -172,16 +172,18 @@ def is_privacy_source(path: str) -> bool:
 
 
 def is_allowed_address_literal(value: str) -> bool:
-    """Loopback is an allowed range, not identity.
+    """Private infrastructure addresses are not identity.
 
-    `127.0.0.1` appears in ordinary configuration -- an /etc/hosts entry, a bind
-    address, a health check -- so denylisting it rejects files that leak
-    nothing and pushes working configuration out of the repository.
+    Loopback and the mesh/CGNAT range appear in ordinary configuration -- an
+    /etc/hosts entry, a bind address, a NAT target, a mesh peer -- and the
+    repository policy allows RFC1918/ULA/private ranges. Denylisting those
+    literals rejects files that leak nothing and blocks legitimate config.
     """
     try:
-        return ipaddress.ip_address(value.strip().strip("[]")).is_loopback
+        address = ipaddress.ip_address(value.strip().strip("[]"))
     except ValueError:
         return False
+    return address.is_loopback or not address.is_global
 
 
 def add_pattern(patterns: set[str], value: str, *, split_words: bool = False) -> None:
