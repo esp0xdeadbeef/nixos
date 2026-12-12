@@ -29,19 +29,12 @@ in
     settings.main = {
       mydestination = lib.mkForce "";
       inet_interfaces = "all";
-      smtpd_tls_security_level = "may";
-      smtpd_use_tls = "yes";
       message_size_limit = 52428800;
     };
     mapFiles = {
       virtual_mailbox_domains = pkgs.writeText "virtual_mailbox_domains" "";
     };
     enableSubmission = true;
-    enableSubmissions = true;
-    submissionsOptions = {
-      smtpd_tls_security_level = "may";
-      smtpd_sasl_auth_enable = "yes";
-    };
   };
 
   services.dovecot2 = {
