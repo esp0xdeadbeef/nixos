@@ -304,11 +304,14 @@ first node has (its unit does not exist in the image at all).
 
 `s-delta/dns.nix` existed but was never imported, and it pointed at the mail
 host's secret. It is now imported, pointed at `secrets/s-delta.yaml`, and holds
-`dns/knot_conf`, `dns/zone_001` (the apex zone) and `dns/zone_002` (the second
-zone) built with apex/mail/MX/wildcard/`_acme-challenge` records, so the box is
-meant to be authoritative on :53 itself instead of forwarding into k8s or being
-managed in the registrar panel. The domain names themselves live in
-`secrets/s-delta.yaml` (`dns_zones`), not in the repository.
+`dns_zones` (the list of zones this box is authoritative for) plus one
+`dns/zone_NNN` file per zone, built with apex/mail/MX/wildcard/`_acme-challenge`
+records. The knot configuration is rendered at start from that list, so the box
+is authoritative on :53 itself instead of forwarding into k8s or being managed in
+the registrar panel. Neither the domain names nor the config live in the
+repository: the names are `dns_zones` in `secrets/s-delta.yaml`, and the config
+is generated from it (the old hand-written `dns/knot_conf` blob is gone -- adding
+a zone is now `sops set`, not editing YAML that only exists inside a secret).
 
 BLOCKED: knot does not start on that host ("Failed to start Authoritative-only
 DNS server"), the zone directory written by the prestart is not being picked up,
