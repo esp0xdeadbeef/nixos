@@ -223,3 +223,22 @@ BLOCKED on two remaining items, both measured:
    cannot be inspected without booting it in isolation.
 2. Mailboxes: postfix/dovecot run, but the mailbox-set secrets are declared only
    in the never-booted image, so `doveadm auth test cluster@…` still fails.
+
+### The probe is literally "no failed units", and one unit still fails
+
+The repository already documents this for the router guests: a diagnostic unit that
+exits non-zero once makes the manager read the whole guest as dead, because
+`qga-systemd-health` is exactly
+
+    systemctl list-units --state=failed --no-legend --plain --no-pager
+
+and any output fails the image. Every optional unit in the candidate therefore has
+to be incapable of failing on first boot. The renderers were made tolerant
+(`domains=$(... || true)`, early `exit 0` when the secret is absent) and ordered
+after `sops-install-secrets`, and `mail-tls` now precedes both postfix and dovecot,
+yet candidates are still rejected — so at least one more unit fails and it is not
+visible from the manifests.
+
+BLOCKED on enumerating that unit, which requires booting the rejected image in
+isolation and running `systemctl --failed` inside it. Nothing in the running guest
+can reveal it: the running image has no failed units at all.
