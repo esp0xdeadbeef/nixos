@@ -67,7 +67,7 @@ creation_rules:
   # The cluster hosts run the mailbox sets, so they are recipients in their own
   # right -- but only for the set that belongs to them, never for the prod
   # mailbox files.
-  - path_regex: '^(secrets/)*mail-(account|mailbox)-cluster\.(env|ya?ml)$'
+  - path_regex: '^(secrets/)*(mail-account-cluster|mailbox-cluster)\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
