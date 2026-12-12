@@ -106,3 +106,21 @@ hash reported by vm-update is unchanged before and after the edit.
 
 BLOCKED there: until that image actually rebuilds, the ingress address answers
 locally and times out remotely, and the edge serves 504 for every host.
+
+### Ingress: what is actually in the way
+
+`services.k3s.manifests` is evaluated (`nix eval ... .services.k3s.manifests`
+returns acme-dns, ingress, public-site) but on this guest only the runtime
+rendered files appear in /var/lib/rancher/k3s/server/manifests; `ingress.yaml`
+and `acme-dns.yaml` are absent, so the declared Traefik DaemonSet never exists and
+k3s's leftover addon manifest installs the chart instead — which resets the
+Service on every boot and leaves the edge with a timeout.
+
+The ingress manifest is now installed by a unit before k3s starts (same mechanism
+as the pages renderer), and the addon leftovers are removed by that unit. That
+change is committed as 6f3f824e.
+
+BLOCKED on the delivery path, not the configuration: the VM service launches a
+conf file baked into s-tau's host generation, so a new image only takes effect
+after rebuilding s-tau itself (25+ minutes, still running); and s-tau cannot reach
+GitHub, so commits have to be shipped as git bundles.
