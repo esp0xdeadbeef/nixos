@@ -12,6 +12,13 @@
 {
   # Without this the sops-nix installer unit is never generated and
   # /run/secrets stays empty, so every SOPS-backed service waits forever.
+  # The VM manager boots the kernel/initrd straight from the store, so a
+  # bootloader is neither needed nor installable: grub-install fails on the
+  # virtio root and that failure discards the whole activation, which is why
+  # no in-guest switch ever took effect.
+  boot.loader.grub.enable = lib.mkForce false;
+  boot.loader.systemd-boot.enable = lib.mkForce false;
+
   sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
   # Activation-script mode cannot install secrets on an impermanent guest, and
   # the service that does it only exists when this is on.
