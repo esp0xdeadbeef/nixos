@@ -21,10 +21,7 @@
     # internal interface so replies are handled without hand-written nft.
     internalInterfaces = [ "nebula.mesh" ];
     forwardPorts = [
-      # Temporary: while knot on this host does not start, the cluster's
-      # authoritative server still has to answer the delegated zones.
-      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "udp"; }
-      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "tcp"; }
+      # knot on this host is authoritative on :53; nothing is forwarded to k8s.
       # Mail transports belong to the cluster too: MX already points at the
       # mail host today, but the edge must be able to carry 25/465/587/993 into
       # the node the moment a mail workload exists there, otherwise "mail in
@@ -64,6 +61,24 @@
         iptables -t nat -A POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE
       iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE 2>/dev/null ||
         iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE
+    '';
+  };
+
+  # Publishes this host's addresses for services whose listener config is
+  # generated from them (knot). Computed from the interface, never a literal.
+  systemd.services.s-delta-network-addresses = {
+    description = "Publish this host's public addresses";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "knot.service" ];
+    path = with pkgs; [ iproute2 gawk coreutils ];
+    serviceConfig.Type = "oneshot";
+    serviceConfig.RemainAfterExit = true;
+    script = ''
+      set -euo pipefail
+      out=/run/s-delta-network-addresses.env
+      v4=$(ip -4 -o addr show dev enp1s0 scope global | ${pkgs.gawk}/bin/awk '{print $4}' | cut -d/ -f1 | head -1)
+      v6=$(ip -6 -o addr show dev enp1s0 scope global | ${pkgs.gawk}/bin/awk '{print $4}' | cut -d/ -f1 | head -1)
+      printf 'PUBLIC_IPV4=%s\nWEB_IPV6=%s\n' "$v4" "$v6" > "$out"
     '';
   };
 }

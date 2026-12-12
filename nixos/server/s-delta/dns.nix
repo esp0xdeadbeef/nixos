@@ -55,6 +55,14 @@ in
       restartUnits = [ "knot.service" ];
     };
 
+    "dns_zones" = {
+      sopsFile = runtimeSopsFile;
+      owner = "knot";
+      group = "knot";
+      mode = "0440";
+      restartUnits = [ "knot.service" ];
+    };
+
     "dns/zone_002" = {
       sopsFile = runtimeSopsFile;
       owner = "knot";
@@ -64,13 +72,23 @@ in
     };
   };
 
+  # knot's listener config references addresses that this unit publishes; without
+  # the ordering knot starts first and dies with a useless "Failed to start".
+  systemd.services.${networkAddressesService}.before = [ "knot.service" ];
+
+  # Let the module generate the config: hand-written knot YAML/conf was rejected
+  # by the parser ("item 'zone' (invalid item)", "domain ... identifier not
+  # supported"), and that schema is the module's job to know.
+  # Nothing about the zones is written here: the list comes from SOPS and the
+  # config is rendered at start, so adding a domain is a secret, not a code edit.
   services.knot = {
     enable = true;
-    checkConfig = false;
-    settingsFile = dnsKnotConfPath;
+    settingsFile = "/run/knot/knot.conf";
   };
 
   systemd.services.knot = {
+    after = [ networkAddressesUnit ];
+    requires = [ networkAddressesUnit ];
     preStart = lib.mkBefore ''
       ${waitForReadableFiles "knot" [
         dnsKnotConfPath
@@ -78,6 +96,37 @@ in
         dnsZone2Path
       ]}
       ${lib.getExe prepareKnotRuntime}
+
+      zone_list=$(tr -s ' \n' '\n' < ${config.sops.secrets.dns_zones.path})
+      conf=/run/knot/knot.conf
+      {
+        echo "server:"
+        echo "  listen: 0.0.0.0@53"
+        echo "  listen: ::@53"
+        echo "  rundir: /run/knot"
+        echo "  user: knot"
+        echo "keystore:"
+        echo "  - id: default"
+        echo "    backend: pem"
+        echo "    config: /var/lib/knot/keys"
+        echo "policy:"
+        echo "  - id: default"
+        echo "    keystore: default"
+        echo "zone:"
+        i=0
+        for d in $zone_list; do
+          i=$((i + 1))
+          f=$(printf '%s/zone_%03d.db' ${lib.escapeShellArg knotRuntimeZoneDir} "$i")
+          echo "  - domain: $d"
+          echo "    file: $f"
+          echo "    storage: /var/lib/knot"
+          echo "    dnssec-policy: default"
+          echo "    dnssec-signing: on"
+        done
+        echo "log:"
+        echo "  - target: stderr"
+        echo "    any: info"
+      } > "$conf"
     '';
     serviceConfig.TimeoutStartSec = "5min";
   };

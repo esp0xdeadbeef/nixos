@@ -29,7 +29,7 @@ in
     ./network.nix
     ./packages.nix
     ./ingress.nix
-    # ./dns.nix   # knot does not start yet; zone data is staged in secrets/s-delta.yaml
+    ./dns.nix
     ./hardware.nix
     ./ssh.nix
     ./upgrade.nix
