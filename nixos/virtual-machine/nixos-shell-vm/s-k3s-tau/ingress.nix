@@ -36,6 +36,14 @@ let
       subjects = [{ kind = "ServiceAccount"; name = "traefik"; namespace = "kube-system"; }];
     }
     {
+      # Without this object Traefik (filtered to class "traefik") has nothing to
+      # match, drops every route and answers 404 for hosts that resolve fine.
+      apiVersion = "networking.k8s.io/v1";
+      kind = "IngressClass";
+      metadata.name = "traefik";
+      spec.controller = "traefik.io/ingress-controller";
+    }
+    {
       apiVersion = "apps/v1";
       kind = "DaemonSet";
       metadata = { name = "traefik"; namespace = "kube-system"; labels.app = "traefik"; };
