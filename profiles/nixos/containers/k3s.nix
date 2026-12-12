@@ -91,7 +91,11 @@ in
           # the node through klipper-lb. Disabling it while also expecting a
           # hand-declared DaemonSet is how the ingress vanished on rebuild.
 
-        ] ++ map (san: "--tls-san=${san}") cfg.tlsSans;
+          # The ingress must be reachable over the mesh, not the VM's LAN NIC:
+          # klipper-lb binds whatever the node advertises as external, and the
+          # edge dials the nebula address.
+        ] ++ lib.optional (cfg.tlsSans != [ ]) "--node-external-ip=${lib.head cfg.tlsSans}"
+        ++ map (san: "--tls-san=${san}") cfg.tlsSans;
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is
         # being retired by the Kubernetes project, so this deliberately does not
