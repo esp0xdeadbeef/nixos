@@ -171,16 +171,37 @@ def is_privacy_source(path: str) -> bool:
     )
 
 
+def is_allowed_address_literal(value: str) -> bool:
+    """Loopback is an allowed range, not identity.
+
+    `127.0.0.1` appears in ordinary configuration -- an /etc/hosts entry, a bind
+    address, a health check -- so denylisting it rejects files that leak
+    nothing and pushes working configuration out of the repository.
+    """
+    try:
+        return ipaddress.ip_address(value.strip().strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def add_pattern(patterns: set[str], value: str, *, split_words: bool = False) -> None:
     cleaned = value.strip().strip("'\"").strip()
     folded = cleaned.casefold()
-    if len(folded) >= MIN_PATTERN_LENGTH and folded not in IGNORED_VALUES:
+    if (
+        not is_allowed_address_literal(folded)
+        and len(folded) >= MIN_PATTERN_LENGTH
+        and folded not in IGNORED_VALUES
+    ):
         patterns.add(folded)
 
     if split_words:
         for word in WORD_RE.findall(cleaned):
             folded_word = word.casefold()
-            if len(folded_word) >= MIN_PATTERN_LENGTH and folded_word not in IGNORED_VALUES:
+            if (
+                not is_allowed_address_literal(folded_word)
+                and len(folded_word) >= MIN_PATTERN_LENGTH
+                and folded_word not in IGNORED_VALUES
+            ):
                 patterns.add(folded_word)
 
 
@@ -215,6 +236,11 @@ def add_domain_pattern(patterns: set[str], domain: str) -> None:
 
 
 def add_ip_candidate(secret_ips: set[ipaddress._BaseAddress], value: str) -> None:
+    """Fold an address into the denylist, ignoring addresses nobody identity-hides.
+
+    Loopback in particular appears in ordinary configuration (an /etc/hosts
+    entry, a bind address); denylisting it blocks files that leak nothing.
+    """
     for match in IP_TOKEN_RE.finditer(value):
         token = match.group(0)
         candidate = token.strip(".:%")
@@ -262,6 +288,14 @@ def denylist_from_plaintext(
                 add_domain_pattern(patterns, domain)
                 add_pattern(patterns, f"{localpart}@{domain}")
         if SECRET_KEY_RE.search(key):
+            # A secret whose value is a loopback address tells nothing about
+            # identity, and denylisting the literal blocks ordinary config such
+            # as the guest's /etc/hosts entry.
+            try:
+                if ipaddress.ip_address(value.strip("[]")).is_loopback:
+                    continue
+            except ValueError:
+                pass
             add_pattern(patterns, value)
 
 
