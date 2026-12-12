@@ -71,5 +71,22 @@ let
   ]);
 in
 {
-  services.k3s.manifests.ingress.source = pkgs.writeText "ingress.yaml" manifest;
+  # `services.k3s.manifests` did not survive on this guest (the directory is
+  # rebuilt at boot and only the runtime-rendered files reappear), so the
+  # manifest is written by a unit before k3s starts, the same way the pages
+  # renderer writes its objects.
+  systemd.services.ingress-manifest = {
+    description = "Install the declared Traefik DaemonSet";
+    wantedBy = [ "k3s.service" ];
+    before = [ "k3s.service" ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      set -euo pipefail
+      dir=/var/lib/rancher/k3s/server/manifests
+      mkdir -p "$dir"
+      install -m 0644 ${pkgs.writeText "ingress.yaml" manifest} "$dir/ingress.yaml"
+      # A leftover addon manifest would reinstall the chart and reset the Service.
+      rm -f "$dir/traefik.yaml" "$dir/traefik-config.yaml"
+    '';
+  };
 }
