@@ -233,8 +233,8 @@ in
   systemd.timers.router-perf-audit = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnBootSec = "1h";
-      OnUnitActiveSec = "24h";
+      OnBootSec = "2min";
+      OnUnitActiveSec = "10min";
       Persistent = true;
     };
   };
