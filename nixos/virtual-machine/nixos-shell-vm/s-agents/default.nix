@@ -5,10 +5,14 @@
 , profiles
 , ...
 }:
+let
+  cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
+in
 {
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     ./router-bot.nix
+    profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
     profiles.nixos.llm-clients.agent-model
@@ -21,6 +25,15 @@
     # declarations pick it up without a per-key sopsFile override.
     profiles.nixos.network.nebula-mesh
   ];
+
+  # The fleet cache is a binary cache for store paths and derivations, not an
+  # eval cache. `nix eval` still runs locally; `nix build`/`nix path-info`
+  # can substitute from s-sigma instead of rebuilding.
+  local.nix.binaryCache = {
+    enable = true;
+    url = cacheIdentities.caches.fleet.url;
+    publicKeys = [ cacheIdentities.caches.fleet.publicKey ];
+  };
 
   sops.defaultSopsFile = relativeRepo.sourcePath "secrets/s-agents.yaml";
   sops.age.sshKeyPaths = [ "/persist/etc/ssh/ssh_host_ed25519_key" ];
