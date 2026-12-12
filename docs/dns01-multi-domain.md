@@ -60,3 +60,17 @@ BLOCKED (remaining):
    still a manual lego run even though the authority is now the cluster.
 3. Mail is not in the cluster at all: MX points at the mail host, which runs
    postfix/dovecot; nothing in k8s speaks SMTP or IMAP.
+
+## Mail on the cluster node — state
+
+`mail/server/env` and `mail/network/env` now exist in the node's SOPS document,
+and `s-k3s-tau/mail.nix` imports `profiles.nixos.mail.server` plus
+`profiles.nixos.mail.mailbox-sets`, so the SOPS mailbox YAML is meant to become
+virtual accounts the way it does on the mail host.
+
+BLOCKED: on the deployed node only `postfix.service`, `dovecot.service` and
+`mail-tls.service` exist. The profile's own units (`<host>-mail-runtime-config`,
+shared subscriptions, retention, DANE check) are absent, so no runtime config is
+rendered into /run/<host>/mail and the SOPS accounts are not materialised.
+Until those units appear, `doveadm auth test` cannot succeed for any mailbox set
+account and the SMTP→IMAP round trip cannot be demonstrated on the new stack.
