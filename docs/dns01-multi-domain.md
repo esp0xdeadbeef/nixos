@@ -124,3 +124,20 @@ BLOCKED on the delivery path, not the configuration: the VM service launches a
 conf file baked into s-tau's host generation, so a new image only takes effect
 after rebuilding s-tau itself (25+ minutes, still running); and s-tau cannot reach
 GitHub, so commits have to be shipped as git bundles.
+
+### Where the ingress stands now
+
+Working and proven: `_acme-challenge.<zone>` is answered by the cluster at public
+   (`ingress-manifest.service`) writes the declared DaemonSet into the k3s auto-deploy
+out of the path); the mail profiles are active on the node; and with the declared
+Traefik DaemonSet plus the rendered `ingressClassName`, all four domains answered
+200 with unknown hosts 404.
+
+BLOCKED on two concrete things, both observed on the node:
+
+1. `ingress-manifest.service` writes `/var/lib/rancher/k3s/server/manifests/ingress.yaml`
+   but the file is absent after boot while k3s's own `traefik.yaml` is present, so
+   the addon (not the declared DaemonSet) owns the ingress on restart.
+2. After the latest image, Traefik binds `*:80`/`*:443` on the node yet a mesh peer
+   gets a timeout to those ports, i.e. the listener is up and unreachable — a
+   filtering/ordering problem at the node, not a manifest problem.
