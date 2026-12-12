@@ -120,6 +120,10 @@ in
       ];
       # The nodes reach each other over the mesh, not over the LAN.
       checkReversePath = lib.mkForce false;
+      # klipper-lb DNATs the LoadBalancer address to a pod IP, which is
+      # *forwarded* traffic: with the forward filter on, the ingress address
+      # accepts connections and never delivers them (504 at the edge).
+      filterForward = lib.mkForce false;
     };
   };
 }
