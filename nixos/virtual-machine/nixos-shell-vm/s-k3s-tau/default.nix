@@ -29,6 +29,7 @@
     ./acme-dns.nix
     ./pages.nix
     ./mail.nix
+    ./ingress.nix
   ];
 
   sops.secrets = lib.genAttrs [

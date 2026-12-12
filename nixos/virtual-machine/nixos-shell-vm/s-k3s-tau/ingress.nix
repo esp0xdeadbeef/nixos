@@ -1,0 +1,75 @@
+# Traefik, declared here instead of taken from k3s's built-in addon.
+#
+# k3s re-applies its addon manifest on every start: the Helm job reinstalls the
+# chart, which resets the Service (new random nodePorts) and drops any hostPort
+# or hostNetwork settings. That is why the ingress kept disappearing after a
+# rebuild and why the edge saw a timeout instead of a listener.
+#
+# With the addon disabled this DaemonSet owns 80/443 on the node directly, so the
+# public edge dials the mesh address and no klipper-lb / kube-proxy hop is
+# involved in the data path.
+{ lib, pkgs, ... }:
+let
+  image = "rancher/mirrored-library-traefik:3.7.15";
+  manifest = builtins.concatStringsSep "---\n" (map builtins.toJSON [
+    {
+      apiVersion = "v1";
+      kind = "ServiceAccount";
+      metadata = { name = "traefik"; namespace = "kube-system"; };
+    }
+    {
+      apiVersion = "rbac.authorization.k8s.io/v1";
+      kind = "ClusterRole";
+      metadata.name = "traefik";
+      rules = [
+        { apiGroups = [ "" ]; resources = [ "services" "endpoints" "secrets" "pods" "nodes" "namespaces" ]; verbs = [ "get" "list" "watch" ]; }
+        { apiGroups = [ "discovery.k8s.io" ]; resources = [ "endpointslices" ]; verbs = [ "get" "list" "watch" ]; }
+        { apiGroups = [ "extensions" "networking.k8s.io" ]; resources = [ "ingresses" "ingressclasses" ]; verbs = [ "get" "list" "watch" ]; }
+        { apiGroups = [ "extensions" "networking.k8s.io" ]; resources = [ "ingresses/status" ]; verbs = [ "update" ]; }
+      ];
+    }
+    {
+      apiVersion = "rbac.authorization.k8s.io/v1";
+      kind = "ClusterRoleBinding";
+      metadata.name = "traefik";
+      roleRef = { apiGroup = "rbac.authorization.k8s.io"; kind = "ClusterRole"; name = "traefik"; };
+      subjects = [{ kind = "ServiceAccount"; name = "traefik"; namespace = "kube-system"; }];
+    }
+    {
+      apiVersion = "apps/v1";
+      kind = "DaemonSet";
+      metadata = { name = "traefik"; namespace = "kube-system"; labels.app = "traefik"; };
+      spec = {
+        selector.matchLabels.app = "traefik";
+        template = {
+          metadata.labels.app = "traefik";
+          spec = {
+            serviceAccountName = "traefik";
+            hostNetwork = true;
+            dnsPolicy = "ClusterFirstWithHostNet";
+            containers = [
+              {
+                name = "traefik";
+                image = image;
+                args = [
+                  "--entrypoints.web.address=:80"
+                  "--entrypoints.websecure.address=:443"
+                  "--providers.kubernetesingress.ingressclass=traefik"
+                  "--api.dashboard=false"
+                ];
+                ports = [
+                  { name = "web"; containerPort = 80; hostPort = 80; protocol = "TCP"; }
+                  { name = "websecure"; containerPort = 443; hostPort = 443; protocol = "TCP"; }
+                  { name = "traefik"; containerPort = 8080; protocol = "TCP"; }
+                ];
+              }
+            ];
+          };
+        };
+      };
+    }
+  ]);
+in
+{
+  services.k3s.manifests.ingress.source = pkgs.writeText "ingress.yaml" manifest;
+}
