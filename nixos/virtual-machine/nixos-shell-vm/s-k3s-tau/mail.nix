@@ -100,7 +100,7 @@
 
   # Same reason on submission: the edge already did TLS, so AUTH must be
   # allowed on the internal hop.
-  services.postfix.settings.submission.smtpd_tls_auth_only = lib.mkForce false;
+  services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
 
