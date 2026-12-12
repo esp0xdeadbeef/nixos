@@ -90,8 +90,6 @@ in
     };
   };
 
-  # dovecot reads the same key as postfix.
-  users.users.dovecot.extraGroups = [ "postfix" ];
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 993 143 ];
 
