@@ -242,3 +242,23 @@ visible from the manifests.
 BLOCKED on enumerating that unit, which requires booting the rejected image in
 isolation and running `systemctl --failed` inside it. Nothing in the running guest
 can reveal it: the running image has no failed units at all.
+
+### Two independent delivery faults, both measured
+
+1. The manager builds its candidate from a *stale source snapshot*: the image it
+   keeps rejecting contains no reference to `mail/server/env`, so even a
+   successful rollout would not add the mailbox-secret units.
+2. Switching the guest by hand to the system built from the current checkout
+   aborts at the bootloader step:
+
+       grub-install: error: will not proceed with blocklists
+       installing GRUB on /dev/disk/by-id/virtio-root failed
+       Failed to install bootloader
+
+   and the activation is not applied, so `/run/secrets` still holds only the old
+   entries (`mail_test_password`, `web_domains`, nebula). `NIXOS_INSTALL_BOOTLOADER=0`
+   in the environment did not suppress it.
+
+BLOCKED on those two: until one of them is fixed, no declarative change reaches the
+guest. Web and DNS keep working (addon ingress plus etcd objects), mail transport
+runs but has no accounts.
