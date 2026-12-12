@@ -74,3 +74,22 @@ shared subscriptions, retention, DANE check) are absent, so no runtime config is
 rendered into /run/<host>/mail and the SOPS accounts are not materialised.
 Until those units appear, `doveadm auth test` cannot succeed for any mailbox set
 account and the SMTP→IMAP round trip cannot be demonstrated on the new stack.
+
+### Follow-up: why the mail profiles cannot run yet
+
+The new generation does apply (units `s-k3s-tau-mail-runtime-config` and
+`/run/s-k3s-tau/mail` exist), but rendering blocks immediately:
+
+    mail runtime: waiting for readable file: /run/secrets/mail/network/env
+
+and on that host
+
+    ls /run/secrets                      -> No such file or directory
+    ls /run/current-system/etc/systemd/system | grep -i sops -> only the age mount
+    systemctl status sops-install-secrets -> Unit could not be found
+
+So sops-nix is imported and secrets are declared, yet no installer unit exists in
+the deployed system, and therefore no secret path is ever created. BLOCKED on
+that: without /run/secrets the runtime renderer cannot produce accounts, TLS
+paths or Postfix maps, so `doveadm auth test` and the SMTP→IMAP round trip
+cannot be demonstrated on the profile-based stack.
