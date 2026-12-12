@@ -21,8 +21,8 @@
     serviceConfig.RemainAfterExit = true;
     script = ''
       nft=${lib.getExe' pkgs.nftables "nft"}
-      $nft list chain ip nat nixos-nat-post | grep -q 'dport { 25, 143, 465, 587 }' || {
-        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport { 25, 143, 465, 587 } masquerade
+      $nft list chain ip nat nixos-nat-post | grep -q 'dport { 25, 80, 143, 443, 465, 587 }' || {
+        $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport { 25, 80, 143, 443, 465, 587 } masquerade
         $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" udp dport 5353 masquerade
         $nft add rule ip nat nixos-nat-post oifname "nebula.mesh" tcp dport 5353 masquerade
       }
