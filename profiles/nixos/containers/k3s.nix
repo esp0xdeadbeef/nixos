@@ -87,31 +87,16 @@ in
         enable = true;
         inherit (cfg) role;
         extraFlags = [
-          "--disable=servicelb"
+          # servicelb stays *enabled*: the LoadBalancer is what binds 80/443 on
+          # the node through klipper-lb. Disabling it while also expecting a
+          # hand-declared DaemonSet is how the ingress vanished on rebuild.
+
         ] ++ map (san: "--tls-san=${san}") cfg.tlsSans;
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is
         # being retired by the Kubernetes project, so this deliberately does not
         # declare it. servicelb stays disabled: Traefik is a DaemonSet with
         # hostPort 80/443, which is what the public L4 forwarder dials.
-        manifests = lib.mkIf (cfg.role == "server" && cfg.ingress.enable) {
-          traefik-config = {
-            source = (pkgs.formats.yaml { }).generate "traefik-config.yaml" {
-              apiVersion = "helm.cattle.io/v1";
-              kind = "HelmChartConfig";
-              metadata = {
-                name = "traefik";
-                namespace = "kube-system";
-              };
-              spec.valuesContent = builtins.toJSON {
-                deployment.kind = "DaemonSet";
-                ports.web.hostPort = 80;
-                ports.websecure.hostPort = 443;
-                affinity = { };
-              };
-            };
-          };
-        };
       }
       // lib.optionalAttrs (cfg.role == "agent" && cfg.serverAddr != null) {
         inherit (cfg) serverAddr;
