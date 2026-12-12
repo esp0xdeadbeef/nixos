@@ -128,6 +128,7 @@ in
     "d /var/lib/dovecot 0750 root dovecot2 -"
     "d /var/vmail 0750 vmail vmail -"
     "d /var/vmail/postmaster 0770 postmaster vmail -"
+    "d /var/vmail/postmaster/Maildir 0770 postmaster vmail -"
   ];
 
   users.users.vmail = { isSystemUser = true; group = "vmail"; home = "/var/vmail"; };
@@ -150,7 +151,7 @@ in
     settings.protocols = "imap";
     settings.mail_location = "maildir:~/Maildir";
     settings.passdb = [{ driver = "passwd-file"; args = "/var/lib/dovecot/users"; }];
-    settings.userdb = [{ driver = "static"; args = "uid=vmail gid=vmail home=/var/vmail/%u"; }];
+    settings.userdb = [{ driver = "static"; args = "uid=postmaster gid=vmail home=/var/vmail/%u"; }];
     settings.disable_plaintext_auth = "no";
   };
 
