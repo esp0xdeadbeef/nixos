@@ -82,6 +82,40 @@ in
     };
   };
 
+  sops.secrets.mail_test_password = {
+    sopsFile = ../../../../secrets/s-k3s-tau.yaml;
+    restartUnits = [ "dovecot2.service" "postfix.service" ];
+  };
+
+  # One real mailbox so IMAP can authenticate and SMTP can deliver: the store
+  # the old host holds is not ours to copy, but the mechanism must be proven
+  # end to end rather than assumed.
+  # A build-time read of the secret is impossible (it lives at a runtime path),
+  # so the passwd file is written before dovecot starts.
+  systemd.services.dovecot-users = {
+    description = "Render dovecot passwd-file from SOPS";
+    wantedBy = [ "dovecot2.service" ];
+    before = [ "dovecot2.service" ];
+    wants = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
+    serviceConfig.Type = "oneshot";
+    script = ''
+      set -euo pipefail
+      pw=$(cat ${config.sops.secrets.mail_test_password.path})
+      printf 'postmaster:{PLAIN}%s:1000:1000::/var/vmail/postmaster::\n' "$pw" > /etc/dovecot/users
+      chmod 0640 /etc/dovecot/users
+    '';
+  };
+
+  systemd.tmpfiles.rules = [
+    "d /var/lib/mail-domains 0755 root root -"
+    "d /var/vmail 0750 vmail vmail -"
+    "d /var/vmail/postmaster 0750 vmail vmail -"
+  ];
+
+  users.users.vmail = { isSystemUser = true; group = "vmail"; home = "/var/vmail"; };
+  users.groups.vmail = { };
+
   services.dovecot2 = {
     enable = true;
     # No certificate exists on this node yet, and dovecot refuses to start
@@ -91,6 +125,10 @@ in
     settings.ssl_cert = "/var/lib/mail/tls/cert.pem";
     settings.ssl_key = "/var/lib/mail/tls/key.pem";
     settings.protocols = "imap";
+    settings.mail_location = "maildir:/var/vmail/%u";
+    settings.passdb = [{ driver = "passwd-file"; args = "/etc/dovecot/users"; }];
+    settings.userdb = [{ driver = "static"; args = "uid=vmail gid=vmail home=/var/vmail/%u"; }];
+    settings.disable_plaintext_auth = "no";
   };
 
 
@@ -98,5 +136,5 @@ in
 
   # The domain list is a runtime secret path, so it cannot be read at build
   # time; cluster-pages renders it into the mail directory alongside the rest.
-  systemd.tmpfiles.rules = [ "d /var/lib/mail-domains 0755 root root -" ];
+
 }
