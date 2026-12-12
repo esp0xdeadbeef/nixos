@@ -91,17 +91,6 @@ in
     settings.ssl_cert = "/var/lib/mail/tls/cert.pem";
     settings.ssl_key = "/var/lib/mail/tls/key.pem";
     settings.protocols = "imap";
-    # The nested option renders an invalid `service { auth { auth ...` block in
-    # this dovecot version, so the SASL socket is written as raw config.
-    extraConfig = ''
-      service auth {
-        unix_listener /var/spool/postfix/private/auth {
-          mode = 0666
-          user = postfix
-          group = postfix
-        }
-      }
-    '';
   };
 
 
