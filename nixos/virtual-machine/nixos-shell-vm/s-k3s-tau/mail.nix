@@ -105,6 +105,10 @@
   # Same reason on submission: the edge already did TLS, so AUTH must be
   # allowed on the internal hop.
   services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
+  # NixOS's submission service requires TLS before it will advertise AUTH. The
+  # edge already terminated TLS, so on this hop that requirement means clients
+  # see no AUTH mechanism at all ("SMTP AUTH extension not supported").
+  services.postfix.settings.master.submission.smtpd_tls_security_level = lib.mkForce "may";
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
 
