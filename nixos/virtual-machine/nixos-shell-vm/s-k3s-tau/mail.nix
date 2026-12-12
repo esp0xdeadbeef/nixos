@@ -48,8 +48,10 @@
   # yet.
   systemd.services.mail-tls = {
     description = "TLS material for the mail services";
-    wantedBy = [ "postfix.service" ];
-    before = [ "postfix.service" ];
+    # Both daemons read this pair; either one starting first fails once and the
+    # manager then treats the whole image as unhealthy.
+    wantedBy = [ "postfix.service" "dovecot.service" "dovecot2.service" ];
+    before = [ "postfix.service" "dovecot.service" "dovecot2.service" ];
     serviceConfig.Type = "oneshot";
     serviceConfig.RemainAfterExit = true;
     script = ''
