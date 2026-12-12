@@ -57,6 +57,10 @@ in
       mydestination = lib.mkForce "";
       inet_interfaces = "all";
       message_size_limit = 52428800;
+      # CoreDNS cannot answer PTR for mesh addresses, and postfix does the
+      # lookup synchronously before greeting: clients see a completed handshake
+      # and no banner. Logging IPs instead of names is the right trade here.
+      smtpd_peername_lookup = "no";
       smtpd_tls_security_level = "may";
       smtpd_tls_cert_file = "/var/lib/mail/tls/cert.pem";
       smtpd_tls_key_file = "/var/lib/mail/tls/key.pem";
@@ -69,6 +73,10 @@ in
     enableSubmission = true;
     enableSubmissions = true;
     submissionsOptions = {
+      # CoreDNS cannot answer PTR for mesh addresses, and postfix does the
+      # lookup synchronously before greeting: clients see a completed handshake
+      # and no banner. Logging IPs instead of names is the right trade here.
+      smtpd_peername_lookup = "no";
       smtpd_tls_security_level = "may";
       smtpd_sasl_auth_enable = "yes";
     };
