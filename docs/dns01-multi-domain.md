@@ -161,3 +161,24 @@ guest is therefore invisible, no matter how correct it is.
 BLOCKED on that pin. With the same manifest applied by hand the ingress works:
 all four hosts answered 200 and an unknown host 404, with the declared
 IngressClass present.
+
+### Why no image has rolled out since 01:28
+
+The manager records the new image as failed and keeps falling back:
+
+    "current": { "image": "/nix/store/jp0w7bz8…-nixos-vm", "admittedAt": "2026-12-12T01:28:53Z" }
+    "failed":  { "image": "/nix/store/vjcaq68i…-nixos-vm", "admittedAt": "2026-12-12T08:04:24Z" }
+    lastError: null
+
+`vm-update` rebuilds and admits a candidate, the candidate is marked failed, and
+`vm-rollout` then reports "no pending candidate" — so the guest keeps running the
+01:28 image. No log line explains the failure (journal around 08:04 contains only
+libvirt noise), and it reproduces with the VM stopped first and left untouched for
+seven minutes, so it is not a restart/health-timeout artefact.
+
+Consequence: every correct change in this tree (declared Traefik DaemonSet,
+IngressClass, ingressClassName, mailbox-set secrets) is invisible to the cluster,
+while the same objects applied by hand serve all four hosts correctly.
+
+BLOCKED on that failed admission; the next diagnostic is to boot the failed image
+(`vjcaq68i…`) directly and read its console/activaton output.
