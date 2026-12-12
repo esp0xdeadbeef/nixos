@@ -18,7 +18,8 @@
   # mailbox sets off this host until that recipient decision is made.
   local.mail.mailboxSets = {
     enable = true;
-    names = [ ];
+    names = [ "cluster" ];
+    accountNames = [ "mail-account-cluster" ];
   };
 
   profiles.mail.server = {

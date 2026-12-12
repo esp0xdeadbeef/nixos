@@ -51,6 +51,13 @@ IGNORED_VALUES = {
     "abuse",
     "admin",
     "client",
+    # Generic infrastructure vocabulary, not identity: these words appear in
+    # keys and comments throughout the config (a mailbox set called "cluster",
+    # a role name) and denylisting them blocks ordinary configuration.
+    "cluster",
+    "mailbox",
+    "server",
+    "account",
     "contact",
     "default",
     "disabled",
