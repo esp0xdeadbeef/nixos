@@ -21,7 +21,10 @@
     # internal interface so replies are handled without hand-written nft.
     internalInterfaces = [ "nebula.mesh" ];
     forwardPorts = [
-      # knot on this host owns :53 directly; nothing is forwarded into k8s.
+      # Temporary: while knot on this host does not start, the cluster's
+      # authoritative server still has to answer the delegated zones.
+      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "udp"; }
+      { sourcePort = 53; destination = "100.64.0.21:5353"; proto = "tcp"; }
       # Mail transports belong to the cluster too: MX already points at the
       # mail host today, but the edge must be able to carry 25/465/587/993 into
       # the node the moment a mail workload exists there, otherwise "mail in
