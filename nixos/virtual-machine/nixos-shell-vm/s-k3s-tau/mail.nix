@@ -102,7 +102,10 @@ in
   # so the passwd file is written before dovecot starts.
   systemd.services.dovecot-users = {
     description = "Render dovecot passwd-file from SOPS";
-    wantedBy = [ "dovecot2.service" ];
+    # Must run on every boot, not merely as a dovecot dependency: a rollout
+    # that starts dovecot before the secret is installed leaves a stale passdb
+    # and every login fails until the unit is restarted by hand.
+    wantedBy = [ "multi-user.target" "dovecot2.service" ];
     before = [ "dovecot2.service" ];
     wants = [ "sops-install-secrets.service" ];
     after = [ "sops-install-secrets.service" ];
