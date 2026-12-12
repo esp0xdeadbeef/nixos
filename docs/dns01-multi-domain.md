@@ -262,3 +262,27 @@ can reveal it: the running image has no failed units at all.
 BLOCKED on those two: until one of them is fixed, no declarative change reaches the
 guest. Web and DNS keep working (addon ingress plus etcd objects), mail transport
 runs but has no accounts.
+
+### Second node (failover for web/DNS) — state
+
+`--disable` is a server-only k3s flag; the profile passed it to agents, which is
+fatal ("flag provided but not defined: -disable"). The flags are now gated on
+`cfg.role == "server"`, and the second guest got the same no-bootloader treatment
+as the first, so its switch applies (verified: "reloading the following units …
+warning: the following units failed: k3s.service").
+
+That is where it stops:
+
+    k3s: fatal msg="Error: --token is required"
+    nebula-mesh inactive, no 100.64.x address on the guest
+    sops-install-secrets inactive
+
+So the agent has no join token (its config declares no tokenFile, and
+`/var/lib/rancher/k3s/server/node-token` exists on the server) and it has no
+secrets because sops is not installed there (no age key at the persisted path),
+which also means no mesh certificate and therefore no route to the server.
+
+BLOCKED on provisioning that node: age key seeded, nebula certs from
+secrets/s-k3s-sigma.yaml installed, node token sealed as a secret and referenced
+as tokenFile. Until then there is one node, and an edge upstream pool has nothing
+to fail over to.

@@ -46,6 +46,18 @@
   # A self-signed pair until the issuer can hand the cluster a certificate; the
   # delegated _acme-challenge zones make that possible, but nothing drives them
   # yet.
+  # The profile points postfix at an rspamd milter. On this host rspamd cannot
+  # start (its runtime unit requires a DKIM key that does not exist yet), and a
+  # milter that is down rejects *every* message with 451. Until DKIM material is
+  # provisioned, postfix must not consult a milter at all.
+  # CoreDNS cannot answer PTR for mesh addresses, and smtpd performs the lookup
+  # synchronously before the banner: clients complete the handshake and then get
+  # nothing. Log addresses instead of names.
+  services.postfix.settings.main.smtpd_peername_lookup = lib.mkForce "no";
+
+  services.postfix.settings.main.smtpd_milters = lib.mkForce "";
+  services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";
+
   systemd.services.mail-tls = {
     description = "TLS material for the mail services";
     # Both daemons read this pair; either one starting first fails once and the

@@ -93,6 +93,9 @@ in
           # any hostPort/hostNetwork settings -- the ingress then silently
           # disappears and the edge times out. Traefik is declared in
           # s-k3s-tau/ingress.nix instead.
+          # server-only flags: an agent rejects them ("flag provided but not
+          # defined: -disable") and fails to start.
+        ] ++ lib.optionals (cfg.role == "server") [
           "--disable=servicelb"
           "--disable=traefik"
           # The ingress must be reachable over the mesh, not the VM's LAN NIC.
