@@ -27,7 +27,12 @@ in
 
     upstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "100.64.0.21:80" ];
+      # k3s runs with --disable=servicelb, so the traefik Service stays
+      # <pending> and nothing binds 80/443 on the node: the chart's DaemonSet
+      # + hostPort values are only applied when the helm install job re-runs.
+      # The Service's nodePorts are pinned in the cluster, so the edge targets
+      # those instead of a port that does not exist.
+      default = [ "100.64.0.21:30491" ];
       example = [ "100.64.0.16:8080" ];
       description = ''
         Mesh `host:port` targets, tried in order. These are services on owned
