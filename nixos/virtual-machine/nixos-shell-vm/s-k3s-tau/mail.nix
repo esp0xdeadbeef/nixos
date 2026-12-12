@@ -107,7 +107,8 @@ in
       # /etc is a symlink into the store: a file written there disappears on the
       # next switch, which is why authentication silently broke after rollout.
       install -d -m 0750 /var/lib/dovecot
-      printf 'postmaster:{PLAIN}%s\n' "$pw" > /var/lib/dovecot/users
+      hash=$(${config.services.dovecot2.package}/bin/doveadm pw -s SHA512-CRYPT -p "$pw")
+      printf 'postmaster:%s\n' "$hash" > /var/lib/dovecot/users
       chown root:dovecot /var/lib/dovecot/users
       chmod 0640 /var/lib/dovecot/users
     '';
