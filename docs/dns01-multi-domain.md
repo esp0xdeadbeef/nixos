@@ -286,3 +286,16 @@ BLOCKED on provisioning that node: age key seeded, nebula certs from
 secrets/s-k3s-sigma.yaml installed, node token sealed as a secret and referenced
 as tokenFile. Until then there is one node, and an edge upstream pool has nothing
 to fail over to.
+
+### Second node: secrets now land, mesh does not start
+
+After the sops keyfile, systemd activation, the token key name and the mesh
+identity declarations:
+
+    sops-install-secrets active, k3s active, nebula-mesh: "Unit could not be found"
+    /run/secrets/nebula-{ca-crt,host-crt,cobalt-lighthouse-public-ip} present
+
+So the agent now decrypts its secrets, but no nebula service is generated in that
+guest, therefore no mesh address and no route to the control plane. BLOCKED
+there: the nebula profile on the second node needs the same service wiring the
+first node has (its unit does not exist in the image at all).
