@@ -126,6 +126,7 @@ in
   systemd.timers.router-self-audit = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
+      OnBootSec = "20min";
       OnCalendar = "Mon 04:00";
       Persistent = true;
     };
@@ -161,6 +162,7 @@ in
   systemd.timers.router-test-audit = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
+      OnBootSec = "30min";
       OnCalendar = "Sun 05:00";
       Persistent = true;
     };
