@@ -56,7 +56,6 @@ in
     settings.main = {
       # The demonstration mailbox is a system account with a Maildir, so
       # postfix local delivery and dovecot read the same files.
-      mydestination = "${mailName} localhost";
       home_mailbox = "Maildir/";
       inet_interfaces = "all";
       message_size_limit = 52428800;
