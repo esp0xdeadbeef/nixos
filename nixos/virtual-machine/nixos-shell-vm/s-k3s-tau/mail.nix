@@ -95,8 +95,9 @@
   # (already encrypted). Dovecot therefore sees a plaintext hop and refuses the
   # login -- "LOGINDISABLED" in the capability list, which is what made every
   # client fail even with correct credentials. Trust the mesh, not the world.
-  services.dovecot2.settings.disable_plaintext_auth = lib.mkForce false;
-  services.dovecot2.settings.login_trusted_networks = lib.mkForce [ "100.64.0.0/16" ];
+  # dovecot 2.4 renamed this: `disable_plaintext_auth` is gone and is a fatal
+  # config error, which took the whole mail runtime down.
+  services.dovecot2.settings.auth_allow_cleartext = lib.mkForce true;
 
   # Same reason on submission: the edge already did TLS, so AUTH must be
   # allowed on the internal hop.
