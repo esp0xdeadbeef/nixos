@@ -29,6 +29,17 @@ jobs:
       - name: Update flake.lock
         run: nix flake update
 
+      # `nix flake update` writes whatever the resolving machine can see. On this
+      # runner that is the declared github inputs, but the same command locally
+      # turns every input into `path:<checkout>` -- the artifact that made this
+      # repository's own lock unbuildable anywhere else. Fail here, where the
+      # cause is still on screen, instead of after the per-host shards have run.
+      - name: flake.lock is not path-locked
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/check-flake-lock-paths.sh
+
       # ONE REPOSITORY IS ONE NODE.
       #
       # `nix flake update` moves the node the root declares, but the lock accumulates a
@@ -344,6 +355,16 @@ jobs:
         with:
           name: flake-lock
           path: .
+
+      # This job is the only writer to main. The lock travelled through several
+      # jobs to get here, so its shape is validated again at the point of
+      # publication: a path-locked lock on main stops every other host from
+      # evaluating the flake, and nothing local would ever notice.
+      - name: flake.lock is not path-locked
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/check-flake-lock-paths.sh
 
       - name: Commit and push
         run: |
