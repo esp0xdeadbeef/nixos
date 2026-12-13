@@ -12,6 +12,7 @@
 { config
 , lib
 , pkgs
+, relativeRepo
 , ...
 }:
 let
@@ -87,6 +88,17 @@ in
     # --data-dir: the NixOS module writes manifests to the fixed
     # /var/lib/rancher/k3s/server/manifests path, and a moved data-dir silently
     # orphans every declared manifest (no traefik, no ingresses, no pages).
+    # One fixed cluster token, shared by both hosts, so an agent never has to be
+    # re-synchronised when the control plane is rebuilt: a generated token
+    # changes with every new data-dir and the agent then fails CA validation.
+    sops.secrets."k3s-cluster-token" = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      restartUnits = [ "k3s.service" "k3s-agent.service" ];
+    };
+
     systemd.tmpfiles.rules = [
       "d /persist/var/lib/rancher 0700 root root -"
     ];
@@ -135,6 +147,9 @@ in
         # being retired by the Kubernetes project, so this deliberately does not
         # declare it. servicelb stays disabled: Traefik is a DaemonSet with
         # hostPort 80/443, which is what the public L4 forwarder dials.
+      }
+      // {
+        tokenFile = config.sops.secrets."k3s-cluster-token".path;
       }
       // lib.optionalAttrs (cfg.role == "agent" && cfg.serverAddr != null) {
         inherit (cfg) serverAddr;
