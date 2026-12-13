@@ -219,12 +219,16 @@ in
           # kept answering with an old record set (no AAAA/CAA). The keystore is
           # the only thing that belongs on disk.
           echo "    storage: /run/knot/storage"
-          echo "    dnssec-policy: default"
-          echo "    dnssec-signing: on"
-          # Allow the registrar's nameservers to transfer the zone, so they can
-          # serve our signed data as a secondary while the parent delegation
-          # stays theirs. Without this the transfer is refused and the only way
-          # to get a DS published would be for us to be the authority.
+          # The mirrored zones are signed by the provider, whose DS the
+          # registry publishes. Signing them here as well would create a second
+          # identity that no DS matches; it is exactly the state that left one
+          # domain with a registry DS the TLD zone refused to publish. knot
+          # serves the copied RRsets unsigned and only ever answers on the
+          # inside of the mesh.
+          echo "    dnssec-signing: off"
+          # Explicit transfer permission, kept for an external secondary that
+          # might pull our copy; the current model has the provider serve the
+          # zone itself, so nothing exercises this today.
           echo "    acl: [ transfer-peers ]"
           # Never write the signed zone back to the staged file: it would be
           # re-loaded with DNSSEC records that may not match the keystore the DS
