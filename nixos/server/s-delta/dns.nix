@@ -36,9 +36,18 @@ let
 
   # Stage every declared zone under the name the rendered config expects:
   # dns/zone_001 -> zone_001.db, ... in the same order `dns_zones` lists them.
+  # Zone data is staged *unsigned*. knot is the signer here: if a zone file
+  # already carries RRSIG/DNSKEY/NSEC records, knot serves those instead of
+  # signing with the keys in its keystore, and the DS published for the keystore
+  # key then matches nothing the zone actually serves (which is what happened:
+  # the DS pointed at a key the server never returned). Strip any DNSSEC material
+  # so the served chain always corresponds to `keymgr ... ds`.
   stageZoneFiles = lib.concatMapStrings
     (zoneSecret: ''
-      install -m 0640 ${lib.escapeShellArg config.sops.secrets.${zoneSecret}.path} ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
+      ${pkgs.gawk}/bin/awk '!/^(RRSIG|DNSKEY|NSEC3PARAM|NSEC3|NSEC)[[:space:]]/ && !/^;+ *(RRSIG|DNSKEY|NSEC)/' \
+        ${lib.escapeShellArg config.sops.secrets.${zoneSecret}.path} \
+        > ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
+      chmod 0640 ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
     '')
     dnsZoneNames;
 
