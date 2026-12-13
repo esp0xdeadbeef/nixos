@@ -179,6 +179,21 @@ in
           '';
         };
 
+        # internet.nl recommends security.txt; the contact is derived from the
+        # requested host, so no domain is written here.
+        locations."= /.well-known/security.txt" = {
+          return = ''"200 \"Contact: mailto:postmaster@$host\nExpires: 2027-12-31T00:00:00.000Z\nPreferred-Languages: en\nCanonical: https://$host/.well-known/security.txt\n\""'';
+          extraConfig = ''
+            default_type text/plain;
+            add_header Cache-Control "no-store" always;
+            add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header X-Frame-Options "DENY" always;
+          '';
+        };
+
         locations."= /healthz" = {
           # Proves the ingress itself, independently of any backend.
           return = "200 'ok\n'";
