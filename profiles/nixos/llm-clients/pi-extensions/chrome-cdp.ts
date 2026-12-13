@@ -57,6 +57,11 @@ const START_TIMEOUT_MS = 25_000;
 const PRE_LAUNCH_DELAY_MS = 1_000;
 const NAV_TIMEOUT_MS = 30_000;
 const CDP_TIMEOUT_MS = 20_000;
+/** How long the DOM must stay unchanged before a page counts as settled. */
+const STABLE_QUIET_MS = 400;
+/** Upper bound for the settle wait; animated/streaming pages never go quiet. */
+const STABLE_TIMEOUT_MS = 3_000;
+const STABLE_POLL_MS = 200;
 const MAX_TEXT_CHARS = 20_000;
 
 // ---------------------------------------------------------------------------
@@ -329,6 +334,59 @@ async function waitForLoad(cdp: CdpConnection, timeoutMs = NAV_TIMEOUT_MS): Prom
 			// the execution context is still being created
 		}
 		await sleep(200);
+	}
+}
+
+/**
+ * Cheap DOM fingerprint used to detect that rendering has settled: load state,
+ * element count, rendered text length and still-loading images. Sampling it
+ * repeatedly is more robust than a fixed sleep, and it also covers client-side
+ * hydration that happens long after the load event.
+ */
+const STABILITY_SCRIPT = `(() => {
+	try {
+		return [
+			document.readyState,
+			document.getElementsByTagName("*").length,
+			document.body ? document.body.innerText.length : 0,
+			document.images ? Array.prototype.filter.call(document.images, (img) => !img.complete).length : 0,
+		].join("|");
+	} catch {
+		return "";
+	}
+})()`;
+
+/**
+ * Poll a tab until it stops changing, or the deadline passes. The page counts as
+ * settled once its DOM fingerprint is identical for `quietMs` and it is no
+ * longer `loading`. Pages that animate forever simply hit `timeoutMs`.
+ */
+async function waitForStable(
+	cdp: CdpConnection,
+	timeoutMs = STABLE_TIMEOUT_MS,
+	quietMs = STABLE_QUIET_MS,
+): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	let lastSignature: string | null = null;
+	let lastChangeAt = Date.now();
+	while (Date.now() < deadline) {
+		let signature: string | null = null;
+		try {
+			const res = await cdp.send<{ result: { value: string } }>("Runtime.evaluate", {
+				expression: STABILITY_SCRIPT,
+				returnByValue: true,
+			});
+			signature = res.result?.value ?? null;
+		} catch {
+			// the execution context is being swapped out by a navigation
+		}
+		if (signature !== null && signature !== lastSignature) {
+			lastSignature = signature;
+			lastChangeAt = Date.now();
+		} else if (signature !== null && !signature.startsWith("loading") && Date.now() - lastChangeAt >= quietMs) {
+			return;
+		}
+		await sleep(STABLE_POLL_MS);
 	}
 }
 
@@ -674,6 +732,9 @@ export default function (pi: ExtensionAPI) {
 			await cdp.send("Page.enable").catch(() => {});
 			await cdp.send("Runtime.enable").catch(() => {});
 			await waitForLoad(cdp);
+			// Let late hydration/rendering settle before snapshotting instead of
+			// sleeping a fixed amount: return as soon as the DOM stops changing.
+			await waitForStable(cdp);
 			if (params.include_snapshot === false) {
 				const info = await cdp
 					.send<{ result: { value: { url: string; title: string } } }>("Runtime.evaluate", {
