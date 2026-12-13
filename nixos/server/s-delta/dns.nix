@@ -115,7 +115,12 @@ in
         echo "keystore:"
         echo "  - id: default"
         echo "    backend: pem"
-        echo "    config: /var/lib/knot/keys"
+        # One explicit persistent keystore. Two key directories existed (this
+        # host is impermanent, so /var/lib/knot is rebuilt on boot while a copy
+        # also lived under /persist): knot published keys from one and signed
+        # with keys from the other, which made the zone internally inconsistent
+        # and any DS derived from it wrong.
+        echo "    config: /persist/var/lib/knot/keys"
         echo "policy:"
         echo "  - id: default"
         echo "    keystore: default"
