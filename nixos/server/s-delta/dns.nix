@@ -79,6 +79,14 @@ in
       mode = "0400";
     };
 
+    "dns_transfer_peers" = {
+      sopsFile = runtimeSopsFile;
+      owner = "knot";
+      group = "knot";
+      mode = "0440";
+      restartUnits = [ "knot.service" ];
+    };
+
     "dns_zones" = {
       sopsFile = runtimeSopsFile;
       owner = "knot";
@@ -201,6 +209,11 @@ in
           echo "    storage: /run/knot/storage"
           echo "    dnssec-policy: default"
           echo "    dnssec-signing: on"
+          # Allow the registrar's nameservers to transfer the zone, so they can
+          # serve our signed data as a secondary while the parent delegation
+          # stays theirs. Without this the transfer is refused and the only way
+          # to get a DS published would be for us to be the authority.
+          echo "    acl: [ $(tr -s ' \n' ',' < ${config.sops.secrets.dns_transfer_peers.path}) ]"
           # Never write the signed zone back to the staged file: it would be
           # re-loaded with DNSSEC records that may not match the keystore the DS
           # is derived from.
