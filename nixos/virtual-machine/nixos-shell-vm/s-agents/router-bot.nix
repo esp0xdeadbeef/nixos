@@ -474,6 +474,7 @@ in
   # transaction is still open and blocked.
   systemd.services.router-health-repair-supervisor = {
     description = "Permanent router repair-agent supervisor";
+    wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" "router-tmux-server.service" ];
     wants = [ "network-online.target" "router-tmux-server.service" ];
     unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
