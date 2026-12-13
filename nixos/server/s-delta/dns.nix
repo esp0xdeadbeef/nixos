@@ -60,6 +60,7 @@ let
       set -euo pipefail
 
       install -d -m 0750 ${lib.escapeShellArg knotRuntimeZoneDir}
+      install -d -m 0770 -o knot -g knot /run/knot/storage
       ${stageZoneFiles}
 
       # The zone data is re-rendered on every start, so any journal left from a
@@ -193,7 +194,11 @@ in
           fi
           echo "  - domain: $d"
           echo "    file: $f"
-          echo "    storage: /persist/var/lib/knot"
+          # Runtime state (journal, timers). It must never outlive a start: the
+          # journal takes precedence over the rendered zone file, and a stale one
+          # kept answering with an old record set (no AAAA/CAA). The keystore is
+          # the only thing that belongs on disk.
+          echo "    storage: /run/knot/storage"
           echo "    dnssec-policy: default"
           echo "    dnssec-signing: on"
           # Never write the signed zone back to the staged file: it would be
