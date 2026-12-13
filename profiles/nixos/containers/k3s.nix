@@ -91,11 +91,18 @@ in
       "d /persist/var/lib/rancher 0700 root root -"
     ];
 
-    fileSystems."/var/lib/rancher" = {
-      device = "/persist/var/lib/rancher";
-      options = [ "bind" ];
-      neededForBoot = true;
-    };
+    # A plain fileSystems bind entry never made it into the image's fstab, so
+    # declare the mount unit directly and order it before anything k3s does.
+    systemd.mounts = [
+      {
+        what = "/persist/var/lib/rancher";
+        where = "/var/lib/rancher";
+        type = "none";
+        options = "bind";
+        wantedBy = [ "local-fs.target" ];
+        before = [ "k3s.service" "k3s-agent.service" ];
+      }
+    ];
 
     services.k3s =
       {
