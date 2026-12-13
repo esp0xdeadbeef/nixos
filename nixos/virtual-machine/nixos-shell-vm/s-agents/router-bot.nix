@@ -433,4 +433,38 @@ in
     };
   };
 
+  # The other timers watch one component. This one asks whether the whole
+  # pipeline is making progress and re-drives the deterministic merge queue
+  # when an open transaction is blocked with no live agent.
+  systemd.services.router-health-watch = {
+    description = "Router global progress watchdog";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-health-watch.sh";
+    };
+  };
+
+  systemd.timers.router-health-watch = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "3min";
+      OnUnitActiveSec = "5min";
+      Persistent = true;
+    };
+  };
+
 }
