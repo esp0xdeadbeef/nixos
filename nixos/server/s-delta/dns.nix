@@ -66,7 +66,7 @@ let
       # previous generation is stale and takes precedence over the file: knot
       # replayed it and kept answering with the old record set (no apex AAAA, no
       # CAA) even though the staged zone had them.
-      rm -f /var/lib/knot/journal/* 2>/dev/null || true
+      rm -f /var/lib/knot/journal/* /persist/var/lib/knot/journal/* 2>/dev/null || true
     '';
   };
 in
@@ -193,7 +193,7 @@ in
           fi
           echo "  - domain: $d"
           echo "    file: $f"
-          echo "    storage: /var/lib/knot"
+          echo "    storage: /persist/var/lib/knot"
           echo "    dnssec-policy: default"
           echo "    dnssec-signing: on"
           # Never write the signed zone back to the staged file: it would be
