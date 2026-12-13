@@ -179,12 +179,13 @@ in
           '';
         };
 
-        # internet.nl recommends security.txt; the contact is derived from the
-        # requested host, so no domain is written here.
+        # internet.nl recommends security.txt. Raw config, because the typed
+        # `return` option mangles a multi-line body; the contact is derived from
+        # the requested host so no domain is written here.
         locations."= /.well-known/security.txt" = {
-          return = ''"200 \"Contact: mailto:postmaster@$host\nExpires: 2027-12-31T00:00:00.000Z\nPreferred-Languages: en\nCanonical: https://$host/.well-known/security.txt\n\""'';
           extraConfig = ''
             default_type text/plain;
+            return 200 "Contact: mailto:postmaster@$host\nExpires: 2027-12-31T00:00:00.000Z\nPreferred-Languages: en\n";
             add_header Cache-Control "no-store" always;
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
             add_header X-Content-Type-Options "nosniff" always;
