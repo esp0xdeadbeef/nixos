@@ -60,9 +60,15 @@ the published DS, and the domain scores as unsigned until the DS returns.
 `scripts/check-dns-mirror.sh` re-reads the zone secrets and fails when a copied
 zone's SOA serial or NS RRset no longer matches what the delegated nameservers
 serve — the drift that started all of this.
-`scripts/check-dns-invariants.sh` still encodes the per-zone checks that broke
-in the past (apex A/AAAA, SOA served, CAA present, named NS with distinct
-addresses, MX not pointing at a CNAME).
+
+The per-zone invariants live where the zone data is generated, in the web
+repository, and apply to both sides of the split: the mirror refuses a harvest
+whose apex differs from `config/dns-mirror.txt` (a record the provider stopped
+serving, or one it started serving and the inventory does not list), and `verify`
+reports the checks that broke in the past — apex A/AAAA, CAA, at least two
+nameservers with distinct addresses, and an MX whose target is not a CNAME and
+does resolve. Keeping them there means one implementation of each invariant and
+no `dig`-based duplicate of `plan` in this tree.
 
 The keystore under `secrets/` is no longer used for these mirrored zones; it
 stays in the tree only as the material for a zone we might sign ourselves. It is
