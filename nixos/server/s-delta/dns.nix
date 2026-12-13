@@ -111,6 +111,10 @@ in
         echo "  listen: 0.0.0.0@53"
         echo "  listen: ::@53"
         echo "  rundir: /run/knot"
+        # Do not write the signed zone back to the staged file: it would then be
+        # re-loaded with DNSSEC records knot no longer owns, and the served
+        # DNSKEY set drifts away from the keystore the DS is derived from.
+        echo "  zonefile-sync: -1"
         echo "  user: knot"
         echo "keystore:"
         echo "  - id: default"
