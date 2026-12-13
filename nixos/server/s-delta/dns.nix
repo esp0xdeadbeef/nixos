@@ -129,7 +129,7 @@ in
         # also lived under /persist): knot published keys from one and signed
         # with keys from the other, which made the zone internally inconsistent
         # and any DS derived from it wrong.
-        echo "    config: /persist/var/lib/knot/keys"
+        echo "    config: /var/lib/knot/keys"
         echo "policy:"
         echo "  - id: default"
         echo "    keystore: default"
