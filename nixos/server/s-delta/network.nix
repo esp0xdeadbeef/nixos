@@ -17,6 +17,16 @@
     restartUnits = [ "s-delta-ipv6.service" ];
   };
 
+  # A delegation needs at least two nameservers that do *not* resolve to the
+  # same address (IANA's authoritative-nameserver requirements, enforced by the
+  # .nl registry). ns1 and ns2 both pointed at the primary address, which is
+  # exactly why the registry refused the nameserver change; this second address
+  # gives ns2 its own.
+  sops.secrets."public_ipv6_secondary" = {
+    sopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
+    restartUnits = [ "s-delta-ipv6.service" ];
+  };
+
   systemd.services.s-delta-ipv6 = {
     description = "Configure the routed IPv6 address on the public NIC";
     wantedBy = [ "network-online.target" "nginx.service" "knot.service" ];
@@ -29,6 +39,10 @@
       set -euo pipefail
       addr=$(cat ${config.sops.secrets.public_ipv6.path})
       ip -6 addr replace "$addr" dev enp1s0
+      if [ -r ${config.sops.secrets."public_ipv6_secondary".path} ]; then
+        secondary=$(cat ${config.sops.secrets."public_ipv6_secondary".path})
+        ip -6 addr replace "$secondary" dev enp1s0
+      fi
       ip -6 route replace default via fe80::1 dev enp1s0
     '';
   };
