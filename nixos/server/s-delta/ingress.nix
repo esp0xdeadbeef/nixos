@@ -141,9 +141,14 @@ in
         serverName = "_";
 
         # internet.nl scores a plain-HTTP 200 as "HTTPS redirect: failed"; the
-        # vhost answers on both ports, so force the upgrade here. ACME uses DNS-01,
-        # so nothing depends on serving http-01 on this port.
-        forceSSL = cfg.tls.enable;
+        # vhost answers on both ports, so upgrade here. forceSSL/onlySSL cannot be
+        # combined with addSSL (they are mutually exclusive), hence the explicit
+        # check. ACME uses DNS-01, so nothing needs http-01 on this port.
+        extraConfig = lib.mkIf cfg.tls.enable ''
+          if ($scheme = http) {
+            return 301 https://$host$request_uri;
+          }
+        '';
 
         addSSL = cfg.tls.enable;
         sslCertificate = lib.mkIf cfg.tls.enable cfg.tls.certificate;
