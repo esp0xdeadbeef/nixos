@@ -140,6 +140,11 @@ in
         default = true;
         serverName = "_";
 
+        # internet.nl scores a plain-HTTP 200 as "HTTPS redirect: failed"; the
+        # vhost answers on both ports, so force the upgrade here. ACME uses DNS-01,
+        # so nothing depends on serving http-01 on this port.
+        forceSSL = cfg.tls.enable;
+
         addSSL = cfg.tls.enable;
         sslCertificate = lib.mkIf cfg.tls.enable cfg.tls.certificate;
         sslCertificateKey = lib.mkIf cfg.tls.enable cfg.tls.certificateKey;
@@ -156,6 +161,13 @@ in
           extraConfig = ''
             proxy_cache site;
             proxy_cache_valid 200 5s;
+            # nginx replaces inherited add_header directives as soon as a
+            # location declares one, so the security headers are repeated here.
+            add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header X-Frame-Options "DENY" always;
             add_header X-Cache $upstream_cache_status always;
             add_header X-Origin $upstream_status always;
             add_header Cache-Control "no-store" always;
@@ -166,6 +178,13 @@ in
           # Proves the ingress itself, independently of any backend.
           return = "200 'ok\n'";
           extraConfig = ''
+            # nginx replaces inherited add_header directives as soon as a
+            # location declares one, so the security headers are repeated here.
+            add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header X-Frame-Options "DENY" always;
             default_type text/plain;
             add_header Cache-Control "no-store" always;
           '';
@@ -180,6 +199,13 @@ in
             proxy_next_upstream error timeout http_502 http_503 http_504;
             proxy_next_upstream_tries 3;
             proxy_connect_timeout 3s;
+            # nginx replaces inherited add_header directives as soon as a
+            # location declares one, so the security headers are repeated here.
+            add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header X-Frame-Options "DENY" always;
             add_header X-Cache $upstream_cache_status always;
             proxy_cache site;
             proxy_cache_valid 200 10s;
