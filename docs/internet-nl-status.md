@@ -57,9 +57,11 @@ the published DS, and the domain scores as unsigned until the DS returns.
     dig +dnssec +nocd SOA <zone> @1.1.1.1 | grep flags   # expect " ad;"
     dig +short DS <zone> @ns1.dns.nl
 
-`scripts/check-dns-mirror.sh` re-reads the zone secrets and fails when a copied
-zone's SOA serial or NS RRset no longer matches what the delegated nameservers
-serve — the drift that started all of this.
+`scripts/check-dns-inventory-drift.sh` reads the encrypted inventory, renders
+the zones from it and compares every RRset — SOA serial, NS set, and each record
+— against what the delegated nameservers serve. It fails in *both* directions: a
+record the provider dropped and a record it started serving that the inventory
+does not declare. The copy can no longer be the thing being verified.
 
 The per-zone invariants live where the zone data is generated, in the web
 repository, and apply to both sides of the split: the mirror refuses a harvest

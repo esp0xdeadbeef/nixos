@@ -99,8 +99,21 @@ ssh root@<server> "cat /persist/var/lib/acme/s-gamma-mail/fullchain.pem" |
 Check each authoritative provider nameserver before considering DANE done; a
 single lagging secondary can still serve the stale TLSA record.
 
-Open the domain's DNSSEC page and use `DNSSEC inschakelen`. For domains using
-the provider's nameservers, the page fetches the PowerDNS key and saves it at the
+Record the zone's records in this repository's inventory, not in the panel: add
+the zone (SOA + records) to `dns_inventory` with `sops set`, then check it before
+deploying --
+
+```bash
+nixos/server/s-delta/render_zone.py --inventory <(sops -d --extract '["dns_inventory"]' secrets/s-delta.yaml) --list
+scripts/check-dns-inventory-drift.sh     # inventory vs what the provider serves
+```
+
+-- and deploy; `s-delta` renders and signs the zone at start. `s-delta-dns-ds`
+prints the DS of the key that is actually signing, once the delegation reaches
+this host.
+
+While the panel's own zone is still authoritative, `DNSSEC inschakelen` is the
+provider's key, not ours: the page fetches the PowerDNS key and saves it at the
 registry. Verify both the registry/RDAP state and live DNS; the registry
 database may update before the TLD zone publishes the NS/DS records.
 

@@ -5,28 +5,22 @@ let
   networkAddressesUnit = "${networkAddressesService}.service";
   runtimeSopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
 
-  # The zones are DATA, not code: `dns_zones` names them and each zone has its
-  # own zone-file secret. No domain is written anywhere in this file, and the
-  # count is derived from the attrset below rather than spelled out, so adding a
-  # zone is two `sops set` calls (the name in dns_zones, the file in
-  # dns/zone_NNN) plus one line in the attrset below.
+  # The zones are DATA, not code: `dns_inventory` (encrypted) is the record set
+  # of every zone this host serves, and the zone files are rendered from it at
+  # start by render_zone.py. No domain is written in this file, and the zone
+  # list is the inventory's own set of keys, so adding a zone is one `sops set`.
   #
-  # This used to be a `dns/knot_conf` blob: a whole hand-written knot config
-  # inside SOPS, with the domains and the zone-file paths hardcoded in it. It was
-  # encrypted, so it never leaked, but it was still the wrong shape -- adding a
-  # domain meant editing YAML that only exists in a secret, and the file it
-  # described drifted from the secrets that actually held the zones (it named
-  # zone_001/zone_002 by hand while the zone list came from elsewhere).
-  # These files are generated, not written by hand: the www repository's
-  # mirror script renders them from the provider's authoritative answers and
-  # its documentation describes the `sops set` install step. The provider is
-  # the authority; knot serves a copy, and each zone file names its generator.
-  dnsZoneSecrets = {
-    "dns/zone_001" = { };
-    "dns/zone_002" = { };
-    "dns/zone_003" = { };
-  };
-  dnsZoneNames = builtins.attrNames dnsZoneSecrets;
+  # This is R4.3 of docs/dns-requirements.md: our DNS has to be able to produce
+  # its zones without asking the provider. Before this, the zone files were
+  # blobs rendered by the web repository's mirror out of the provider's answers,
+  # which made a provider change silently become our zone -- the mirror could
+  # only ever confirm that the copy equalled the thing it was copied from.
+  #
+  # The inventory is the source; `scripts/check-dns-inventory.sh` checks it
+  # without a network and the web repository's mirror compares it against what
+  # the provider actually answers (R5), until the delegation reaches us (R3).
+  inventory = config.sops.secrets.dns_inventory.path;
+  zoneListFile = "${knotRuntimeZoneDir}/zones.txt";
 
   knotRuntimeZoneDir = "/run/knot/${hostName}-zones";
   # Persistent database directory (impermanence keeps /var/lib/knot): the KASP
@@ -47,21 +41,35 @@ let
     done
   '';
 
-  # Stage every declared zone under the name the rendered config expects:
-  # dns/zone_001 -> zone_001.db, ... in the same order `dns_zones` lists them.
-  # Zone data is staged *unsigned*. knot is the signer here: if a zone file
-  # already carries RRSIG/DNSKEY/NSEC records, knot serves those instead of
-  # signing with the keys in its keystore, and the DS published for the keystore
-  # key then matches nothing the zone actually serves. Strip any DNSSEC material
-  # so the served chain always corresponds to `keymgr ... ds`.
-  stageZoneFiles = lib.concatMapStrings
-    (zoneSecret: ''
-      ${pkgs.gawk}/bin/awk '!/[[:space:]](RRSIG|DNSKEY|NSEC3PARAM|NSEC3|NSEC)[[:space:]]/' \
-        ${lib.escapeShellArg config.sops.secrets.${zoneSecret}.path} \
-        > ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
-      chmod 0640 ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
-    '')
-    dnsZoneNames;
+  # Render every zone the inventory holds into the directory the config expects,
+  # in one deterministic order that the zone list next to it records. The
+  # renderer rejects DNSSEC material, owners outside the zone and a second
+  # record at a CNAME owner, so a broken inventory fails the start instead of
+  # loading a half-correct zone.
+  prepareInventory = pkgs.writeShellApplication {
+    name = "${hostName}-render-dns-inventory";
+    runtimeInputs = [ pkgs.python3 pkgs.coreutils ];
+    text = ''
+      inventory=${lib.escapeShellArg inventory}
+      zones_dir=${lib.escapeShellArg knotRuntimeZoneDir}
+      list=${lib.escapeShellArg zoneListFile}
+      renderer=${lib.escapeShellArg "${./render_zone.py}"}
+
+      install -d -m 0750 "$zones_dir"
+      python3 "$renderer" --inventory "$inventory" --list > "$list"
+
+      i=0
+      while read -r zone; do
+        [ -n "$zone" ] || continue
+        i=$((i + 1))
+        file=$(printf '%s/zone_%03d.db' "$zones_dir" "$i")
+        python3 "$renderer" --inventory "$inventory" --zone "$zone" --out "$file"
+        chmod 0640 "$file"
+      done < "$list"
+      # knot reads the zones as the `knot` user, the files are staged as root.
+      ${pkgs.coreutils}/bin/chown -R root:knot "$zones_dir" "$list"
+    '';
+  };
 
   # The config is rendered by a checked-in script instead of an inline heredoc:
   # it is the one piece that decides whether the server signs, which keystore it
@@ -140,7 +148,7 @@ let
           i=$((i + 1))
           f=$(printf '%s/zone_%03d.db' "$zones_dir" "$i")
           if [ ! -r "$f" ]; then
-            echo "knot: dns_zones names '$d' but $f was not staged -- align dns_zones with dns/zone_NNN in secrets/s-delta.yaml" >&2
+            echo "knot: the inventory names '$d' but $f was not rendered" >&2
             exit 1
           fi
           echo "  - domain: $d"
@@ -196,10 +204,7 @@ let
           *) echo "unknown option: $1" >&2; exit 2 ;;
         esac
       done
-      if [ -z "$zone_list" ]; then
-        zone_list=${config.sops.secrets.dns_zones.path}
-      fi
-
+      [ -n "$zone_list" ] || { echo "--zone-list is required" >&2; exit 2; }
       [ -r "$conf" ] || { echo "no knot config at $conf (is knot running?)" >&2; exit 1; }
 
       fail=0
@@ -223,9 +228,6 @@ let
     ];
     text = ''
       set -euo pipefail
-
-      install -d -m 0750 ${lib.escapeShellArg knotRuntimeZoneDir}
-      ${stageZoneFiles}
 
       # The zone data is re-rendered on every start, so any journal left from a
       # previous generation is stale and takes precedence over the file: knot
@@ -258,22 +260,18 @@ in
       restartUnits = [ "knot.service" ];
     };
 
-    "dns_zones" = {
+    # The record set of every served zone, as JSON. `key` makes sops-nix write
+    # only this value, so the renderer reads a JSON document and never has to
+    # parse the surrounding YAML.
+    dns_inventory = {
       sopsFile = runtimeSopsFile;
+      key = "dns_inventory";
       owner = "knot";
       group = "knot";
       mode = "0440";
       restartUnits = [ "knot.service" ];
     };
-  } // lib.mapAttrs
-    (_: _: {
-      sopsFile = runtimeSopsFile;
-      owner = "knot";
-      group = "knot";
-      mode = "0440";
-      restartUnits = [ "knot.service" ];
-    })
-    dnsZoneSecrets;
+  };
 
   # knot's listener config references addresses that this unit publishes; without
   # the ordering knot starts first and dies with a useless "Failed to start".
@@ -329,11 +327,12 @@ in
     after = [ networkAddressesUnit "knot-keystore.service" ];
     requires = [ networkAddressesUnit "knot-keystore.service" ];
     preStart = lib.mkBefore ''
-      ${waitForReadableFiles "knot" ([ config.sops.secrets.dns_zones.path config.sops.secrets.dns_transfer_peers.path ] ++ map (n: config.sops.secrets.${n}.path) dnsZoneNames)}
+      ${waitForReadableFiles "knot" [ inventory config.sops.secrets.dns_transfer_peers.path ]}
       ${lib.getExe prepareKnotRuntime}
+      ${lib.getExe prepareInventory}
       ${lib.getExe renderKnotConfig} \
         --conf ${knotConfigFile} \
-        --zone-list ${config.sops.secrets.dns_zones.path} \
+        --zone-list ${zoneListFile} \
         --zones-dir ${knotRuntimeZoneDir} \
         --peers ${config.sops.secrets.dns_transfer_peers.path} \
         --db-dir ${knotDatabaseDir} \
@@ -362,7 +361,7 @@ in
       set -euo pipefail
       out=/run/knot/ds.txt
       tmp=$(mktemp "$out.XXXXXX")
-      ${lib.getExe knotDs} --conf ${knotConfigFile} --zone-list ${config.sops.secrets.dns_zones.path} > "$tmp"
+      ${lib.getExe knotDs} --conf ${knotConfigFile} --zone-list ${zoneListFile} > "$tmp"
       chmod 0644 "$tmp"
       mv "$tmp" "$out"
     '';
