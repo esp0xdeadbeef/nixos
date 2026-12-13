@@ -9,7 +9,7 @@ let
   # own zone-file secret. No domain is written anywhere in this file, and the
   # count is derived from the attrset below rather than spelled out, so adding a
   # zone is two `sops set` calls (the name in dns_zones, the file in
-  # dns/zone_NNN) and no edit here.
+  # dns/zone_NNN) plus one line in the attrset below.
   #
   # This used to be a `dns/knot_conf` blob: a whole hand-written knot config
   # inside SOPS, with the domains and the zone-file paths hardcoded in it. It was
@@ -17,9 +17,14 @@ let
   # domain meant editing YAML that only exists in a secret, and the file it
   # described drifted from the secrets that actually held the zones (it named
   # zone_001/zone_002 by hand while the zone list came from elsewhere).
+  # These files are generated, not written by hand: the www repository's
+  # mirror script renders them from the provider's authoritative answers and
+  # its documentation describes the `sops set` install step. The provider is
+  # the authority; knot serves a copy, and each zone file names its generator.
   dnsZoneSecrets = {
     "dns/zone_001" = { };
     "dns/zone_002" = { };
+    "dns/zone_003" = { };
   };
   dnsZoneNames = builtins.attrNames dnsZoneSecrets;
 
