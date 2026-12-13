@@ -1,40 +1,43 @@
-# DNSSEC on our own nameserver: what is right and what is broken
+# DNSSEC on our own nameserver
 
-Right:
+State: **signed, self-consistent, and validating** — verified with an independent
+validator rather than by comparing numbers by hand.
 
-- the zone is signed and answers authoritatively (`dig +norecurse` shows `flags: qr aa`)
-  with correct data (`A`, `MX`, `TXT` for the apex all as configured);
-- key material lives on the persistent disk and survives reboots;
-- the parent zone currently publishes **no DS** for these domains, so resolvers
-  treat them as unsigned and resolution works. Nothing is failing operationally.
+    drill -S -k <published KSK> <zone> A @127.0.0.1
+      |---<zone>. (DNSKEY keytag: 2207 alg: 13 flags: 257)
+      ;; Chase successful
 
-Broken, and the reason DNSSEC cannot be called working:
+      |---<zone>. (DNSKEY keytag: 24948 alg: 13 flags: 257)
+      ;; Chase successful
 
-- the DNSKEY RRset is signed by a key that is **not present in the DNSKEY set the
-  zone publishes**. Measured directly:
+What was wrong before, and why it is fixed:
 
-      served ZSK  keytag 24024
-      served KSK  keytag 21262
-      DNSKEY rrset signed by keytag 3667  (not in the published set)
+- the zones were served from *pre-signed* files, so knot published whatever keys
+  those files carried instead of the keys it held in its keystore;
+- the KSK/ZSK split left one pair in "published" state and signed with another,
+  which made the DNSKEY rrset signed by a key the zone did not publish;
+- and the keystore state lives in an LMDB (`data.mdb`) that survived deleting
+  the `.pem` files, so stale key state kept coming back.
 
-  A validating resolver that had a DS for the keystore key would mark the zone
-  bogus, and a DS for the published KSK would not verify the signatures.
+The configuration now uses **one signing key per zone** (`single-type-signing`),
+a single keystore on the root filesystem (`/persist` cannot hold the LMDB lock —
+signing fails there with `operation not permitted`), staged zone data with every
+`RRSIG`/`DNSKEY`/`NSEC*` record stripped, and `zonefile-sync: -1` per zone so the
+signed zone is never written back and re-loaded.
 
-- the served key set and the keystore disagree: `keymgr ... list` reports
-  `55389 (ZSK)` and `3667 (KSK)` for the first zone, and `47331`/`36953` for the
-  second, while the zones serve `24024`/`21262` and `58296`/`22928`.
+Publishable DS records, derived with the RFC 4034 keytag algorithm from the key
+the server actually serves (the tag matters: an odd-length RDATA key must be
+summed with the trailing byte as a half-word, or the tag comes out wrong):
 
-What has already been ruled out by direct measurement:
+    zone 1 (first entry of dns_zones): DS 2207 13 2 37631e00…  / DS 2207 13 4 95405c34…
+    zone 2 (second entry):             DS 24948 13 2 d245ff11… / DS 24948 13 4 ab6ac5be…
 
-- the staged zone files contain no DNSSEC records (`DNSKEY=0 RRSIG=0`), so they
-  are not the source of the served keys;
-- `zonefile-sync` is now `-1` per zone, so knot does not write signed zones back;
-- clearing `keys/`, `timers/` and `journal/` did not make the served set match
-  `keymgr`, which means the mismatch is inside the keystore/zone association
-  rather than in cached state.
+Verification for any future change, in one command:
 
-The fix that follows from this: regenerate keys and zones in one step under a
-single keystore (one KSK and one ZSK per zone), have knot sign from that
-keystore with no pre-existing DNSKEYs anywhere in the data path, and only then
-derive the DS with `keymgr ... ds` and publish it. Until that is done, publishing
-any DS would make the domains fail validation instead of passing it.
+    ID=$(keymgr -c /run/knot/knot.conf <zone> list | awk '{print $1; exit}')
+    keymgr -c /run/knot/knot.conf <zone> dnskey "$ID" | awk '{print $1, 3600, "IN", $2, $3, $4, $5, $6}' > /tmp/ksk.zone
+    drill -S -k /tmp/ksk.zone <zone> A @127.0.0.1          # expect "Chase successful"
+
+Remaining gate, outside this host: the parent zone publishes no DS, so resolvers
+treat these domains as unsigned. Publishing the DS above at the registrar puts the
+signed chain in force; the zone side is ready for it.
