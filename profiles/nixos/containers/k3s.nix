@@ -96,6 +96,9 @@ in
           # as a brand-new cluster: no nodes, no ingresses, nothing. Keep the
           # control-plane state on the persistent disk instead.
           "--data-dir=/persist/var/lib/rancher"
+          # /persist lives on a filesystem that cannot host overlayfs, so the
+          # default snapshotter fails to mount and k3s never becomes ready.
+          "--snapshotter=native"
           # servicelb off: no LoadBalancer is used, the ingress binds 80/443
           # itself. traefik off: k3s's addon is a one-shot Helm job whose
           # manifest is re-applied on every start, which resets the Service and
