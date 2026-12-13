@@ -158,15 +158,24 @@ creation_rules:
           - *s-gamma
 
   # The fleet binary-cache signing key. Its own rule rather than a `general-*`
-  # file: only the host that serves the cache needs it, and widening the general
-  # rule would let every general-secret reader sign cache paths. `l-esp-deadbeef`
-  # is an admin recipient so the key can be rotated or re-encrypted from a
-  # workstation without going through s-sigma.
+  # file: only the hosts that BUILD into the fleet cache need it, and widening
+  # the general rule would let every general-secret reader sign cache paths.
+  # `l-esp-deadbeef` is an admin recipient so the key can be rotated or
+  # re-encrypted from a workstation without going through s-sigma.
+  #
+  # `s-tau` is a recipient because it is a fleet builder: without the key its
+  # outputs carry no signature and `nixos-rebuild --target-host` to a client
+  # fails at the copy step with
+  #   cannot add path ... because it lacks a signature by a trusted key
+  # (the gap prebuild-authority.nix documented). It is the same key s-sigma
+  # signs with, so clients need only the one `s-cache-1` public key they already
+  # trust through remoteBuilderClient.trustedBuilderKeys.
   - path_regex: '^(secrets/)*s-cache-signing-key\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *s-sigma
+          - *s-tau
           - *l-esp-deadbeef
 
   - path_regex: '^(secrets/)*general-.*\.(env|ya?ml)$'

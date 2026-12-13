@@ -1,4 +1,5 @@
-{ lib
+{ config
+, lib
 , pkgs
 , profiles
 , relativeRepo
@@ -31,8 +32,26 @@ in
     ./connect-nas
   ];
 
+  # Sign every path this builder realises with the fleet cache key, so a client
+  # running `require-sigs` can copy a build here to itself:
+  #
+  #   error: cannot add path ... because it lacks a signature by a trusted key
+  #
+  # Without a signature the copy step of `nixos-rebuild --target-host` fails even
+  # though the build succeeded -- the gap prebuild-authority.nix documented. It is
+  # the same key s-sigma signs with, and `.sops.yaml` grants s-tau the key
+  # explicitly (not by widening the general rule).
+  sops.secrets.nix-cache-signing-key = {
+    sopsFile = relativeRepo.sourcePath "secrets/s-cache-signing-key.yaml";
+    key = "nix-binary-cache-secret-key";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
   local.nix.remoteBuilderServer = {
     enable = true;
+    cacheSigningKeyFile = config.sops.secrets.nix-cache-signing-key.path;
     emulateSystems = [ "aarch64-linux" ];
     clients = {
       l-envil.key = remoteBuilderKeyFor "l-envil";
