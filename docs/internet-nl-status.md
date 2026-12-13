@@ -57,6 +57,9 @@ the published DS, and the domain scores as unsigned until the DS returns.
     dig +dnssec +nocd SOA <zone> @1.1.1.1 | grep flags   # expect " ad;"
     dig +short DS <zone> @ns1.dns.nl
 
+`scripts/check-dns-mirror.sh` re-reads the zone secrets and fails when a copied
+zone's SOA serial or NS RRset no longer matches what the delegated nameservers
+serve — the drift that started all of this.
 `scripts/check-dns-invariants.sh` still encodes the per-zone checks that broke
 in the past (apex A/AAAA, SOA served, CAA present, named NS with distinct
 addresses, MX not pointing at a CNAME).
