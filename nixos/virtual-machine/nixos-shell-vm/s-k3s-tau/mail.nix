@@ -29,8 +29,12 @@
     sharedNamespaceIncludeDomain = false;
     sharedExplicitInbox = false;
     sharedInheritInboxAcl = true;
+    # The manager treats any failed unit as an unhealthy image and reverts the
+    # whole VM to the previous generation. This one runs at boot, before
+    # dovecot can provide the ACL dict, so it fails every time. It is only a
+    # projection refresh -- run it on demand, not at boot.
     sharedSubscriptions = {
-      service.wantedBy = [ "multi-user.target" ];
+      service.wantedBy = lib.mkForce [ ];
       timer.enable = false;
     };
     networkAddress.unit = "network-online.target";
@@ -54,6 +58,10 @@
   # synchronously before the banner: clients complete the handshake and then get
   # nothing. Log addresses instead of names.
   services.postfix.settings.main.smtpd_peername_lookup = lib.mkForce "no";
+
+  # rspamd is not usable here (its runtime-config unit wants DKIM keys that do
+  # not exist yet) and a failed unit rejects the whole image, so keep it off.
+  services.rspamd.enable = lib.mkForce false;
 
   services.postfix.settings.main.smtpd_milters = lib.mkForce "";
   services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";
