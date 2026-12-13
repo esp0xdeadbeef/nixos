@@ -54,7 +54,12 @@ let
     if [ -d ${esc source.path} ]; then
       echo "== ${source.name} <- ${source.path}"
       ${pkgs.coreutils}/bin/install -d -m 0750 ${esc "${cfg.nasRoot}/${cfg.cluster}/${source.name}"}
+      # `--copy-unsafe-links`: the target is CIFS, which cannot create a
+      # symlink, and the k3s manifests are symlinks into the store. Copying
+      # the pointed-at content turns a restore into "the file is there"
+      # instead of "a dangling link is there".
       ${pkgs.rsync}/bin/rsync -rltH --numeric-ids --delete --delete-delay \
+        --copy-unsafe-links --exclude='*.sock' \
         --info=stats1 \
         ${lib.concatMapStrings (pattern: "--exclude=${esc pattern} ") source.exclude} \
         ${esc "${source.path}/"} ${esc "${cfg.nasRoot}/${cfg.cluster}/${source.name}/"}
@@ -76,6 +81,15 @@ in
       type = lib.types.str;
       default = "/mnt/nas/private/backups";
       description = "Directory on the NAS that holds one subdirectory per cluster.";
+    };
+
+    mountPoint = lib.mkOption {
+      type = lib.types.str;
+      default = "/mnt/nas/private";
+      description = ''
+        The NAS mount itself. `nasRoot` is a directory inside it, so it is not
+        a mountpoint; the guard and the mount dependency must name the mount.
+      '';
     };
 
     cluster = lib.mkOption {
@@ -110,7 +124,7 @@ in
       # Put the NAS in the dependency graph: autofs mounts it on first access,
       # and if the file server is down the unit fails instead of writing into
       # the bare mountpoint.
-      unitConfig.RequiresMountsFor = cfg.nasRoot;
+      unitConfig.RequiresMountsFor = cfg.mountPoint;
       serviceConfig = {
         Type = "oneshot";
         Nice = 10;
@@ -120,7 +134,14 @@ in
         set -uo pipefail
         exec 9>/run/nas-backup.lock
         ${pkgs.util-linux}/bin/flock -n 9 || { echo "another snapshot is running" >&2; exit 0; }
-        ${pkgs.util-linux}/bin/mountpoint -q ${esc cfg.nasRoot} || { echo "error: ${cfg.nasRoot} is not a mountpoint" >&2; exit 1; }
+        ${pkgs.util-linux}/bin/mountpoint -q ${esc cfg.mountPoint} || { echo "error: ${cfg.mountPoint} is not a mountpoint" >&2; exit 1; }
+        # The kernel reports the SMB dialect from the mount options, so a
+        # working share shows up as cifs, smb2 or smb3 depending on the
+        # negotiated version; anything else at that path is not the NAS.
+        case "$(${pkgs.coreutils}/bin/stat -f -c %T ${esc cfg.mountPoint})" in
+          cifs|smb2|smb3) ;;
+          *) echo "error: ${cfg.mountPoint} is not an SMB mount" >&2; exit 1 ;;
+        esac
         ${lib.concatMapStrings backupOne cfg.sources}
         echo "snapshot finished: ${cfg.nasRoot}/${cfg.cluster}"
       '';
