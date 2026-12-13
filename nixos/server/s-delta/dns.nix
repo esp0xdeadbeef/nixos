@@ -92,6 +92,15 @@ in
   # supported"), and that schema is the module's job to know. Nothing about the
   # zones is written here: the list comes from SOPS and the config is rendered at
   # start, so adding a domain is a secret, not a code edit.
+  # The keystore and its siblings must be writable by knot; created by hand as
+  # root they made the zone load fail with "operation not permitted".
+  systemd.tmpfiles.rules = [
+    "d /persist/var/lib/knot 0770 knot knot -"
+    "d /persist/var/lib/knot/keys 0770 knot knot -"
+    "d /persist/var/lib/knot/timers 0770 knot knot -"
+    "d /persist/var/lib/knot/journal 0770 knot knot -"
+  ];
+
   services.knot = {
     enable = true;
     settingsFile = "/run/knot/knot.conf";
