@@ -45,7 +45,8 @@ in
   local.k3s = {
     enable = true;
     role = "agent";
-    tokenFile = config.sops.secrets.k3s-node-token.path;
+    # tokenFile comes from the k3s profile, which reads the shared cluster token
+    # (secrets/k3s-cluster.yaml). A host-local token would silently diverge.
     serverAddr = "https://100.64.0.21:6443";
   };
 
