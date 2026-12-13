@@ -66,6 +66,12 @@ let
 in
 {
   sops.secrets = {
+    "dns-keystore" = {
+      sopsFile = relativeRepo.sourcePath "secrets/dns-keystore.tar.gz";
+      format = "binary";
+      mode = "0400";
+    };
+
     "dns_zones" = {
       sopsFile = runtimeSopsFile;
       owner = "knot";
@@ -92,6 +98,33 @@ in
   # supported"), and that schema is the module's job to know. Nothing about the
   # zones is written here: the list comes from SOPS and the config is rendered at
   # start, so adding a domain is a secret, not a code edit.
+  # The signing identity lives in SOPS, not only on this box: the box is meant
+  # to be disposable, and a regenerated keystore would silently publish a new
+  # DS. The archive holds the private keys *and* the LMDB that indexes them --
+  # restoring only the .pem files made knot generate fresh keys with different
+  # tags, which is the same as losing the identity.
+  systemd.services.knot-keystore = {
+    description = "Restore the DNSSEC keystore from SOPS";
+    wantedBy = [ "knot.service" ];
+    before = [ "knot.service" ];
+    requires = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      set -euo pipefail
+      dir=/persist/var/lib/knot/keys
+      ${pkgs.coreutils}/bin/install -d -m 0770 -o knot -g knot "$dir"
+      if [ ! -s "$dir/data.mdb" ]; then
+        ${pkgs.gnutar}/bin/tar xzf ${config.sops.secrets."dns-keystore".path} -C "$dir"
+        ${pkgs.coreutils}/bin/chown -R knot:knot "$dir"
+        ${pkgs.coreutils}/bin/chmod 0600 "$dir"/*.pem "$dir"/*.mdb
+      fi
+    '';
+  };
+
   # The keystore and its siblings must be writable by knot; created by hand as
   # root they made the zone load fail with "operation not permitted".
   systemd.tmpfiles.rules = [

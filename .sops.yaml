@@ -79,6 +79,19 @@ creation_rules:
           - *l-portal-root
           - *l-portal-deadbeef
 
+  # The DNSSEC keystore (private keys + the LMDB that indexes them): it is the
+  # signing identity, so it belongs in SOPS rather than only on the edge box.
+  - path_regex: '^(secrets/)*dns-keystore\.(tar\.gz|tgz|bin)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *l-envil-root
+          - *l-envil-deadbeef
+          - *l-esp-root
+          - *l-esp-deadbeef
+          - *l-portal-root
+          - *l-portal-deadbeef
+
   - path_regex: '^(secrets/)*k3s-cluster\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
