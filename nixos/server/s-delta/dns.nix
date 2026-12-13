@@ -44,7 +44,7 @@ let
   # so the served chain always corresponds to `keymgr ... ds`.
   stageZoneFiles = lib.concatMapStrings
     (zoneSecret: ''
-      ${pkgs.gawk}/bin/awk '!/^(RRSIG|DNSKEY|NSEC3PARAM|NSEC3|NSEC)[[:space:]]/ && !/^;+ *(RRSIG|DNSKEY|NSEC)/' \
+      ${pkgs.gawk}/bin/awk '!/[[:space:]](RRSIG|DNSKEY|NSEC3PARAM|NSEC3|NSEC)[[:space:]]/' \
         ${lib.escapeShellArg config.sops.secrets.${zoneSecret}.path} \
         > ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
       chmod 0640 ${lib.escapeShellArg "${knotRuntimeZoneDir}/${baseNameOf zoneSecret}.db"}
