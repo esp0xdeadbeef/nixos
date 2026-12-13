@@ -297,13 +297,18 @@ in
       set -euo pipefail
       dir=${lib.escapeShellArg knotKeystoreDir}
       ${pkgs.coreutils}/bin/install -d -m 0770 -o knot -g knot "$dir"
-      if [ ! -s "$dir/data.mdb" ]; then
-        ${pkgs.gnutar}/bin/tar xzf ${config.sops.secrets."dns-keystore".path} -C "$dir"
-        ${pkgs.coreutils}/bin/chown -R knot:knot "$dir"
-        # knot's own layout: the LMDB at the root of the KASP directory, the PEM
-        # files under its `keys` subdirectory.
-        ${pkgs.coreutils}/bin/chmod 0600 "$dir"/*.mdb "$dir"/keys/*.pem
-      fi
+      # Unconditional, not "only when missing": the archive is the source of
+      # truth for the signing identity, and this host already carried an LMDB
+      # from an earlier keystore that knot cannot load. Restoring only when the
+      # database is absent would leave exactly that unusable state in place and
+      # look like a signing bug. Any key added with keymgr must be re-archived,
+      # or the next start drops it -- which is the discipline dns-dnssec.md asks
+      # for, because an unarchived key is a key the DS cannot describe.
+      ${pkgs.gnutar}/bin/tar xzf ${config.sops.secrets."dns-keystore".path} -C "$dir"
+      ${pkgs.coreutils}/bin/chown -R knot:knot "$dir"
+      # knot's own layout: the LMDB at the root of the KASP directory, the PEM
+      # files under its `keys` subdirectory.
+      ${pkgs.coreutils}/bin/chmod 0600 "$dir"/*.mdb "$dir"/keys/*.pem
     '';
   };
 

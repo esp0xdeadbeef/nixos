@@ -319,7 +319,30 @@ it; the inventory is now the source and the provider is compared against it
 old hand-written `dns/knot_conf` blob is gone with them -- adding a zone is a
 `sops set`, not editing YAML that only exists inside a secret.
 
-BLOCKED: knot does not start on that host ("Failed to start Authoritative-only
-DNS server"), the zone directory written by the prestart is not being picked up,
-and the 53 forward into k8s was removed at the same time, so the box currently
-answers no DNS. Web (200) is unaffected because it is proxied over http.
+### The inventory, and the one delta it records
+
+`dns_inventory` is the only place a record for these zones is declared; the zone
+files are projections of it (R9 of `docs/dns-requirements.md`). Zones that
+deliberately differ from one another say so here rather than by omission:
+
+- the first zone in the inventory (sorted name order) is **web only**: apex
+  `SOA`/`NS`/`A`/`AAAA` and a wildcard, no `MX`, no SPF `TXT`, no `CAA`, no
+  DMARC/DKIM. It does not send or receive mail.
+- the other two publish `MX`, SPF, DMARC, DKIM and `CAA`, and one of them pins
+  DANE under `_25._tcp.mail` rather than `_25._tcp`.
+
+That asymmetry is the provider's data, not a bug in the renderer: it is the same
+in the inventory and in what the delegated servers answer, which is exactly what
+`scripts/check-dns-inventory-drift.sh` proves. Adding the missing records to the
+web-only zone is a decision for the domain's owner (does it have mailboxes?), not
+something a mirror should invent.
+
+State: the module imports cleanly, the toplevel builds, and the whole start path
+has been exercised off-host with the real encrypted inputs (inventory from
+`secrets/s-delta.yaml`, keystore from `secrets/dns-keystore.tar.gz`, local knotd
+3.6.2): every zone is rendered, loads, answers exactly one DNSKEY and is
+transferable over AXFR with its signatures, with no errors. Two things that bit
+the first attempt are gone: the "zone directory not picked up" start failure came
+from serving the provider's pre-signed files (knot published their keys instead
+of its own), and the stale-journal state now cannot survive because the journal
+is under the database directory the prestart clears.
