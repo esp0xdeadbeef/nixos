@@ -109,10 +109,24 @@ in
     # sockets.target is reached long before that. IP_FREEBIND lets the socket be
     # created before the address appears; without it the bind fails at boot and
     # a socket unit, unlike a Restart=always service, never retries.
-    systemd.sockets.harmonia = {
-      after = [ "nebula-mesh.service" ];
-      socketConfig.FreeBind = true;
-    };
+    #
+    # Do NOT add `after = [ "nebula-mesh.service" ]` here. The module already
+    # puts this socket in sockets.target, and nebula-mesh.service orders after
+    # basic.target, which orders after sockets.target -- so the ordering request
+    # is a cycle and systemd resolves it by deleting the socket's start job.
+    # The unit then stays `enabled` but inactive until the next manual start,
+    # which is exactly how the fleet cache disappeared on the 2026-12-13 boot:
+    #
+    #   sockets.target: Found ordering cycle:
+    #   harmonia.socket/start after nebula-mesh.service/start after
+    #   basic.target/start after sockets.target/start - after harmonia.socket
+    #   sockets.target: Job harmonia.socket/start deleted to break ordering cycle
+    #
+    # FreeBind is the whole mechanism for "bind an address that is not there
+    # yet", and it also survives nebula restarts (the address coming and going)
+    # without the socket dying. Ordering would be redundant even if it were not
+    # impossible.
+    systemd.sockets.harmonia.socketConfig.FreeBind = true;
 
     networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ cfg.port ];
 
