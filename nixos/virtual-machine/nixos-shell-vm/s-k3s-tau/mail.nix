@@ -131,6 +131,29 @@
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
 
+  # The guest root is rebuilt from the image on every start, so /var/vmail on
+  # it is a spool that disappears with the next image. Move the maildirs onto
+  # the persisted share (the host's /persist/vm-persists/<vm>), the same way
+  # the k3s profile keeps /var/lib/rancher: a bind mount on the fixed path,
+  # because dovecot's mail_home and the profile's subscription renderer both
+  # spell /var/vmail out.
+  #
+  # First deployment needs the old spool seeded, or the mount hides it:
+  #   rsync -aHAX /var/vmail/ /persist/var/vmail/
+  # while the old path is still active (see docs/backup.md).
+  systemd.tmpfiles.rules = [ "d /persist/var/vmail 0750 virtualMail virtualMail -" ];
+
+  systemd.mounts = [
+    {
+      what = "/persist/var/vmail";
+      where = "/var/vmail";
+      type = "none";
+      options = "bind";
+      wantedBy = [ "local-fs.target" ];
+      before = [ "postfix.service" "dovecot2.service" ];
+    }
+  ];
+
   # The manager's health probe fails the whole image if *any* unit is failed.
   # This service waits for a SOPS secret and can lose that race on first boot,
   # so it retries instead of leaving a failed unit behind.

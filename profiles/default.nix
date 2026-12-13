@@ -27,6 +27,9 @@
     gaming = {
       steam = import ./nixos/gaming/steam.nix;
     };
+    backup = {
+      nas-mirror = import ./nixos/backup/nas-mirror.nix;
+    };
     containers = {
       firefox-vnc = import ./nixos/containers/firefox-vnc.nix;
       k3s = import ./nixos/containers/k3s.nix;

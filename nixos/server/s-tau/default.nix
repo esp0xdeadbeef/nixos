@@ -23,6 +23,7 @@ in
     profiles.nixos.network.nebula-mesh
     profiles.nixos.virtualization.pci-passthrough
     profiles.nixos.nix.remote-builder-server
+    profiles.nixos.backup.nas-mirror
 
     ./libvirt.nix
     ./nixos-shell-servers
@@ -93,6 +94,32 @@ in
   # enrolled, not generated on first boot.
   local.boot.lanzaboote = {
     enable = true;
+  };
+
+  # The guests' /persist is a subdirectory of this host's /persist, so the
+  # snapshot reads it directly. The mail spool and the k3s control-plane state
+  # are the two things here that cannot be rebuilt from the repository.
+  local.backup.nasMirror = {
+    enable = true;
+    sources = [
+      {
+        name = "s-k3s-tau/k3s-server";
+        path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/server";
+        # The live datastore and its WAL are not safe to copy; the timer in the
+        # k3s profile writes a consistent `db/snapshots/state-*.db` instead.
+        exclude = [ "db/state.db" "db/state.db-wal" "db/state.db-shm" ];
+      }
+      {
+        name = "s-k3s-tau/k3s-storage";
+        path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/storage";
+        optional = true;
+      }
+      {
+        name = "s-k3s-tau/mail";
+        path = "/persist/vm-persists/s-k3s-tau/var/vmail";
+        optional = true;
+      }
+    ];
   };
 
   system.stateVersion = "25.11";

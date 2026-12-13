@@ -24,6 +24,7 @@ in
     profiles.nixos.nix.prebuild-authority
     profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
+    profiles.nixos.backup.nas-mirror
 
     ./libvirt.nix
     ./nixos-shell-servers
@@ -167,6 +168,20 @@ in
   # enrolled, not generated on first boot.
   local.boot.lanzaboote = {
     enable = true;
+  };
+
+  # This host runs the k3s agent, so what cannot be rebuilt is the
+  # local-path storage the scheduler put here; the node's own state is
+  # re-created by joining the cluster again.
+  local.backup.nasMirror = {
+    enable = true;
+    sources = [
+      {
+        name = "s-k3s-sigma/k3s-storage";
+        path = "/persist/vm-persists/s-k3s-sigma/var/lib/rancher/k3s/storage";
+        optional = true;
+      }
+    ];
   };
 
   system.stateVersion = "25.11";

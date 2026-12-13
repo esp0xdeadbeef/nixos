@@ -116,6 +116,40 @@ in
       }
     ];
 
+    # The datastore is SQLite (kine), not etcd, so `k3s etcd-snapshot save`
+    # refuses with "etcd datastore disabled". SQLite's own backup API is the
+    # consistent copy: it holds a read lock and writes a standalone database,
+    # which a plain rsync of the live `state.db` + `-wal` cannot guarantee.
+    # The file lands under the persisted server tree, so the host-side NAS
+    # snapshot picks it up and never has to copy the live files.
+    systemd.services.k3s-db-snapshot = lib.mkIf (cfg.role == "server") {
+      description = "Consistent SQLite snapshot of the k3s datastore";
+      after = [ "k3s.service" ];
+      requires = [ "k3s.service" ];
+      path = with pkgs; [ coreutils findutils sqlite ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        set -euo pipefail
+        db=/var/lib/rancher/k3s/server/db/state.db
+        dir=/var/lib/rancher/k3s/server/db/snapshots
+        [ -s "$db" ] || { echo "no datastore at $db yet"; exit 0; }
+        install -d -m 0700 "$dir"
+        tmp="$dir/.state.db.tmp"
+        sqlite3 "$db" ".backup '$tmp'"
+        mv "$tmp" "$dir/state-$(date -u +%Y%m%dT%H%M%SZ).db"
+        find "$dir" -maxdepth 1 -name 'state-*.db' -type f -mtime +14 -delete
+      '';
+    };
+
+    systemd.timers.k3s-db-snapshot = lib.mkIf (cfg.role == "server") {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "*-*-* 03:00:00";
+        Persistent = true;
+        RandomizedDelaySec = "5m";
+      };
+    };
+
     services.k3s =
       {
         enable = true;
