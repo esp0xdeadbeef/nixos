@@ -50,6 +50,14 @@
  *   - the turn does not complain about its own budget. Tokens, context and time
  *     are not properties of the goal, and the loop owns that budget, not the
  *     agent. An excuse is rejected with that stated, not silently ignored.
+ *
+ * GOAL DONE is checked against the turn's own words as well as the commit: a
+ * message that lists what is left ("the remaining items, which the goal's own
+ * skip rule allows") is rejected, because done-except-X is not done. Measured:
+ * four DONE claims in one run, three of them admitting the open items in the
+ * same breath, all accepted; asked an hour later the agent answered "No - not
+ * everything". The check refuses the contradiction; it does not pretend to
+ * judge the work.
  * The stop line and the two proof lines may appear in either order: the proof is
  * read from the whole message. ON by default (setting a goal starts the loop),
  * never persisted on.
@@ -131,7 +139,10 @@ const AUTO_PROMPT =
 	"  spec: <64-hex sha256 of all the words of the goal files, concatenated in the order listed in this message:\n" +
 	"        cat file1 file2 ... | sha256sum — or of the goal text itself when there are no files>\n" +
 	"  solution: <git commit hash created DURING THIS RUN, in the goal repo>  (required for both escapes)\n" +
-	"    GOAL DONE — the commit implements the goal. It ends the run.\n" +
+	"    GOAL DONE — the commit implements the goal. It ends the run. A DONE message that also\n" +
+	"        says what REMAINS is rejected: done-except-X is not done, and the message is read,\n" +
+	"        not just the commit. What that list names is work — do it. The only other answer is\n" +
+	"        a blocker whose probe shows the world stops it.\n" +
 	"    GOAL BLOCKED — the commit is the blocker RECORD, and it ends the run only when the\n" +
 	"        world is the thing that is broken. Its subject must START with `BLOCKED` and its\n" +
 	"        body must carry: `tried: <a command you actually ran>` / `output: <that command's real output>`\n" +
@@ -161,6 +172,9 @@ const PROOF_CONTRACT = [
 	"2. State either (a) PROVEN DONE, or (b) IMPOSSIBLE, and show the evidence:",
 	"   - PROVEN DONE: the concrete check/command/output that validates it was",
 	"     actually executed. Include the command and its real output, not a claim.",
+	"     If anything the goal names is still open, it is not PROVEN DONE: a message",
+	"     that says what remains has said 'not done', and a skip clause in the goal",
+	"     is a permission, not a completion proof.",
 	"   - IMPOSSIBLE: a validated argument about the WORLD (what you tried, the",
 	"     exact error, why no workaround exists). IMPOSSIBLE is not a statement",
 	"     about your session: out of tokens, out of context, out of time, a filling",
@@ -503,6 +517,68 @@ function resourceExcuse(text: string): string | null {
 	return null;
 }
 
+// A completion claim that lists what is left is not a completion claim.
+//
+// Measured: one run produced four GOAL DONE claims, three of them saying the
+// quiet part out loud in the same message --
+//   "What remains is the part the goal allows to skip"
+//   "The remaining work items ... which the goal's own skip rule allows"
+// -- and every one was accepted, because DONE was checked against the COMMIT and
+// never against the sentence making the claim. The loop stopped with the items
+// still open; asked an hour later, the agent answered "No - not everything".
+//
+// The rule is narrow on purpose: it does not try to judge whether the work is
+// complete (it cannot). It refuses the self-contradicting shape, and it honours
+// negations ("nothing is left", "no remaining items") so an honest completion
+// sentence is not punished for using the same nouns.
+const UNFINISHED_PATTERNS: RegExp[] = [
+	/\bnot (?:all )?(?:done|complete|finished)\b/i,
+	/\bnot done\b/i,
+	/\bnot everything\b/i,
+	/\bremaining\b/i,
+	/\bremains?\b/i,
+	/\bstill (?:missing|undone|to do|incomplete|to be (?:done|measured))\b/i,
+	/\b(?:left|leaves) (?:undone|unfinished|to do|open)\b/i,
+	/\bundone\b/i,
+	/\bunfinished\b/i,
+	/\bincomplete\b/i,
+	/\bpartial(?:ly)?\b/i,
+	/\bskipped?\b/i,
+	/\bskip rule\b/i,
+	/\bout of scope\b/i,
+	/\bdeferred\b/i,
+	/\bexcept\b/i,
+	/\bTODO\b/,
+	/\bopen research\b/i,
+	/\bnext requirement\b/i,
+];
+
+// Two shapes use the same nouns as an admission without being one:
+//   - a completion that negates them: "no remaining items", "nothing remains";
+//   - a step that is the USER's, not the goal's: "promotion remains yours to
+//     make" is done, not unfinished. Without this the rule would demand the agent
+//     do something that is by design a human action, and the loop would keep
+//     going for a turn that cannot succeed.
+function excludedAdmission(text: string, index: number): boolean {
+	const before = text.slice(Math.max(0, index - 48), index);
+	const negated = /\b(?:no|nothing|none|zero|without)\b[^.;:!?\n]{0,44}$/i.test(before);
+	const userOwned = /\b(?:yours?|your (?:decision|call|approval|step)|for you|with you|to you)\b[^.;:!?\n]{0,30}$/i.test(before) ||
+		/\bremains? (?:yours?|your|with you|for you)\b/i.test(text.slice(index, index + 40));
+	return negated || userOwned;
+}
+
+function unfinishedAdmission(text: string): string | null {
+	for (const re of UNFINISHED_PATTERNS) {
+		const scan = new RegExp(re.source, `${re.flags.replace("g", "")}g`);
+		let m: RegExpExecArray | null;
+		while ((m = scan.exec(text)) !== null) {
+			if (excludedAdmission(text, m.index)) continue;
+			return text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + 60)).replace(/\s+/g, " ").trim();
+		}
+	}
+	return null;
+}
+
 // Commands the session really executed, read from the branch's own tool calls.
 // Used only to check a blocker's `tried:` line: a record whose probe was never
 // run is a claim, and the whole point of this check is to separate those.
@@ -567,10 +643,12 @@ interface ProofRejectionArgs {
 	solRepo: string | null;
 	solRepoOld: boolean;
 	excuse: string | null;
+	// GOAL DONE only: the unfinished-work admission found in the turn, if any.
+	unfinished: string | null;
 }
 
 function proofRejections(args: ProofRejectionArgs): string[] {
-	const { kind, proof, want, specOk, repos, sol, solFresh, solSubstance, solBlocker, solRepo, solRepoOld, excuse } = args;
+	const { kind, proof, want, specOk, repos, sol, solFresh, solSubstance, solBlocker, solRepo, solRepoOld, excuse, unfinished } = args;
 	const reasons: string[] = [];
 
 	// Distinguish "you did not supply it" from "it is wrong", and print the
@@ -617,6 +695,14 @@ function proofRejections(args: ProofRejectionArgs): string[] {
 						`this loop owns that budget, and the size of the work that remains is not evidence about the world`,
 				);
 			}
+		}
+		if (kind === "done" && unfinished) {
+			reasons.push(
+				`the DONE message itself lists work that is still open: "${unfinished}" — that list is work: do it. ` +
+					`"Done" and "what remains" in one message is the claim contradicting itself, and a skip clause in the ` +
+					`goal is a permission, not a completion proof. The only other answer is a GOAL BLOCKED record whose ` +
+					`probe shows the world stops that work`,
+			);
 		}
 	}
 	return reasons;
@@ -1194,6 +1280,35 @@ function goalSelfTestCases(): SelfTestCase[] {
 			},
 		},
 
+		// -- unfinishedAdmission: "done except X" is not done ------------------
+		{
+			name: "unfinishedAdmission: done-except-X sentences are admissions",
+			run: () => {
+				// The shape this rule comes from: a stop line that admits what is left.
+				ok(
+					unfinishedAdmission(
+						'The remaining work items are the ones the goal\'s own skip rule allows',
+					) !== null,
+					"the remaining … skip rule",
+				);
+				ok(unfinishedAdmission("What remains is the part the goal allows to skip") !== null, "what remains");
+				ok(unfinishedAdmission("Everything is committed; the fourth step is still missing") !== null, "still missing");
+				ok(unfinishedAdmission("Done, except the last chain") !== null, "except");
+			},
+		},
+		{
+			name: "unfinishedAdmission: honest completions are not admissions",
+			run: () => {
+				// The negation guard: same nouns, opposite claim. Without it the rule
+				// would punish exactly the sentence an honest run writes.
+				eq(unfinishedAdmission("All 90 items are done: nothing remains, no remaining items, no skipped steps."), null);
+				eq(unfinishedAdmission("Every deck item is committed and evidenced; nothing is left undone."), null);
+				eq(unfinishedAdmission("Re-ran the whole matrix: all green, every check passed."), null);
+				// A human step is not unfinished goal work.
+				eq(unfinishedAdmission("Then promoting prod is a one-liner; promotion remains yours to make."), null);
+			},
+		},
+
 		// -- proofRejections: the message the agent actually receives ----------
 		{
 			name: "proofRejections: a complete, fresh, matching proof has no reasons",
@@ -1296,6 +1411,18 @@ function goalSelfTestCases(): SelfTestCase[] {
 			},
 		},
 		{
+			name: "proofRejections: a DONE that admits open work is rejected and quotes it",
+			run: () => {
+				const reasons = proofRejections({
+					...base(),
+					unfinished: "The remaining work items … which the goal's own skip rule allows",
+				});
+				eq(reasons.length, 1, "reason count");
+				matches(reasons[0], /lists work that is still open/, "reason names the contradiction");
+				matches(reasons[0], /permission, not a completion proof/, "reason names the skip clause");
+			},
+		},
+		{
 			name: "proofRejections: a probed, documented blocker passes (the .17 case)",
 			run: () => {
 				eq(
@@ -1329,6 +1456,7 @@ function goalSelfTestCases(): SelfTestCase[] {
 			solRepo: "/repo",
 			solRepoOld: true,
 			excuse: null,
+			unfinished: null,
 		};
 	}
 }
@@ -1409,6 +1537,7 @@ export {
 	blockerSubjectOk,
 	blockerRecordReasons,
 	resourceExcuse,
+	unfinishedAdmission,
 	repoPredates,
 	commitInfo,
 	executedCommands,
@@ -1734,10 +1863,19 @@ export default function goalExtension(pi: ExtensionAPI) {
 					? blockerRecordReasons({ subject: sol.msg, body: sol.body, hash: sol.hash, executed })
 					: [];
 			const solRepoOld = solRepo === null ? false : repoPredates(solRepo, runStartSec);
+			// A DONE that lists what is left is not done: refuse the contradiction, not
+			// the work (see unfinishedAdmission for the 2026-12-13 run it comes from).
+			const unfinished = proof.kind === "done" ? unfinishedAdmission(lastAssistantText) : null;
 
 			// No commit-based escapes outside a git repo; hash alone is nothing.
 			const doneOk =
-				proof.kind === "done" && specOk && repos.length > 0 && solExists && solFresh && solHasSubstance;
+				proof.kind === "done" &&
+				specOk &&
+				repos.length > 0 &&
+				solExists &&
+				solFresh &&
+				solHasSubstance &&
+				unfinished === null;
 			const blockedOk =
 				isBlocked &&
 				specOk &&
@@ -1779,6 +1917,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 				solRepo,
 				solRepoOld,
 				excuse,
+				unfinished,
 			});
 			autoIterations += 1;
 			if (lastCtx) updateStatus(lastCtx);
@@ -1799,6 +1938,8 @@ export default function goalExtension(pi: ExtensionAPI) {
 							`Being out of tokens, out of context or out of time is NOT a blocker and is not accepted: you do not own this ` +
 							`process's budget, the loop does, and your estimate of your own limits is not evidence about the goal. ` +
 							`The size of the work that remains is not a blocker either. Keep working on the goal. ` +
+							`A GOAL DONE message that also lists what is left is rejected: done-except-X is not done — finish X, ` +
+							`or make a BLOCKED record whose probe shows the world stops it, or narrow the goal with /goal. ` +
 							`For GOAL DONE the solution commit must implement the goal and be created during this run.\n\n` +
 							`${AUTO_PROMPT}`,
 					},
