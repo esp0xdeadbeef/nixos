@@ -61,6 +61,12 @@ let
 
       install -d -m 0750 ${lib.escapeShellArg knotRuntimeZoneDir}
       ${stageZoneFiles}
+
+      # The zone data is re-rendered on every start, so any journal left from a
+      # previous generation is stale and takes precedence over the file: knot
+      # replayed it and kept answering with the old record set (no apex AAAA, no
+      # CAA) even though the staged zone had them.
+      rm -f /var/lib/knot/journal/* 2>/dev/null || true
     '';
   };
 in
