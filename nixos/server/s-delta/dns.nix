@@ -41,12 +41,9 @@ let
 
   # Stage every declared zone under the name the rendered config expects:
   # dns/zone_001 -> zone_001.db, ... in the same order `dns_zones` lists them.
-  # Zone data is staged *unsigned*. knot is the signer here: if a zone file
-  # already carries RRSIG/DNSKEY/NSEC records, knot serves those instead of
-  # signing with the keys in its keystore, and the DS published for the keystore
-  # key then matches nothing the zone actually serves (which is what happened:
-  # the DS pointed at a key the server never returned). Strip any DNSSEC material
-  # so the served chain always corresponds to `keymgr ... ds`.
+  # Zone data is staged *unsigned* and served unsigned: the provider signs these
+  # zones, so any DNSSEC material a copied file carried would be a second
+  # identity that no published DS matches. Strip it unconditionally.
   stageZoneFiles = lib.concatMapStrings
     (zoneSecret: ''
       ${pkgs.gawk}/bin/awk '!/[[:space:]](RRSIG|DNSKEY|NSEC3PARAM|NSEC3|NSEC)[[:space:]]/' \
@@ -78,12 +75,6 @@ let
 in
 {
   sops.secrets = {
-    "dns-keystore" = {
-      sopsFile = relativeRepo.sourcePath "secrets/dns-keystore.tar.gz";
-      format = "binary";
-      mode = "0400";
-    };
-
     "dns_transfer_peers" = {
       sopsFile = runtimeSopsFile;
       owner = "knot";
@@ -118,43 +109,18 @@ in
   # supported"), and that schema is the module's job to know. Nothing about the
   # zones is written here: the list comes from SOPS and the config is rendered at
   # start, so adding a domain is a secret, not a code edit.
-  # The signing identity lives in SOPS, not only on this box: the box is meant
-  # to be disposable, and a regenerated keystore would silently publish a new
-  # DS. The archive holds the private keys *and* the LMDB that indexes them --
-  # restoring only the .pem files made knot generate fresh keys with different
-  # tags, which is the same as losing the identity.
-  systemd.services.knot-keystore = {
-    description = "Restore the DNSSEC keystore from SOPS";
-    wantedBy = [ "knot.service" ];
-    before = [ "knot.service" ];
-    # Secrets on this host are installed during activation, not by a
-    # sops-install-secrets unit (that unit does not exist here), so ordering
-    # against it would make this service unstartable.
-    # tar shells out to gzip; a unit without a PATH cannot find it.
-    path = with pkgs; [ coreutils gnutar gzip ];
+  # No signing identity is loaded here: the zones are mirrors of what the
+  # registrar/provider serves and signs, and knot serves them with
+  # `dnssec-signing: off`. A keystore that nothing signs with is dead weight --
+  # and worse, it was the thing that made a stale `NS` RRset look harmless while
+  # it kept the registry from publishing the provider's DS. The archive is still
+  # in `secrets/` for a zone we might sign ourselves one day; it is not wired
+  # into any unit.
 
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-    };
-    script = ''
-      set -euo pipefail
-      dir=/persist/var/lib/knot/keys
-      ${pkgs.coreutils}/bin/install -d -m 0770 -o knot -g knot "$dir"
-      if [ ! -s "$dir/data.mdb" ]; then
-        ${pkgs.gnutar}/bin/tar xzf ${config.sops.secrets."dns-keystore".path} -C "$dir"
-        ${pkgs.coreutils}/bin/chown -R knot:knot "$dir"
-        ${pkgs.coreutils}/bin/chmod 0600 "$dir"/*.pem "$dir"/*.mdb
-      fi
-    '';
-  };
-
-  # The keystore and its siblings must be writable by knot; created by hand as
-  # root they made the zone load fail with "operation not permitted".
+  # knot's runtime state directories must be writable by the knot user; created
+  # by hand as root they made the zone load fail with "operation not permitted".
   systemd.tmpfiles.rules = [
     "d /persist/var/lib/knot 0770 knot knot -"
-    "d /persist/var/lib/knot/keys 0770 knot knot -"
-    "d /persist/var/lib/knot/timers 0770 knot knot -"
     "d /persist/var/lib/knot/journal 0770 knot knot -"
   ];
 
@@ -178,24 +144,6 @@ in
         echo "  listen: ::@53"
         echo "  rundir: /run/knot"
         echo "  user: knot"
-        echo "keystore:"
-        echo "  - id: default"
-        echo "    backend: pem"
-        # One explicit persistent keystore. Two key directories existed (this
-        # host is impermanent, so /var/lib/knot is rebuilt on boot while a copy
-        # also lived under /persist): knot published keys from one and signed
-        # with keys from the other, which made the zone internally inconsistent
-        # and any DS derived from it wrong.
-        echo "    config: /var/lib/knot/keys"
-        echo "policy:"
-        echo "  - id: default"
-        echo "    keystore: default"
-        # One signing key per zone. With the KSK/ZSK split knot kept a pair in
-        # "published" state and signed with another, which produced a DNSKEY
-        # rrset signed by a key the zone did not publish (a bogus zone, and a DS
-        # that could never be right). A single CSK is published and used, so the
-        # DS derived from it always matches what the server serves.
-        echo "    single-type-signing: on"
         # One ACL rule carrying every peer address (the `address` item is a
         # list), referenced from each zone as `acl: [ transfer-peers ]`.
         peers=$(tr -s ' \n' ',' < ${config.sops.secrets.dns_transfer_peers.path} | sed 's/,$//')
@@ -216,8 +164,7 @@ in
           echo "    file: $f"
           # Runtime state (journal, timers). It must never outlive a start: the
           # journal takes precedence over the rendered zone file, and a stale one
-          # kept answering with an old record set (no AAAA/CAA). The keystore is
-          # the only thing that belongs on disk.
+          # kept answering with an old record set (no AAAA/CAA).
           echo "    storage: /run/knot/storage"
           # The mirrored zones are signed by the provider, whose DS the
           # registry publishes. Signing them here as well would create a second
@@ -230,9 +177,8 @@ in
           # might pull our copy; the current model has the provider serve the
           # zone itself, so nothing exercises this today.
           echo "    acl: [ transfer-peers ]"
-          # Never write the signed zone back to the staged file: it would be
-          # re-loaded with DNSSEC records that may not match the keystore the DS
-          # is derived from.
+          # Never write anything back to the staged file: the staged copy is
+          # regenerated from the provider, and a rewritten file would drift.
           echo "    zonefile-sync: -1"
         done
         echo "log:"
