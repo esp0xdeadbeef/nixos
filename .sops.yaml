@@ -85,6 +85,7 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
+          - *s-delta
           - *l-envil-root
           - *l-envil-deadbeef
           - *l-esp-root
