@@ -110,6 +110,9 @@ in
     # Secrets on this host are installed during activation, not by a
     # sops-install-secrets unit (that unit does not exist here), so ordering
     # against it would make this service unstartable.
+    # tar shells out to gzip; a unit without a PATH cannot find it.
+    path = with pkgs; [ coreutils gnutar gzip ];
+
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
