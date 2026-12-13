@@ -107,8 +107,9 @@ in
     description = "Restore the DNSSEC keystore from SOPS";
     wantedBy = [ "knot.service" ];
     before = [ "knot.service" ];
-    requires = [ "sops-install-secrets.service" ];
-    after = [ "sops-install-secrets.service" ];
+    # Secrets on this host are installed during activation, not by a
+    # sops-install-secrets unit (that unit does not exist here), so ordering
+    # against it would make this service unstartable.
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
