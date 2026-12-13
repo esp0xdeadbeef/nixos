@@ -83,6 +83,37 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const ENTRY_TYPE = "goal";
 const STATUS_KEY = "goal";
+
+// This file is edited while sessions are running. pi loads an extension once, so a
+// patched file does nothing until the process reloads it -- measured: a 12h session
+// kept the pre-patch rules and accepted a DONE claim the new file rejects, and the
+// rejection entries that should have followed were simply absent. The loaded module
+// therefore remembers its own source mtime and says so out loud when the file on
+// disk is newer; status carries the same warning.
+const SOURCE_PATH = (() => {
+	try {
+		return fileURLToPath(import.meta.url);
+	} catch {
+		return null;
+	}
+})();
+const SOURCE_MTIME_AT_LOAD = (() => {
+	try {
+		return SOURCE_PATH ? statSync(SOURCE_PATH).mtimeMs : 0;
+	} catch {
+		return 0;
+	}
+})();
+let staleNotified = false;
+
+function sourceIsNewer(): boolean {
+	if (!SOURCE_PATH) return false;
+	try {
+		return statSync(SOURCE_PATH).mtimeMs > SOURCE_MTIME_AT_LOAD;
+	} catch {
+		return false;
+	}
+}
 const INPUT_MARKER = "[Goal]";
 const FILE_MARKER = "[Goal file]";
 
@@ -543,8 +574,9 @@ const UNFINISHED_PATTERNS: RegExp[] = [
 	/\bunfinished\b/i,
 	/\bincomplete\b/i,
 	/\bpartial(?:ly)?\b/i,
-	/\bskipped?\b/i,
+	/\bskip(?:s|ped|ping)?\b/i,
 	/\bskip rule\b/i,
+	/\bonly [^.\n]{0,40}\bleft\b/i,
 	/\bout of scope\b/i,
 	/\bdeferred\b/i,
 	/\bexcept\b/i,
@@ -561,7 +593,7 @@ const UNFINISHED_PATTERNS: RegExp[] = [
 //     going for a turn that cannot succeed.
 function excludedAdmission(text: string, index: number): boolean {
 	const before = text.slice(Math.max(0, index - 48), index);
-	const negated = /\b(?:no|nothing|none|zero|without)\b[^.;:!?\n]{0,44}$/i.test(before);
+	const negated = /\b(?:no|nothing|none|zero|without|not)\b[^.;:!?\n]{0,44}$/i.test(before);
 	const userOwned = /\b(?:yours?|your (?:decision|call|approval|step)|for you|with you|to you)\b[^.;:!?\n]{0,30}$/i.test(before) ||
 		/\bremains? (?:yours?|your|with you|for you)\b/i.test(text.slice(index, index + 40));
 	return negated || userOwned;
@@ -1294,6 +1326,11 @@ function goalSelfTestCases(): SelfTestCase[] {
 				ok(unfinishedAdmission("What remains is the part the goal allows to skip") !== null, "what remains");
 				ok(unfinishedAdmission("Everything is committed; the fourth step is still missing") !== null, "still missing");
 				ok(unfinishedAdmission("Done, except the last chain") !== null, "except");
+				// "the goal allows us to skip" was not matched by /skipped?/ -- the strongest
+				// form of the admission, and the one an agent reaches for first.
+				ok(unfinishedAdmission("The only things left are the ones the goal allows us to skip") !== null, "allows us to skip");
+				ok(unfinishedAdmission("The only items left are the open questions") !== null, "only … left");
+				eq(unfinishedAdmission("I did not skip anything; every item is done and evidenced"), null);
 			},
 		},
 		{
@@ -1577,7 +1614,8 @@ export default function goalExtension(pi: ExtensionAPI) {
 		const files = goalFileTokens(goal);
 		const fileSuffix = files.length > 0 ? ` [+${files.length} file${files.length === 1 ? "" : "s"}]` : "";
 		const autoSuffix = autoRun ? ` ↻${autoIterations}/${AUTO_MAX_ITERATIONS}` : "";
-		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", `🎯 ${short}${fileSuffix}${autoSuffix}`));
+		const staleSuffix = sourceIsNewer() ? " ⚠ stale rules: /reload" : "";
+		ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg("accent", `🎯 ${short}${fileSuffix}${autoSuffix}${staleSuffix}`));
 	}
 
 	function restore(ctx: ExtensionContext): void {
@@ -1785,6 +1823,13 @@ export default function goalExtension(pi: ExtensionAPI) {
 	// never summarized by compaction and survives it because the prompt is rebuilt
 	// from the live goal on every request.
 	pi.on("before_agent_start", (event, ctx) => {
+		if (!staleNotified && sourceIsNewer()) {
+			staleNotified = true;
+			ctx.ui.notify(
+				"goal.ts changed on disk after this session loaded it — run /reload to apply it. The rules in force right now are the ones loaded at session start.",
+				"warning",
+			);
+		}
 		if (!goal) return;
 		const files = loadGoalFiles(ctx.cwd, goal);
 		const body = files.length > 0 ? `\n\n${fileHeader(files)}` : "";
