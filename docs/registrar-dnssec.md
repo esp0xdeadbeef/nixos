@@ -37,6 +37,27 @@ after deleting that zone — which takes the domain's DNS out of service until t
 transfer completes. That is a deliberate, destructive step on a working
 delegation and was not taken without a decision.
 
+## Correction to an earlier reading in this document
+
+The DS the registry holds is *correct* for the DNSKEY the provider serves; an
+earlier note here claimed a mismatch, which was an error in a hand-rolled digest
+computation. BIND's own tool settles it:
+
+    dnssec-dsfromkey -2 <served DNSKEY>
+      -> DS 20118 13 2 903DCCACA9F63E06D36D464C7367D7A5AF7AC7C6E8E976E1B608913EE2ED891D
+
+    registry (RDAP): keyTag 20118, digest 903DCCAC…ED891D        (identical)
+
+and the provider's zone signs its own RRsets with that key:
+
+    dig +dnssec A      @ns.<name>.nl -> RRSIG A 13 2 300 … 20118 + A
+    dig +dnssec DNSKEY @ns.<name>.nl -> RRSIG DNSKEY … 20118 + DNSKEY 257 3 13 b+yHbPXl…
+
+So the chain is consistent; what is missing is publication of that DS in the .nl
+zone. The registrar accepted the change (`{"success":true,"message":"DNSSEC
+wijziging wordt verwerkt..."}`) and its DNS-manager Tasks page shows nothing
+queued or failing.
+
 ## Consequence
 
 Our zones are signed and validate against their own KSK (`drill ... -> Chase
