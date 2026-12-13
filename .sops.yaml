@@ -66,6 +66,19 @@ creation_rules:
           - *s-router-legacy-prod
   # The cluster mailbox set: its own file, so the cluster hosts are recipients
   # for exactly this set and never for the prod mailbox files.
+  - path_regex: '^(secrets/)*k3s-(mailbox|account)-[a-z0-9]+\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-k3s-tau
+          - *s-k3s-sigma
+          - *l-envil-root
+          - *l-envil-deadbeef
+          - *l-esp-root
+          - *l-esp-deadbeef
+          - *l-portal-root
+          - *l-portal-deadbeef
+
   - path_regex: '^(secrets/)*cluster\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:

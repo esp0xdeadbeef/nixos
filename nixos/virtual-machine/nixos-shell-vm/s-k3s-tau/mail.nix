@@ -18,8 +18,8 @@
   # mailbox sets off this host until that recipient decision is made.
   local.mail.mailboxSets = {
     enable = true;
-    names = [ "cluster" ];
-    accountNames = [ "mail-account-cluster" ];
+    names = [ "cluster" "k3s-mailbox-b" ];
+    accountNames = [ "mail-account-cluster" "k3s-account-b" ];
   };
 
   profiles.mail.server = {
@@ -123,6 +123,11 @@
   # fails on the first boot. A single failed unit makes the VM manager declare
   # the whole image unhealthy and revert it, so keep it out of boot entirely.
   systemd.services."${config.networking.hostName}-mail-shared-subscriptions".enable = lib.mkForce false;
+
+  # Sending over IPv6 is refused by the receiver (no reverse name for this
+  # node's address), so delivery stays on IPv4 and goes out through the edge.
+  services.postfix.settings.main.relayhost = lib.mkForce [ "[100.64.0.20]:2525" ];
+  services.postfix.settings.main.inet_protocols = lib.mkForce "ipv4";
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
 

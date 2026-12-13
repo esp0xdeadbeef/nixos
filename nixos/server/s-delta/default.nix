@@ -30,6 +30,7 @@ in
     ./packages.nix
     ./ingress.nix
     ./dns.nix
+    ./relay.nix
     ./hardware.nix
     ./ssh.nix
     ./upgrade.nix
