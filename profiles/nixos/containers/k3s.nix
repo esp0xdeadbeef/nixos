@@ -82,9 +82,20 @@ in
       }
     ];
 
+    # The VM root is rebuilt from the image on every start, so k3s state has to
+    # live on the persistent disk. It is bind-mounted rather than moved with
+    # --data-dir: the NixOS module writes manifests to the fixed
+    # /var/lib/rancher/k3s/server/manifests path, and a moved data-dir silently
+    # orphans every declared manifest (no traefik, no ingresses, no pages).
     systemd.tmpfiles.rules = [
       "d /persist/var/lib/rancher 0700 root root -"
     ];
+
+    fileSystems."/var/lib/rancher" = {
+      device = "/persist/var/lib/rancher";
+      options = [ "bind" ];
+      neededForBoot = true;
+    };
 
     services.k3s =
       {
@@ -95,9 +106,8 @@ in
           # /var/lib/rancher would be empty each boot and the node would come up
           # as a brand-new cluster: no nodes, no ingresses, nothing. Keep the
           # control-plane state on the persistent disk instead.
-          "--data-dir=/persist/var/lib/rancher"
-          # /persist lives on a filesystem that cannot host overlayfs, so the
-          # default snapshotter fails to mount and k3s never becomes ready.
+          # /persist cannot host overlayfs, so containerd needs the native
+          # snapshotter once its root lives there (see the bind mount below).
           "--snapshotter=native"
           # servicelb off: no LoadBalancer is used, the ingress binds 80/443
           # itself. traefik off: k3s's addon is a one-shot Helm job whose
