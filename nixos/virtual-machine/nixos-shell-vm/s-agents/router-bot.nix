@@ -459,11 +459,40 @@ in
   };
 
   systemd.timers.router-health-watch = {
-    wantedBy = [ "timers.target" ];
+    # The permanent repair supervisor below owns the gate; the one-shot timer
+    # would race it and start duplicate agents.
+    wantedBy = lib.mkForce [ ];
     timerConfig = {
       OnBootSec = "3min";
       OnUnitActiveSec = "5min";
       Persistent = true;
+    };
+  };
+
+  # Keep one repair agent in the transaction gate permanently. The timer above
+  # is only a watchdog; this service restarts the agent when it exits while the
+  # transaction is still open and blocked.
+  systemd.services.router-health-repair-supervisor = {
+    description = "Permanent router repair-agent supervisor";
+    after = [ "network-online.target" "router-tmux-server.service" ];
+    wants = [ "network-online.target" "router-tmux-server.service" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "simple";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_REPAIR_SUPERVISOR_INTERVAL=60"
+      ];
+      StandardInput = "null";
+      KillMode = "control-group";
+      Restart = "always";
+      RestartSec = 30;
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-health-repair-loop.sh";
     };
   };
 
