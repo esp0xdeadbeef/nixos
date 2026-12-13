@@ -11,11 +11,10 @@
 { lib, pkgs, ... }:
 let
   image = "rancher/mirrored-library-traefik:3.7.15";
-  # k3s only ever applied the first document of this file: the separator has to
-  # start on its own line, and the file has to end with a newline. Without both,
-  # the JSON objects are concatenated in front of "---" and everything after the
-  # first object is silently skipped -- no DaemonSet, no traefik, edge 502.
-  manifest = builtins.concatStringsSep "\n---\n" (map builtins.toJSON [
+  # The k3s module *renders* manifests from this value; handing it a pre-rendered
+  # file produced a document whose only key was "source", so the DaemonSet never
+  # existed and the edge answered 502. The objects go in as they are.
+  docs = [
     {
       apiVersion = "v1";
       kind = "ServiceAccount";
@@ -83,10 +82,8 @@ let
         };
       };
     }
-  ]);
+  ];
 in
 {
-  # Written through the same mechanism as acme-dns.yaml, which lands in the
-  # auto-deploy directory as a store symlink and is applied by k3s on start.
-  services.k3s.manifests.ingress.source = pkgs.writeText "ingress.yaml" (manifest + "\n");
+  services.k3s.manifests.ingress.content = docs;
 }

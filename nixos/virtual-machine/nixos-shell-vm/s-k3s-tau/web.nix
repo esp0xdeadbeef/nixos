@@ -72,7 +72,7 @@ let
   };
 in
 {
-  services.k3s.manifests.public-site.source = workload;
+  services.k3s.manifests.public-site.content = workload;
 
   sops.secrets."web_domains" = {
     sopsFile = ../../../../secrets/s-k3s-tau.yaml;
