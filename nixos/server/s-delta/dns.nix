@@ -191,12 +191,17 @@ in
         # that could never be right). A single CSK is published and used, so the
         # DS derived from it always matches what the server serves.
         echo "    single-type-signing: on"
-        # knot's zone acl references a named acl, so the peers are declared once.
+        # knot's zone acl references named acl entries, and each needs a unique
+        # id, so the peers are declared once and listed by id in every zone.
         echo "acl:"
+        transfer_ids=""
+        acl_i=0
         for peer in $(tr -s ' \n' '\n' < ${config.sops.secrets.dns_transfer_peers.path}); do
-          echo "  - id: transfer-peers"
+          echo "  - id: transfer-peer-$acl_i"
           echo "    address: $peer"
           echo "    action: transfer"
+          transfer_ids="$transfer_ids transfer-peer-$acl_i"
+          acl_i=$((acl_i + 1))
         done
         echo "zone:"
         i=0
@@ -220,7 +225,7 @@ in
           # serve our signed data as a secondary while the parent delegation
           # stays theirs. Without this the transfer is refused and the only way
           # to get a DS published would be for us to be the authority.
-          echo "    acl: [ transfer-peers ]"
+          echo "    acl: [ $transfer_ids ]"
           # Never write the signed zone back to the staged file: it would be
           # re-loaded with DNSSEC records that may not match the keystore the DS
           # is derived from.
