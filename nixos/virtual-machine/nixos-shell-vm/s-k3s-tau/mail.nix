@@ -35,6 +35,7 @@
     # projection refresh -- run it on demand, not at boot.
     sharedSubscriptions = {
       service.wantedBy = lib.mkForce [ ];
+      service.startWithDovecot = lib.mkForce false;
       timer.enable = false;
     };
     networkAddress.unit = "network-online.target";
@@ -117,6 +118,11 @@
   # edge already terminated TLS, so on this hop that requirement means clients
   # see no AUTH mechanism at all ("SMTP AUTH extension not supported").
   services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "may";
+
+  # This projection needs a running dovecot and a populated ACL dict, and it
+  # fails on the first boot. A single failed unit makes the VM manager declare
+  # the whole image unhealthy and revert it, so keep it out of boot entirely.
+  systemd.services."${config.networking.hostName}-mail-shared-subscriptions".enable = lib.mkForce false;
 
   networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
 
