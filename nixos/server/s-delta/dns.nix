@@ -133,6 +133,12 @@ in
         echo "policy:"
         echo "  - id: default"
         echo "    keystore: default"
+        # One signing key per zone. With the KSK/ZSK split knot kept a pair in
+        # "published" state and signed with another, which produced a DNSKEY
+        # rrset signed by a key the zone did not publish (a bogus zone, and a DS
+        # that could never be right). A single CSK is published and used, so the
+        # DS derived from it always matches what the server serves.
+        echo "    single-type-signing: on"
         echo "zone:"
         i=0
         for d in $zone_list; do
