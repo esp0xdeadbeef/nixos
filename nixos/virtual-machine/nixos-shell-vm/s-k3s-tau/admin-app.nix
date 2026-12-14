@@ -42,6 +42,11 @@ let
   namespace = "admin";
   name = "admin-app";
 
+  # The Service's port. The Ingress backend must name *this* port: pointing it
+  # at the container port (cfg.port) makes Traefik drop the router with
+  # "service port not found", which is a 404 that looks like an unused hostname.
+  servicePort = 80;
+
   # What the workload serves. With no image supplied this is the placeholder,
   # which keeps the routing, Service and probes verifiable end to end without
   # pretending an application exists.
@@ -115,7 +120,7 @@ let
         for d in $domains; do
           # Quoted: a leading `*` is not a valid plain YAML scalar.
           printf '    - host: "*.%s"\n' "$d"
-          printf '      http: { paths: [ { path: /, pathType: Prefix, backend: { service: { name: ${name}, port: { number: ${toString cfg.port} } } } } ] }\n'
+          printf '      http: { paths: [ { path: /, pathType: Prefix, backend: { service: { name: ${name}, port: { number: ${toString servicePort} } } } } ] }\n'
         done
       } > "$dir/admin-app-ingress.yaml"
     '';
@@ -321,7 +326,7 @@ in
             selector.app = name;
             ports = [
               {
-                port = 80;
+                port = servicePort;
                 targetPort = cfg.port;
               }
             ];
