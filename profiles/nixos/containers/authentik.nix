@@ -52,6 +52,10 @@ let
     name = "blueprints";
     configMap.name = "authentik-blueprints";
   };
+  dataVolume = {
+    name = "data";
+    persistentVolumeClaim.claimName = "authentik-data";
+  };
   shmVolume = {
     name = "shm";
     emptyDir = { medium = "Memory"; sizeLimit = "512Mi"; };
@@ -288,7 +292,7 @@ in
               terminationGracePeriodSeconds = 30;
               initContainers = [ dataPermissions ];
               containers = [ serverContainer ];
-              volumes = [ blueprintVolume shmVolume ];
+              volumes = [ blueprintVolume dataVolume shmVolume ];
             };
           };
         };
@@ -312,7 +316,7 @@ in
               terminationGracePeriodSeconds = 30;
               initContainers = [ dataPermissions ];
               containers = [ workerContainer ];
-              volumes = [ blueprintVolume shmVolume ];
+              volumes = [ blueprintVolume dataVolume shmVolume ];
             };
           };
         };
