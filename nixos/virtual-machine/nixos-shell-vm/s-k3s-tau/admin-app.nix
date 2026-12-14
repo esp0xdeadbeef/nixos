@@ -20,6 +20,12 @@
 # (404); what changes is which component answers. The wildcard is the price of
 # not being able to enumerate clients in advance.
 #
+# The Authentik hostname (`auth.<domain>`) is the one exception, and it has its
+# own exact-Host Ingress in `authentik.nix` with a higher Traefik router
+# priority. Without that explicit priority the regex rule generated from the
+# wildcard is longer than the exact rule and Traefik would keep sending
+# `auth.<domain>` here, where it would answer 404.
+#
 # Hostnames are data (`web_domains` in SOPS), never literals here, so the
 # Ingress is rendered at activation into k3s's auto-deploy directory -- the
 # same mechanism the public site uses.
@@ -113,7 +119,11 @@ let
       {
         echo "apiVersion: networking.k8s.io/v1"
         echo "kind: Ingress"
-        echo "metadata: { name: ${name}, namespace: ${namespace} }"
+        echo "metadata:"
+        echo "  name: ${name}"
+        echo "  namespace: ${namespace}"
+        echo "  annotations:"
+        echo "    traefik.ingress.kubernetes.io/router.priority: \"10\""
         echo "spec:"
         echo "  ingressClassName: traefik"
         echo "  rules:"
@@ -245,6 +255,7 @@ in
           };
           spec = {
             inherit (cfg) replicas;
+            strategy.type = "Recreate";
             selector.matchLabels.app = name;
             template = {
               metadata.labels.app = name;
@@ -267,10 +278,11 @@ in
                       path = "/healthz";
                       port = cfg.port;
                     };
-                    # The application reads its deployment data from the Secret
-                    # rendered from SOPS: the domain list it splits Hosts
-                    # against, the operator password hash and TOTP seed, and the
-                    # session key. Nothing of that is in the repository.
+                    # Authentication is delegated to Authentik in the same
+                    # cluster. The application gets its OIDC client credentials
+                    # and API token from the Secret rendered from SOPS, plus
+                    # the deployment's domain list; it stores no password, TOTP
+                    # seed, or local login credential.
                     env = [
                       { name = "PORT"; value = toString cfg.port; }
                       { name = "DATA_DIR"; value = "/data"; }
@@ -280,17 +292,27 @@ in
                         valueFrom.secretKeyRef = { name = "admin-app-env"; key = "WEB_DOMAINS"; };
                       }
                       {
-                        name = "ADMIN_PASSWORD_HASH";
-                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "ADMIN_PASSWORD_HASH"; };
+                        name = "OIDC_ISSUER";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "OIDC_ISSUER"; };
                       }
                       {
-                        name = "ADMIN_TOTP_SECRET";
-                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "ADMIN_TOTP_SECRET"; };
+                        name = "OIDC_CLIENT_ID";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "OIDC_CLIENT_ID"; };
                       }
                       {
-                        name = "SESSION_SECRET";
-                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "SESSION_SECRET"; };
+                        name = "OIDC_CLIENT_SECRET";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "OIDC_CLIENT_SECRET"; };
                       }
+                      {
+                        name = "AUTHENTIK_API_URL";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "AUTHENTIK_API_URL"; };
+                      }
+                      {
+                        name = "AUTHENTIK_API_TOKEN";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "AUTHENTIK_API_TOKEN"; };
+                      }
+                      { name = "AUTHENTIK_CLIENTS_GROUP"; value = "autopersist-clients"; }
+                      { name = "OIDC_ADMIN_GROUP"; value = "authentik Admins"; }
                     ];
                     # Only the configuration is mounted for the placeholder: it
                     # serves no files, so there is nothing to keep in sync. The
@@ -363,58 +385,23 @@ in
       serviceConfig.ExecStart = "${renderIngress}/bin/render-admin-ingress";
     };
 
-    # The application's configuration is deployment data too: the domain list it
-    # splits Hosts against and the operator credentials it verifies. Rendered into
-    # a k8s Secret in the auto-deploy directory, never as literals in a manifest.
-    sops.secrets."admin_app_admin_password_hash" = {
-      sopsFile = ../../../../secrets/s-k3s-tau.yaml;
-      restartUnits = [ "admin-app-secrets.service" ];
-    };
-    sops.secrets."admin_app_admin_totp_secret" = {
-      sopsFile = ../../../../secrets/s-k3s-tau.yaml;
-      restartUnits = [ "admin-app-secrets.service" ];
-    };
-    sops.secrets."admin_app_session_secret" = {
-      sopsFile = ../../../../secrets/s-k3s-tau.yaml;
-      restartUnits = [ "admin-app-secrets.service" ];
-    };
-
+    # The application's deployment data: the domain list and the OIDC/API
+    # configuration pointing at Authentik. Rendered into a k8s Secret in the
+    # auto-deploy directory, never as literals in a manifest.
     systemd.services.admin-app-secrets = {
       description = "Render the admin-app Secret from SOPS";
       wantedBy = [ "k3s.service" ];
       before = [ "k3s.service" ];
       wants = [ "sops-install-secrets.service" ];
       after = [ "sops-install-secrets.service" ];
-      path = [ pkgs.coreutils pkgs.gnused ];
-      script = ''
-        set -euo pipefail
-        for f in ${secretPath} \
-          ${config.sops.secrets."admin_app_admin_password_hash".path} \
-          ${config.sops.secrets."admin_app_admin_totp_secret".path} \
-          ${config.sops.secrets."admin_app_session_secret".path}; do
-          if [ ! -r "$f" ]; then
-            echo "admin-app secrets not installed yet; keeping existing manifest"
-            exit 0
-          fi
-        done
-        mkdir -p /var/lib/rancher/k3s/server/manifests
-        out=/var/lib/rancher/k3s/server/manifests/admin-app-secret.yaml
-        {
-          echo "apiVersion: v1"
-          echo "kind: Secret"
-          echo "metadata:"
-          echo "  name: admin-app-env"
-          echo "  namespace: ${namespace}"
-          echo "type: Opaque"
-          echo "stringData:"
-          domains=$(tr -s ' \n' ' ' < ${secretPath} | sed 's/ *$//')
-          printf "  WEB_DOMAINS: '%s'\n" "$domains"
-          printf "  ADMIN_PASSWORD_HASH: '%s'\n" "$(tr -d '\n' < ${config.sops.secrets."admin_app_admin_password_hash".path})"
-          printf "  ADMIN_TOTP_SECRET: '%s'\n" "$(tr -d '\n' < ${config.sops.secrets."admin_app_admin_totp_secret".path})"
-          printf "  SESSION_SECRET: '%s'\n" "$(tr -d '\n' < ${config.sops.secrets."admin_app_session_secret".path})"
-        } > "$out"
-        cat "$out" | sed 's/\(: \).*/\1<redacted>/'
-      '';
+      path = [ pkgs.coreutils pkgs.gnugrep pkgs.gnused ];
+      script =
+        ''
+          export WEB_DOMAINS_FILE=${lib.escapeShellArg secretPath}
+          export OIDC_CLIENT_SECRET_FILE=${lib.escapeShellArg config.sops.secrets."authentik_admin_app_oidc_client_secret".path}
+          export API_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets."authentik_admin_app_api_token".path}
+        ''
+        + builtins.readFile ./render-admin-app-secret.sh;
       serviceConfig.Type = "oneshot";
       serviceConfig.RemainAfterExit = true;
     };

@@ -19,9 +19,15 @@ So the backup has two halves:
 
 | Guest | Path | Why |
 | --- | --- | --- |
-| s-k3s-tau | `/var/lib/rancher` (bind of `/persist/var/lib/rancher`) | control-plane datastore, TLS material, rendered manifests |
+| s-k3s-tau | `/var/lib/rancher` (bind of `/persist/var/lib/rancher`) | control-plane datastore, TLS material, rendered manifests, local-path volumes (including the Authentik PostgreSQL data and the `authentik-backup` dump PVC) |
 | s-k3s-tau | `/var/vmail` (bind of `/persist/var/vmail`) | maildirs |
 | s-k3s-sigma | `/var/lib/rancher` (same pattern) | the agent's local-path volumes |
+
+The local-path volumes include the Authentik PostgreSQL state. Copying the
+live PostgreSQL files is not a consistent database backup, so the
+`authentik-postgresql-dump` CronJob also writes a compressed `pg_dump`
+(`authentik-<timestamp>.sql.gz`) to the `authentik-backup` PVC at 02:00 UTC
+daily and keeps 14 days. That dump is inside the copied `k3s-storage` tree.
 
 k3s uses the SQLite (kine) datastore, so it is not etcd:
 
@@ -100,6 +106,18 @@ sudo rsync -aHAX /var/vmail/ /persist/var/vmail/
 Then deploy. `systemctl is-active var-vmail.mount` confirms the bind, and the
 next `nas-backup` run picks the spool up.
 
+To restore the Authentik database after restoring the volume tree:
+
+1. start the cluster without depending on Authentik's application schema being
+   current (the server runs migrations on start);
+2. find the newest dump under
+   `/var/lib/rancher/k3s/storage/pvc-*_authentik_authentik-backup_*/authentik-*.sql.gz`
+   in the restored guest;
+3. stop or scale down `authentik-server`/`authentik-worker`, load the dump with
+   `gunzip -c <dump> | kubectl -n authentik exec -i deploy/authentik-postgresql -- psql -U authentik -d authentik`,
+   then scale the pods back up. Restore the database before accepting logins so
+   OIDC clients and blueprints match what users expect.
+
 ## What this does not cover
 
 - **Container images and the k3s binary tree** (`agent/`, `data/`): reproducible;
@@ -109,9 +127,9 @@ next `nas-backup` run picks the spool up.
   the volumes matter beyond that, add an external/offsite copy of
   `/mnt/nas/private/backups/k3s` (or restic to object storage) as a separate
   step; it was deliberately not folded into this host-side job.
-- **The guests' PostgreSQL/other app data**: there is none today. If a workload
-  starts using a database, its dump belongs in the same list rather than a
-  filesystem copy.
+- **Live filesystem copies of PostgreSQL**: the daily pg_dump is the recovery
+  point for Authentik's database; the raw PVC copy alone is crash-consistent
+  filesystem state, not a logical database backup.
 
 ## Can the cluster start without the s-tau host, or after wiping `/persist`?
 

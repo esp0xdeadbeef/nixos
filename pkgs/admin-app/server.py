@@ -7,10 +7,12 @@ One process serves both surfaces; the Host header decides which one:
     <32-hex-id>.<domain>    one client's own area
     anything else           404
 
-That split is the whole routing contract: the cluster routes a one-label
-wildcard at this Service (Traefik turns `*.<domain>` into a HostRegexp because
-client identifiers are created after deployment), so the application is the only
-place that can tell the operator area from a client area.
+Authentication is delegated to Authentik over OpenID Connect. The application
+stores no password, TOTP seed, or session-signing secret of its own: it
+exchanges the authorization code with PKCE, verifies the signed ID token, and
+requires the Authentik flow to have proven both a password and a second factor.
+Operator authority is the Authentik superuser group; client authority is the
+Authentik username matching the host's client id plus the clients group.
 
 Surfaces never share authority. A session is stored with the surface and the
 subject it was created for, and a request is only authenticated when all three
@@ -26,13 +28,16 @@ import base64
 import hashlib
 import hmac
 import html
+import json
 import os
 import re
 import secrets
 import sqlite3
-import struct
+import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -46,61 +51,33 @@ WEB_DOMAINS = [
     if d.strip()
 ]
 
-ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
-ADMIN_TOTP_SECRET = os.environ.get("ADMIN_TOTP_SECRET", "")
-SESSION_SECRET = os.environ.get("SESSION_SECRET", "").encode()
+OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "").strip()
+OIDC_CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "").strip()
+OIDC_CLIENT_SECRET = os.environ.get("OIDC_CLIENT_SECRET", "").strip()
+OIDC_ADMIN_GROUP = os.environ.get("OIDC_ADMIN_GROUP", "authentik Admins")
+OIDC_CLIENT_GROUP = os.environ.get("AUTHENTIK_CLIENTS_GROUP", "autopersist-clients")
+
+AUTHENTIK_API_URL = os.environ.get("AUTHENTIK_API_URL", "").rstrip("/")
+AUTHENTIK_API_TOKEN = os.environ.get("AUTHENTIK_API_TOKEN", "")
 
 CLIENT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 SESSION_TTL_SECONDS = 8 * 3600
-TOTP_STEP = 30
-TOTP_DIGITS = 6
+SESSION_IDLE_SECONDS = 30 * 60
+OIDC_FLOW_TTL_SECONDS = 10 * 60
+OIDC_COOKIE = "oidc_flow"
 
 
-# --- password and totp ------------------------------------------------------
-
-def hash_password(password: str) -> str:
-    """scrypt, PHC-ish encoding so the stored form is self-describing."""
-    n, r, p = 2**14, 8, 1
-    salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p,
-                            dklen=32)
-    return "scrypt${}${}${}${}${}".format(
-        n, r, p,
-        base64.b64encode(salt).decode(),
-        base64.b64encode(digest).decode(),
-    )
+class AuthError(Exception):
+    """An identity assertion was not acceptable."""
 
 
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        scheme, n, r, p, salt_b64, digest_b64 = stored.split("$")
-    except ValueError:
-        return False
-    if scheme != "scrypt":
-        return False
-    salt = base64.b64decode(salt_b64)
-    expected = base64.b64decode(digest_b64)
-    got = hashlib.scrypt(password.encode(), salt=salt, n=int(n), r=int(r),
-                         p=int(p), dklen=len(expected))
-    return hmac.compare_digest(got, expected)
+class UpstreamError(Exception):
+    """An identity-provider request failed."""
 
-
-def totp(secret: str, at: int | None = None) -> str:
-    """RFC 6238 over a base32 secret."""
-    key = base64.b32decode(secret.upper() + "=" * (-len(secret) % 8))
-    counter = int((at if at is not None else time.time()) // TOTP_STEP)
-    mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
-    offset = mac[-1] & 0x0F
-    code = (struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF) % (10 ** TOTP_DIGITS)
-    return str(code).zfill(TOTP_DIGITS)
-
-
-def verify_totp(secret: str, code: str) -> bool:
-    if not secret or not re.fullmatch(r"[0-9]{6}", code):
-        return False
-    now = time.time()
-    return any(hmac.compare_digest(totp(secret, now + drift), code)
-               for drift in (-TOTP_STEP, 0, TOTP_STEP))
+    def __init__(self, status: int, detail: str = "") -> None:
+        super().__init__(f"upstream status {status}")
+        self.status = status
+        self.detail = detail
 
 
 # --- state ------------------------------------------------------------------
@@ -115,12 +92,28 @@ def connect() -> sqlite3.Connection:
 
 def init_db() -> None:
     with connect() as db:
+        existing = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='clients'"
+        ).fetchone()
+        if existing:
+            cols = {row["name"] for row in db.execute("PRAGMA table_info(clients)")}
+            if "password_hash" in cols:
+                # The local-password mechanism is gone. Drop its material and
+                # invalidate every session it could have authenticated.
+                db.execute("ALTER TABLE clients DROP COLUMN password_hash")
+                sessions_exist = db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'"
+                ).fetchone()
+                if sessions_exist:
+                    db.execute("DELETE FROM sessions")
+            if "authentik_pk" not in cols:
+                db.execute("ALTER TABLE clients ADD COLUMN authentik_pk INTEGER")
+
         db.executescript(
             """
             CREATE TABLE IF NOT EXISTS clients (
               id TEXT PRIMARY KEY,
               name TEXT NOT NULL,
-              password_hash TEXT NOT NULL,
               status TEXT NOT NULL DEFAULT 'active',
               created_at INTEGER NOT NULL,
               runtime_state TEXT NOT NULL DEFAULT 'stopped',
@@ -130,12 +123,26 @@ def init_db() -> None:
               rep_last_success INTEGER,
               rep_outcome TEXT NOT NULL DEFAULT 'never',
               guest_version TEXT NOT NULL DEFAULT 'unassigned',
-              app_version TEXT NOT NULL DEFAULT 'unassigned'
+              app_version TEXT NOT NULL DEFAULT 'unassigned',
+              authentik_pk INTEGER
             );
             CREATE TABLE IF NOT EXISTS sessions (
               token TEXT PRIMARY KEY,
               surface TEXT NOT NULL,
               subject TEXT NOT NULL,
+              csrf TEXT NOT NULL,
+              id_token TEXT NOT NULL DEFAULT '',
+              created_at INTEGER NOT NULL,
+              last_seen_at INTEGER NOT NULL,
+              expires_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS oidc_flows (
+              state TEXT PRIMARY KEY,
+              surface TEXT NOT NULL,
+              subject TEXT NOT NULL,
+              host TEXT NOT NULL,
+              nonce TEXT NOT NULL,
+              verifier TEXT NOT NULL,
               expires_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS audit (
@@ -149,6 +156,23 @@ def init_db() -> None:
             """
         )
 
+        # Sessions created before OIDC lack the CSRF/id-token columns and were
+        # authenticated by the retired mechanism; never keep them alive across
+        # the migration.
+        scols = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+        invalidate = False
+        if "csrf" not in scols:
+            db.execute("ALTER TABLE sessions ADD COLUMN csrf TEXT NOT NULL DEFAULT ''")
+            invalidate = True
+        if "id_token" not in scols:
+            db.execute("ALTER TABLE sessions ADD COLUMN id_token TEXT NOT NULL DEFAULT ''")
+        if "last_seen_at" not in scols:
+            db.execute("ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0")
+            invalidate = True
+        if invalidate:
+            db.execute("DELETE FROM sessions")
+        db.commit()
+
 
 def audit(db: sqlite3.Connection, actor: str, action: str, target: str,
           outcome: str) -> None:
@@ -156,6 +180,229 @@ def audit(db: sqlite3.Connection, actor: str, action: str, target: str,
         "INSERT INTO audit (at, actor, action, target, outcome) VALUES (?,?,?,?,?)",
         (int(time.time()), actor, action, target, outcome),
     )
+
+
+# --- upstream requests ------------------------------------------------------
+
+def http_json(method: str, url: str, payload: dict | None = None,
+              headers: dict[str, str] | None = None,
+              form: bool = False, timeout: int = 10):
+    hdrs = {
+        "Accept": "application/json",
+        "User-Agent": "admin-app",
+    }
+    hdrs.update(headers or {})
+    body = None
+    if payload is not None:
+        if form:
+            body = urllib.parse.urlencode(payload).encode("utf-8")
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            body = json.dumps(payload).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = response.status
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        raise UpstreamError(exc.code, raw[:512].decode("utf-8", "replace")) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise UpstreamError(0, str(exc)) from None
+    if not raw:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise UpstreamError(status, "non-json response") from None
+
+
+_discovery: dict | None = None
+_discovery_expires = 0.0
+_discovery_lock = threading.Lock()
+
+
+def oidc_discovery() -> dict:
+    global _discovery, _discovery_expires
+    if not (OIDC_ISSUER and OIDC_CLIENT_ID and OIDC_CLIENT_SECRET):
+        raise UpstreamError(0, "oidc not configured")
+    now = time.time()
+    with _discovery_lock:
+        if _discovery is not None and now < _discovery_expires:
+            return _discovery
+        base = OIDC_ISSUER if OIDC_ISSUER.endswith("/") else OIDC_ISSUER + "/"
+        doc = http_json("GET", base + ".well-known/openid-configuration")
+        if not isinstance(doc, dict):
+            raise UpstreamError(0, "invalid discovery document")
+        if doc.get("issuer") != OIDC_ISSUER:
+            raise UpstreamError(0, "issuer mismatch in discovery document")
+        for field in ("authorization_endpoint", "token_endpoint", "end_session_endpoint"):
+            if not isinstance(doc.get(field), str) or not doc[field].startswith("https://"):
+                raise UpstreamError(0, f"discovery missing {field}")
+        _discovery = doc
+        _discovery_expires = now + 3600
+        return doc
+
+
+def authentik_api(method: str, path: str, payload: dict | None = None):
+    if not (AUTHENTIK_API_URL and AUTHENTIK_API_TOKEN):
+        raise UpstreamError(0, "authentik api not configured")
+    return http_json(
+        method,
+        AUTHENTIK_API_URL + path,
+        payload=payload,
+        headers={"Authorization": f"Bearer {AUTHENTIK_API_TOKEN}"},
+    )
+
+
+def api_results(data) -> list[dict]:
+    if isinstance(data, dict):
+        results = data.get("results")
+        if isinstance(results, list):
+            return [item for item in results if isinstance(item, dict)]
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return []
+
+
+def clients_group_pk() -> str:
+    query = urllib.parse.urlencode({"name": OIDC_CLIENT_GROUP})
+    results = api_results(authentik_api("GET", f"/core/groups/?{query}"))
+    if len(results) != 1:
+        raise UpstreamError(0, "clients group not found")
+    pk = results[0].get("pk")
+    if not isinstance(pk, str) or not pk:
+        raise UpstreamError(0, "clients group has no pk")
+    return pk
+
+
+def authentik_user_pk(client_id: str, known_pk: int | None = None) -> int | None:
+    if known_pk is not None:
+        return known_pk
+    query = urllib.parse.urlencode({"username": client_id})
+    results = api_results(authentik_api("GET", f"/core/users/?{query}"))
+    for item in results:
+        if item.get("username") == client_id and isinstance(item.get("pk"), int):
+            return item["pk"]
+    return None
+
+
+def authentik_revoke_sessions(client_id: str) -> None:
+    query = urllib.parse.urlencode({"user__username": client_id})
+    sessions = api_results(authentik_api("GET", f"/core/authenticated_sessions/?{query}"))
+    for session in sessions:
+        uuid = session.get("uuid")
+        if not isinstance(uuid, str) or not uuid:
+            continue
+        try:
+            authentik_api("DELETE", f"/core/authenticated_sessions/{uuid}/")
+        except UpstreamError as exc:
+            if exc.status != 404:
+                raise
+
+
+def authentik_create_user(client_id: str, name: str, password: str) -> int:
+    group_pk = clients_group_pk()
+    created = authentik_api(
+        "POST",
+        "/core/users/",
+        {
+            "username": client_id,
+            "name": name,
+            "email": "",
+            "is_active": True,
+            "type": "internal",
+            "path": "users",
+            "groups": [group_pk],
+        },
+    )
+    if not isinstance(created, dict) or not isinstance(created.get("pk"), int):
+        raise UpstreamError(0, "user creation returned no pk")
+    pk = created["pk"]
+    try:
+        authentik_api("POST", f"/core/users/{pk}/set_password/", {"password": password})
+    except UpstreamError:
+        try:
+            authentik_api("DELETE", f"/core/users/{pk}/")
+        except UpstreamError:
+            pass
+        raise
+    return pk
+
+
+def authentik_delete_user(client_id: str, known_pk: int | None = None) -> None:
+    pk = authentik_user_pk(client_id, known_pk)
+    if pk is None:
+        return
+    authentik_revoke_sessions(client_id)
+    try:
+        authentik_api("DELETE", f"/core/users/{pk}/")
+    except UpstreamError as exc:
+        if exc.status != 404:
+            raise
+
+
+def authentik_set_active(client_id: str, active: bool,
+                         known_pk: int | None = None) -> None:
+    pk = authentik_user_pk(client_id, known_pk)
+    if pk is None:
+        raise UpstreamError(404, "user not found")
+    authentik_api("PATCH", f"/core/users/{pk}/", {"is_active": active})
+    if not active:
+        authentik_revoke_sessions(client_id)
+
+
+# --- OIDC token verification ------------------------------------------------
+
+def b64url_decode(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def verify_id_token(id_token: str, nonce: str) -> dict:
+    if not isinstance(id_token, str) or id_token.count(".") != 2:
+        raise AuthError("malformed id_token")
+    header_b64, payload_b64, signature_b64 = id_token.split(".")
+    try:
+        header = json.loads(b64url_decode(header_b64))
+        claims = json.loads(b64url_decode(payload_b64))
+        signature = b64url_decode(signature_b64)
+    except (ValueError, TypeError):
+        raise AuthError("undecodable id_token") from None
+    if not isinstance(header, dict) or header.get("alg") != "HS256":
+        raise AuthError("unexpected signing algorithm")
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    expected = hmac.new(
+        OIDC_CLIENT_SECRET.encode("utf-8"), signing_input, hashlib.sha256
+    ).digest()
+    if not hmac.compare_digest(expected, signature):
+        raise AuthError("bad id_token signature")
+    if not isinstance(claims, dict):
+        raise AuthError("malformed id_token claims")
+    if claims.get("iss") != OIDC_ISSUER:
+        raise AuthError("issuer mismatch")
+    audience = claims.get("aud")
+    if isinstance(audience, list):
+        if OIDC_CLIENT_ID not in audience:
+            raise AuthError("audience mismatch")
+    elif audience != OIDC_CLIENT_ID:
+        raise AuthError("audience mismatch")
+    now = time.time()
+    exp = claims.get("exp")
+    if not isinstance(exp, (int, float)) or exp < now - 30:
+        raise AuthError("id_token expired")
+    iat = claims.get("iat")
+    if isinstance(iat, (int, float)) and iat > now + 120:
+        raise AuthError("id_token issued in the future")
+    token_nonce = claims.get("nonce")
+    if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, nonce):
+        raise AuthError("nonce mismatch")
+    if not isinstance(claims.get("sub"), str) or not claims["sub"]:
+        raise AuthError("missing subject")
+    amr = claims.get("amr")
+    if not isinstance(amr, list) or "pwd" not in amr or "mfa" not in amr:
+        raise AuthError("password and second factor were not both proven")
+    return claims
 
 
 # --- host -> surface --------------------------------------------------------
@@ -186,6 +433,13 @@ def surface_for_host(host_header: str) -> tuple[str, str | None] | None:
     return None
 
 
+def host_only(host_header: str) -> str:
+    host = (host_header or "").split(",")[0].strip().lower()
+    if host.startswith("["):
+        return host.rsplit("]", 1)[0] + "]"
+    return host.split(":")[0].rstrip(".")
+
+
 # --- presentation -----------------------------------------------------------
 
 PAGE = """<!doctype html>
@@ -214,6 +468,10 @@ def esc(value: object) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
+def csrf_input(session: sqlite3.Row) -> str:
+    return f'<input type="hidden" name="_csrf" value="{esc(session["csrf"])}">'
+
+
 # --- request handling -------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
@@ -221,31 +479,43 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "admin-app"
 
     def log_message(self, fmt: str, *args: object) -> None:  # noqa: D401
-        print("%s %s" % (self.address_string(), fmt % args), flush=True)
+        # Never log query strings: OIDC callbacks carry single-use codes and
+        # state. Only method and path are operationally useful here.
+        path = urllib.parse.urlsplit(getattr(self, "path", "")).path
+        print(f"{self.address_string()} {getattr(self, 'command', '-')} {path}", flush=True)
 
     # -- helpers ----------------------------------------------------------
 
     def _send(self, status: int, body: bytes, content_type: str = "text/html; charset=utf-8",
-              extra: dict[str, str] | None = None) -> None:
+              headers: list[tuple[str, str]] | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
-        for key, value in (extra or {}).items():
+        self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'",
+        )
+        for key, value in (headers or []):
             self.send_header(key, value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _redirect(self, location: str, extra: dict[str, str] | None = None) -> None:
-        headers = {"Location": location}
-        headers.update(extra or {})
-        self._send(303, b"", extra=headers)
+    def _redirect(self, location: str, extra: list[tuple[str, str]] | None = None) -> None:
+        headers = [("Location", location)]
+        headers.extend(extra or [])
+        self._send(303, b"", headers=headers)
 
     def _form(self) -> dict[str, str]:
         length = int(self.headers.get("Content-Length") or 0)
+        if length < 0 or length > 65536:
+            return {}
         raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
         parsed = urllib.parse.parse_qs(raw, keep_blank_values=True)
         return {k: v[0] for k, v in parsed.items()}
@@ -261,37 +531,63 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             return None
         row = db.execute(
-            "SELECT surface, subject, expires_at FROM sessions WHERE token=?",
+            "SELECT * FROM sessions WHERE token=?",
             (token,),
         ).fetchone()
-        if row is None or row["expires_at"] < time.time():
+        now = int(time.time())
+        if row is None:
+            return None
+        if row["expires_at"] < now or now - row["last_seen_at"] > SESSION_IDLE_SECONDS:
+            db.execute("DELETE FROM sessions WHERE token=?", (token,))
+            db.commit()
             return None
         # The cookie is only a session for the surface and subject it was made
         # for; replaying it anywhere else authenticates nothing.
         if row["surface"] != surface or row["subject"] != (subject or "admin"):
             return None
+        db.execute("UPDATE sessions SET last_seen_at=? WHERE token=?", (now, token))
+        db.commit()
         return row
 
     def _login(self, db: sqlite3.Connection, surface: str, subject: str,
-               actor: str) -> None:
+               actor: str, id_token: str) -> None:
         token = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(32)
+        now = int(time.time())
         db.execute(
-            "INSERT INTO sessions (token, surface, subject, expires_at) VALUES (?,?,?,?)",
-            (token, surface, subject, int(time.time()) + SESSION_TTL_SECONDS),
+            "INSERT INTO sessions"
+            " (token, surface, subject, csrf, id_token, created_at, last_seen_at, expires_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (token, surface, subject, csrf, id_token, now, now,
+             now + SESSION_TTL_SECONDS),
         )
-        db.commit()
         audit(db, actor, "login", surface, "ok")
         db.commit()
-        cookie = "sid={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}".format(
-            token, SESSION_TTL_SECONDS)
-        self._redirect("/", extra={"Set-Cookie": cookie})
+        cookie = (
+            f"sid={token}; Path=/; HttpOnly; Secure; SameSite=Lax; "
+            f"Max-Age={SESSION_TTL_SECONDS}"
+        )
+        self._redirect("/", extra=[("Set-Cookie", cookie)])
 
-    def _logout(self, db: sqlite3.Connection) -> None:
-        token = self._cookie("sid")
-        if token:
-            db.execute("DELETE FROM sessions WHERE token=?", (token,))
-            db.commit()
-        self._redirect("/", extra={"Set-Cookie": "sid=; Path=/; HttpOnly; Max-Age=0"})
+    def _clear_cookie(self, name: str) -> tuple[str, str]:
+        return (
+            "Set-Cookie",
+            f"{name}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+        )
+
+    def _check_csrf(self, session: sqlite3.Row, form: dict[str, str]) -> bool:
+        supplied = form.get("_csrf", "")
+        return bool(supplied) and hmac.compare_digest(supplied, session["csrf"])
+
+    def _service_unavailable(self, message: str) -> None:
+        self._send(503, page("Authentication unavailable", f"<p class=err>{esc(message)}</p>"))
+
+    def _auth_failure(self, message: str, extra: list[tuple[str, str]] | None = None) -> None:
+        body = (
+            f"<p class=err>{esc(message)}</p>"
+            '<p><a href="/oidc/start">Try signing in again</a></p>'
+        )
+        self._send(401, page("Sign in failed", body), headers=extra)
 
     # -- dispatch ---------------------------------------------------------
 
@@ -305,13 +601,16 @@ class Handler(BaseHTTPRequestHandler):
         self._handle("GET")
 
     def _handle(self, method: str) -> None:
-        path = urllib.parse.urlsplit(self.path).path
+        split = urllib.parse.urlsplit(self.path)
+        path = split.path
+        query = urllib.parse.parse_qs(split.query, keep_blank_values=True)
 
         # The kubelet probe dials the pod directly with a pod IP as Host.
         if path == "/healthz":
             self._send(200, b"ok\n", content_type="text/plain; charset=utf-8")
             return
 
+        host = host_only(self.headers.get("Host", ""))
         surface = surface_for_host(self.headers.get("Host", ""))
         if surface is None:
             self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
@@ -319,67 +618,263 @@ class Handler(BaseHTTPRequestHandler):
         kind, subject = surface
 
         with connect() as db:
+            if kind == "client":
+                row = db.execute(
+                    "SELECT * FROM clients WHERE id=?", (subject,)
+                ).fetchone()
+                if row is None:
+                    # An id nobody created is indistinguishable from a host that
+                    # is not ours.
+                    self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
+                    return
+
+            if path == "/oidc/start" and method == "GET":
+                self._oidc_start(db, kind, subject or "admin", host)
+                return
+            if path == "/oidc/callback" and method == "GET":
+                self._oidc_callback(db, kind, subject or "admin", host, query)
+                return
+            if path == "/logout" and method == "POST":
+                self._handle_logout(db, kind, subject or "admin", host)
+                return
+
             if kind == "admin":
-                self._admin(db, method, path)
+                self._admin(db, method, path, host)
             else:
-                self._client(db, method, path, subject)
+                self._client(db, method, path, subject, host)
+
+    # -- OIDC flow --------------------------------------------------------
+
+    def _oidc_start(self, db: sqlite3.Connection, surface: str, subject: str,
+                    host: str) -> None:
+        try:
+            discovery = oidc_discovery()
+        except UpstreamError:
+            self._service_unavailable("The identity provider is not reachable.")
+            return
+        state = secrets.token_urlsafe(32)
+        nonce = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(64)
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode("ascii")).digest()
+        ).rstrip(b"=").decode("ascii")
+        now = int(time.time())
+        db.execute("DELETE FROM oidc_flows WHERE expires_at < ?", (now,))
+        db.execute(
+            "INSERT INTO oidc_flows (state, surface, subject, host, nonce, verifier, expires_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (state, surface, subject, host, nonce, verifier,
+             now + OIDC_FLOW_TTL_SECONDS),
+        )
+        db.commit()
+        params = {
+            "response_type": "code",
+            "client_id": OIDC_CLIENT_ID,
+            "redirect_uri": f"https://{host}/oidc/callback",
+            "scope": "openid profile email",
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+        endpoint = discovery["authorization_endpoint"]
+        separator = "&" if "?" in endpoint else "?"
+        location = endpoint + separator + urllib.parse.urlencode(params)
+        flow_cookie = (
+            f"{OIDC_COOKIE}={state}; Path=/; HttpOnly; Secure; SameSite=Lax; "
+            f"Max-Age={OIDC_FLOW_TTL_SECONDS}"
+        )
+        self._redirect(location, extra=[("Set-Cookie", flow_cookie)])
+
+    def _oidc_callback(self, db: sqlite3.Connection, surface: str, subject: str,
+                       host: str, query: dict[str, list[str]]) -> None:
+        clear_flow = [self._clear_cookie(OIDC_COOKIE)]
+        state = (query.get("state") or [""])[0]
+        code = (query.get("code") or [""])[0]
+        error = (query.get("error") or [""])[0]
+        cookie_state = self._cookie(OIDC_COOKIE) or ""
+        if error or not state or not code or not hmac.compare_digest(state, cookie_state):
+            self._auth_failure("Sign in was not completed.", clear_flow)
+            return
+
+        flow = db.execute("SELECT * FROM oidc_flows WHERE state=?", (state,)).fetchone()
+        db.execute("DELETE FROM oidc_flows WHERE state=?", (state,))
+        db.commit()
+        now = int(time.time())
+        if (
+            flow is None
+            or flow["expires_at"] < now
+            or flow["surface"] != surface
+            or flow["subject"] != subject
+            or flow["host"] != host
+        ):
+            self._auth_failure("Sign in was not completed.", clear_flow)
+            return
+
+        try:
+            discovery = oidc_discovery()
+            basic = base64.b64encode(
+                f"{OIDC_CLIENT_ID}:{OIDC_CLIENT_SECRET}".encode("utf-8")
+            ).decode("ascii")
+            token_data = http_json(
+                "POST",
+                discovery["token_endpoint"],
+                {
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": f"https://{host}/oidc/callback",
+                    "code_verifier": flow["verifier"],
+                },
+                headers={"Authorization": f"Basic {basic}"},
+                form=True,
+            )
+            if not isinstance(token_data, dict) or not token_data.get("id_token"):
+                raise AuthError("token response missing id_token")
+            id_token = token_data["id_token"]
+            claims = verify_id_token(id_token, flow["nonce"])
+        except (UpstreamError, AuthError):
+            audit(db, "unknown", "login", surface, "denied")
+            db.commit()
+            self._auth_failure(
+                "Your sign-in could not be verified. Try again.",
+                clear_flow,
+            )
+            return
+
+        username = claims.get("preferred_username")
+        groups = claims.get("groups")
+        if not isinstance(username, str) or not username or not isinstance(groups, list):
+            audit(db, "unknown", "login", surface, "denied")
+            db.commit()
+            self._auth_failure("Your account is missing required claims.", clear_flow)
+            return
+        group_names = {str(group) for group in groups}
+
+        if surface == "admin":
+            if OIDC_ADMIN_GROUP not in group_names:
+                audit(db, username, "login", "admin", "denied")
+                db.commit()
+                self._auth_failure("This account is not an operator account.", clear_flow)
+                return
+        else:
+            row = db.execute(
+                "SELECT status FROM clients WHERE id=?", (subject,)
+            ).fetchone()
+            if (
+                row is None
+                or row["status"] != "active"
+                or username != subject
+                or OIDC_CLIENT_GROUP not in group_names
+            ):
+                audit(db, username, "login", subject, "denied")
+                db.commit()
+                self._auth_failure("This account cannot access that client area.", clear_flow)
+                return
+
+        token = secrets.token_urlsafe(32)
+        csrf = secrets.token_urlsafe(32)
+        db.execute(
+            "INSERT INTO sessions"
+            " (token, surface, subject, csrf, id_token, created_at, last_seen_at, expires_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (token, surface, subject, csrf, id_token, now, now,
+             now + SESSION_TTL_SECONDS),
+        )
+        audit(db, username, "login", surface, "ok")
+        db.commit()
+        session_cookie = (
+            f"sid={token}; Path=/; HttpOnly; Secure; SameSite=Lax; "
+            f"Max-Age={SESSION_TTL_SECONDS}"
+        )
+        self._redirect(
+            "/",
+            extra=[
+                self._clear_cookie(OIDC_COOKIE),
+                ("Set-Cookie", session_cookie),
+            ],
+        )
+
+    def _handle_logout(self, db: sqlite3.Connection, surface: str, subject: str,
+                       host: str) -> None:
+        session = self._session(db, surface, subject)
+        if session is None:
+            self._redirect("/", extra=[self._clear_cookie("sid")])
+            return
+        form = self._form()
+        if not self._check_csrf(session, form):
+            self._send(403, page("Forbidden", "<p class=err>Invalid request token.</p>"))
+            return
+        id_token = session["id_token"]
+        actor = subject if surface == "client" else "admin"
+        db.execute("DELETE FROM sessions WHERE token=?", (session["token"],))
+        audit(db, actor, "logout", surface, "ok")
+        db.commit()
+
+        location = "/"
+        try:
+            discovery = oidc_discovery()
+            params = {"post_logout_redirect_uri": f"https://{host}/"}
+            if id_token:
+                params["id_token_hint"] = id_token
+            endpoint = discovery["end_session_endpoint"]
+            separator = "&" if "?" in endpoint else "?"
+            location = endpoint + separator + urllib.parse.urlencode(params)
+        except UpstreamError:
+            pass
+        self._redirect(
+            location,
+            extra=[self._clear_cookie("sid")],
+        )
 
     # -- admin surface ----------------------------------------------------
 
-    def _admin(self, db: sqlite3.Connection, method: str, path: str) -> None:
+    def _admin(self, db: sqlite3.Connection, method: str, path: str, host: str) -> None:
         session = self._session(db, "admin", None)
 
-        if path == "/login" and method == "POST":
-            form = self._form()
-            password = form.get("password", "")
-            code = form.get("totp", "").strip()
-            if (ADMIN_PASSWORD_HASH and ADMIN_TOTP_SECRET
-                    and verify_password(password, ADMIN_PASSWORD_HASH)
-                    and verify_totp(ADMIN_TOTP_SECRET, code)):
-                self._login(db, "admin", "admin", "admin")
-            else:
-                audit(db, "admin", "login", "admin", "denied")
-                db.commit()
-                self._admin_login("That password and code combination is not valid.")
+        if path == "/" and method == "GET":
+            if session is None:
+                self._oidc_start(db, "admin", "admin", host)
+                return
+            self._admin_dashboard(db, session)
+            return
+        if path == "/login" and method == "GET":
+            if session is not None:
+                self._redirect("/")
+                return
+            self._oidc_start(db, "admin", "admin", host)
             return
         if path == "/logout" and method == "POST":
-            self._logout(db)
+            self._handle_logout(db, "admin", "admin", host)
             return
 
         if session is None:
-            self._admin_login()
+            if method == "GET":
+                self._oidc_start(db, "admin", "admin", host)
+            else:
+                self._send(401, page("Unauthorized", "<p class=err>Sign in required.</p>"))
             return
 
-        if path == "/" and method == "GET":
-            self._admin_dashboard(db)
-            return
         if path == "/clients" and method == "POST":
-            self._admin_create(db)
+            form = self._form()
+            if not self._check_csrf(session, form):
+                self._send(403, page("Forbidden", "<p class=err>Invalid request token.</p>"))
+                return
+            self._admin_create(db, session, form)
             return
         match = re.fullmatch(r"/clients/([0-9a-f]{32})(?:/(suspend|resume|delete))?", path)
         if match and method == "GET" and not match.group(2):
             self._admin_client(db, match.group(1))
             return
         if match and method == "POST" and match.group(2):
+            form = self._form()
+            if not self._check_csrf(session, form):
+                self._send(403, page("Forbidden", "<p class=err>Invalid request token.</p>"))
+                return
             self._admin_mutate(db, match.group(1), match.group(2))
             return
         self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
 
-    def _admin_login(self, error: str | None = None) -> None:
-        body = ('<p class="muted">Operator area.</p>')
-        if error:
-            body += f'<p class="err">{esc(error)}</p>'
-        body += (
-            '<form method="post" action="/login">'
-            '<p><label>Password <input type="password" name="password" '
-            'autocomplete="current-password" required></label></p>'
-            '<p><label>Authenticator code <input name="totp" inputmode="numeric" '
-            'autocomplete="one-time-code" required></label></p>'
-            '<button type="submit">Sign in</button></form>'
-        )
-        self._send(401 if error else 200, page("Operator sign in", body))
-
-    def _admin_dashboard(self, db: sqlite3.Connection) -> None:
+    def _admin_dashboard(self, db: sqlite3.Connection, session: sqlite3.Row) -> None:
         rows = db.execute(
             "SELECT id, name, status, runtime_state, data_state, rep_outcome"
             " FROM clients ORDER BY created_at DESC"
@@ -399,36 +894,90 @@ class Handler(BaseHTTPRequestHandler):
         body = "".join(table)
         body += (
             '<form method="post" action="/clients">'
+            f'{csrf_input(session)}'
             '<label>New client name <input name="name" required></label> '
             '<button type="submit">Create client</button></form>'
-            '<form method="post" action="/logout"><button type="submit">Sign out</button></form>'
+            '<form method="post" action="/logout">'
+            f'{csrf_input(session)}'
+            '<button type="submit">Sign out</button></form>'
         )
         self._send(200, page("Operator area", body))
 
-    def _admin_create(self, db: sqlite3.Connection) -> None:
-        name = self._form().get("name", "").strip()[:80]
+    def _admin_create(self, db: sqlite3.Connection, session: sqlite3.Row,
+                      form: dict[str, str]) -> None:
+        name = form.get("name", "").strip()[:80]
         if not name:
             self._redirect("/")
             return
-        client_id = secrets.token_hex(16)
-        password = secrets.token_urlsafe(12)
-        db.execute(
-            "INSERT INTO clients (id, name, password_hash, created_at) VALUES (?,?,?,?)",
-            (client_id, name, hash_password(password), int(time.time())),
-        )
-        audit(db, "admin", "client.create", client_id, "ok")
-        db.commit()
+        for _ in range(3):
+            client_id = secrets.token_hex(16)
+            exists = db.execute(
+                "SELECT 1 FROM clients WHERE id=?", (client_id,)
+            ).fetchone()
+            if exists is None:
+                break
+        else:
+            self._send(500, page("Client creation failed", "<p class=err>No free identifier.</p>"))
+            return
+
+        password = secrets.token_urlsafe(18)
+        try:
+            pk = authentik_create_user(client_id, name, password)
+        except UpstreamError:
+            audit(db, "admin", "client.create", client_id, "failed")
+            db.commit()
+            self._send(
+                502,
+                page(
+                    "Client creation failed",
+                    "<p class=err>The identity provider refused the new account; "
+                    "no client was created.</p>"
+                    '<p><a href="/">Back to the operator area</a></p>',
+                ),
+            )
+            return
+
+        try:
+            db.execute(
+                "INSERT INTO clients (id, name, authentik_pk, created_at)"
+                " VALUES (?,?,?,?)",
+                (client_id, name, pk, int(time.time())),
+            )
+            audit(db, "admin", "client.create", client_id, "ok")
+            db.commit()
+        except sqlite3.Error:
+            db.rollback()
+            try:
+                authentik_delete_user(client_id, pk)
+            except UpstreamError:
+                pass
+            audit(db, "admin", "client.create", client_id, "failed")
+            db.commit()
+            self._send(
+                500,
+                page(
+                    "Client creation failed",
+                    "<p class=err>The client record could not be stored.</p>"
+                    '<p><a href="/">Back to the operator area</a></p>',
+                ),
+            )
+            return
+
         body = (
             f"<p>Created <strong>{esc(name)}</strong>.</p>"
             f"<p>Client id: <code>{esc(client_id)}</code></p>"
             f"<p>Initial password (shown once): <code>{esc(password)}</code></p>"
             '<p class="muted">The client area is served at '
             f"<code>https://{esc(client_id)}.{esc(WEB_DOMAINS[0] if WEB_DOMAINS else '')}/</code></p>"
+            '<p class="muted">Two-factor authentication is enrolled in Authentik on '
+            "the client's first sign-in.</p>"
             '<p><a href="/">Back to the operator area</a></p>'
         )
         self._send(200, page("Client created", body))
 
     def _admin_client(self, db: sqlite3.Connection, client_id: str) -> None:
+        session = self._session(db, "admin", None)
+        assert session is not None
         row = db.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
         if row is None:
             self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
@@ -447,87 +996,113 @@ class Handler(BaseHTTPRequestHandler):
         body = "".join(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>" for k, v in fields)
         body = f"<table>{body}</table>"
         for action in ("suspend", "resume", "delete"):
-            body += (f'<form method="post" action="/clients/{esc(client_id)}/{action}">'
-                     f'<button type="submit">{action.capitalize()} client</button></form>')
+            body += (
+                f'<form method="post" action="/clients/{esc(client_id)}/{action}">'
+                f'{csrf_input(session)}'
+                f'<button type="submit">{action.capitalize()} client</button></form>'
+            )
         body += '<p><a href="/">Back to the operator area</a></p>'
         self._send(200, page(f"Client {row['name']}", body))
 
     def _admin_mutate(self, db: sqlite3.Connection, client_id: str,
                       action: str) -> None:
-        row = db.execute("SELECT id, status FROM clients WHERE id=?", (client_id,)).fetchone()
+        row = db.execute(
+            "SELECT id, status, authentik_pk FROM clients WHERE id=?", (client_id,)
+        ).fetchone()
         if row is None:
             self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
             return
-        if action == "delete":
-            db.execute("DELETE FROM clients WHERE id=?", (client_id,))
-            db.execute("DELETE FROM sessions WHERE subject=?", (client_id,))
-            outcome = "ok"
-        elif action == "suspend":
-            db.execute("UPDATE clients SET status='suspended', runtime_state='stopped' WHERE id=?",
-                       (client_id,))
-            db.execute("DELETE FROM sessions WHERE subject=?", (client_id,))
-            outcome = "ok"
-        else:
-            db.execute("UPDATE clients SET status='active' WHERE id=?", (client_id,))
-            outcome = "ok"
-        audit(db, "admin", f"client.{action}", client_id, outcome)
+        try:
+            if action == "delete":
+                authentik_delete_user(client_id, row["authentik_pk"])
+                db.execute("DELETE FROM clients WHERE id=?", (client_id,))
+                db.execute("DELETE FROM sessions WHERE subject=?", (client_id,))
+            elif action == "suspend":
+                authentik_set_active(client_id, False, row["authentik_pk"])
+                db.execute(
+                    "UPDATE clients SET status='suspended', runtime_state='stopped' WHERE id=?",
+                    (client_id,),
+                )
+                db.execute("DELETE FROM sessions WHERE subject=?", (client_id,))
+            elif action == "resume":
+                authentik_set_active(client_id, True, row["authentik_pk"])
+                db.execute("UPDATE clients SET status='active' WHERE id=?", (client_id,))
+            else:
+                self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
+                return
+        except UpstreamError:
+            audit(db, "admin", f"client.{action}", client_id, "failed")
+            db.commit()
+            self._send(
+                502,
+                page(
+                    "Client action failed",
+                    "<p class=err>The identity provider did not complete the action; "
+                    "the client record was left unchanged.</p>"
+                    f'<p><a href="/clients/{esc(client_id)}">Back to the client</a></p>',
+                ),
+            )
+            return
+        audit(db, "admin", f"client.{action}", client_id, "ok")
         db.commit()
         self._redirect(f"/clients/{client_id}")
 
     # -- client surface ---------------------------------------------------
 
     def _client(self, db: sqlite3.Connection, method: str, path: str,
-                client_id: str | None) -> None:
-        assert client_id is not None
+                client_id: str, host: str) -> None:
         row = db.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
-        if row is None:
-            # An id nobody created is indistinguishable from a host that is not
-            # ours: the client area must not confirm identifiers.
-            self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
-            return
-
+        assert row is not None
         session = self._session(db, "client", client_id)
 
-        if path == "/login" and method == "POST":
-            password = self._form().get("password", "")
-            if row["status"] == "active" and verify_password(password, row["password_hash"]):
-                self._login(db, "client", client_id, client_id)
-            else:
-                audit(db, client_id, "login", client_id, "denied")
-                db.commit()
-                self._client_login(row, "That password is not valid.")
+        if path in ("/", "/login") and method == "GET":
+            if row["status"] != "active":
+                if session is not None:
+                    db.execute("DELETE FROM sessions WHERE token=?", (session["token"],))
+                    db.commit()
+                self._send(
+                    403,
+                    page(
+                        "Client suspended",
+                        "<p>This client is suspended. Contact the operator.</p>",
+                    ),
+                )
+                return
+            if path == "/login" and session is not None:
+                self._redirect("/")
+                return
+            if path == "/" and session is not None:
+                self._client_status(row, session)
+                return
+            self._oidc_start(db, "client", client_id, host)
             return
         if path == "/logout" and method == "POST":
-            self._logout(db)
+            self._handle_logout(db, "client", client_id, host)
             return
         if path != "/":
             self._send(404, b"not found\n", content_type="text/plain; charset=utf-8")
             return
 
         if session is None:
-            self._client_login(row)
+            if method == "GET":
+                self._oidc_start(db, "client", client_id, host)
+            else:
+                self._send(401, page("Unauthorized", "<p class=err>Sign in required.</p>"))
             return
         if row["status"] != "active":
-            self._logout(db)
-            return
-        self._client_status(row)
-
-    def _client_login(self, row: sqlite3.Row, error: str | None = None) -> None:
-        body = f"<p>Client area for {esc(row['name'])}.</p>"
-        if row["status"] != "active":
-            body = "<p>This client is suspended. Contact the operator.</p>"
-        else:
-            if error:
-                body += f'<p class="err">{esc(error)}</p>'
-            body += (
-                '<form method="post" action="/login">'
-                '<label>Password <input type="password" name="password" '
-                'autocomplete="current-password" required></label> '
-                '<button type="submit">Sign in</button></form>'
+            db.execute("DELETE FROM sessions WHERE token=?", (session["token"],))
+            db.commit()
+            self._send(
+                403,
+                page(
+                    "Client suspended",
+                    "<p>This client is suspended. Contact the operator.</p>",
+                ),
             )
-        self._send(401 if error else 200, page("Client sign in", body))
+            return
+        self._client_status(row, session)
 
-    def _client_status(self, row: sqlite3.Row) -> None:
+    def _client_status(self, row: sqlite3.Row, session: sqlite3.Row) -> None:
         def ago(ts: int | None) -> str:
             if not ts:
                 return "never"
@@ -547,7 +1122,11 @@ class Handler(BaseHTTPRequestHandler):
         body = f"<table>{body}</table>"
         body += ("<p class=err>If you lose the disk passphrase, the service cannot "
                  "recover your data.</p>")
-        body += '<form method="post" action="/logout"><button type="submit">Sign out</button></form>'
+        body += (
+            '<form method="post" action="/logout">'
+            f'{csrf_input(session)}'
+            '<button type="submit">Sign out</button></form>'
+        )
         self._send(200, page(f"Client area — {row['name']}", body))
 
 

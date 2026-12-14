@@ -81,36 +81,66 @@ first `nixos-rebuild`. Deliver the image one of these two ways instead:
   containerd via `services.k3s.images`) plus `imageName`/`imageTag`, because a
   derivation's output path does not reveal its image reference.
 
-Until one of those is done the deployment serves a placeholder from
-`nginx:alpine`, so the routing, Service and probes stay verifiable end to end.
+Today this host imports `pkgs/admin-app` from this repository (`imagePackage`
+with `nodeName = "s-k3s-tau"`), so the running image and the manifest come from
+the same commit. The placeholder remains for a deployment that sets neither
+`image` nor `imagePackage`.
 
-That is the state today: the application repository publishes no
-`packages.<system>.admin-image` yet (its flake exposes formatting and a shell
-only, because the URS is its only baseline), so `https://admin.<domain>/`
-answers the placeholder's 404 while `/healthz` answers `200 ok`. The hostname is
-routed correctly — TLS terminates at the edge, Traefik matches the one-label
-wildcard Ingress, the Service reaches the pod — there is simply no application
-to serve. Loading the real service is therefore a change in the application
-repository (publish `admin-image`) plus one option here (`imagePackage` with
-`nodeName`, or `image` pinned by digest), not an edge or DNS change.
+### Authentication
 
-Nothing is pinned by default: a pulled image schedules on either cluster node,
-and the placeholder is an ordinary public image so it does too. The pin exists
-only for the import route (`nodeName`), because `services.k3s.images` puts the
-image in one node's containerd and nowhere else -- `imagePackage` without
-`nodeName` is refused rather than left to fail as an image pull.
+Both surfaces authenticate through **Authentik**, declared at cluster level in
+`profiles/nixos/containers/authentik.nix` (enabled on the k3s server role) and
+served at the single canonical `auth.<primary-domain>` host (the first domain
+in `web_domains`). Every configured admin/client hostname redirects to that one
+issuer, so there is one Authentik session cookie instead of one per apex. The
+application stores no password, TOTP seed, or local login form.
+
+The `Authentik` blueprint in `profiles/nixos/containers/render-authentik-manifests.sh`
+declares:
+
+- the confidential OIDC provider/application `admin-app` with PKCE on the
+  canonical `https://auth.<primary-domain>/application/o/admin-app/` issuer, and
+  exactly the `admin.<domain>` and `<client-id>.<domain>` redirect URIs for
+  each configured web domain;
+- a password + TOTP authentication flow that forces TOTP enrolment on first
+  sign-in (`amr` contains both `pwd` and `mfa`); the Authentik admin UI uses
+  the same TOTP requirement;
+- group `autopersist-clients` and service account `admin-app-sync` with only
+  the user/session permissions the admin-app needs to provision and revoke
+  client accounts;
+- direct authority mapping: `admin.<domain>` requires group
+  `authentik Admins`; `<client-id>.<domain>` requires username equal to the
+  host's client id and group `autopersist-clients`.
+
+The Authentik database is PostgreSQL 16 on a local-path PVC, with server and
+worker pinned to `s-k3s-tau`. A daily CronJob writes a compressed `pg_dump` to
+the `authentik-backup` PVC; `docs/backup.md` covers the persisted copy and
+restore path. All Authentik secrets live in `secrets/k3s-cluster.yaml` and are
+rendered into the `authentik-env` Secret before `k3s` starts; the admin-app
+OIDC and API credentials are rendered into `admin-app-env` from the same
+source.
+
+The Authentik Ingress carries `traefik.ingress.kubernetes.io/router.priority:
+"100"` while the admin-app wildcard carries `"10"`, so the exact
+`auth.<domain>` host wins over the one-label `HostRegexp` generated for
+`*.<domain>`.
 
 ### Checking it
 
 ```bash
 # the manifests k3s will apply
 sudo cat /var/lib/rancher/k3s/server/manifests/admin-app-ingress.yaml
+sudo cat /var/lib/rancher/k3s/server/manifests/authentik-ingress.yaml
 sudo kubectl -n admin get deploy,svc,ingress
-# Until an image is supplied every path answers 404, including the ones that
-# will later serve real surfaces: an unbuilt service looks like an unused
-# hostname. 200 from /healthz is the probe, and the only path that says yes.
-curl -sSI https://admin.<domain>/        # 404
-curl -sSI https://<32-hex-id>.<domain>/  # 404 -- routed, but nothing there yet
-curl -sSI https://unused-name.<domain>/  # 404 -- also routed: the wildcard is one label wide
-curl -sS  https://admin.<domain>/healthz # 200 ok
+sudo kubectl -n authentik get deploy,statefulset,svc,ingress,pvc
+sudo kubectl -n authentik get cronjob
+# Authentik is ready when the server probe and the public host answer, and the
+# custom blueprint has applied without error.
+curl -sS  https://auth.<primary-domain>/-/health/ready/
+curl -sSI https://auth.<primary-domain>/application/o/admin-app/.well-known/openid-configuration
+sudo kubectl -n authentik logs deploy/authentik-worker | tail -50
+# Unauthenticated admin/client requests redirect to Authentik; healthz stays 200.
+curl -sSI https://admin.<domain>/
+curl -sSI https://<32-hex-id>.<domain>/
+curl -sS  https://admin.<domain>/healthz   # 200 ok
 ```
