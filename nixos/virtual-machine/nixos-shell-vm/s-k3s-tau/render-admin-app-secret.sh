@@ -38,7 +38,7 @@ out="$dir/admin-app-secret.yaml"
   printf "  OIDC_ISSUER: %s\n" "$(yaml_quote "https://auth.$primary/application/o/admin-app/")"
   printf "  OIDC_CLIENT_ID: %s\n" "$(yaml_quote "admin-app")"
   printf "  OIDC_CLIENT_SECRET: %s\n" "$(yaml_quote "$client_secret")"
-  printf "  AUTHENTIK_API_URL: %s\n" "$(yaml_quote "http://authentik-server.authentik.svc.cluster.local:9000/api/v3")"
+  printf "  AUTHENTIK_API_URL: %s\n" "$(yaml_quote "http://authentik-server.authentik.svc.cluster.local/api/v3")"
   printf "  AUTHENTIK_API_TOKEN: %s\n" "$(yaml_quote "$api_token")"
 } > "$out"
 cat "$out" | sed 's/\(: \).*/\1<redacted>/'
