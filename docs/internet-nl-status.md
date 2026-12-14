@@ -48,6 +48,13 @@ the published DS, and the domain scores as unsigned until the DS returns.
 
 ## Verification
 
+`scripts/check-dns-records.sh` asserts the twelve-row shape that both tests need,
+per zone and per registrar nameserver: exactly one SPF, one DMARC and one DKIM
+TXT (two at one name is a permerror and scored 54%), an MX target that owns its
+A/AAAA rather than being a CNAME, a `3 1 1` TLSA at the MX target's `_25._tcp`
+name, and a validating resolver setting AD. It checks shape, not addresses, so it
+carries no public address; run it after any zone change or certificate rotation.
+
     # the registrar/registry/provider side, read-only; both live in the web
     # repository under scripts/ and are documented there
     <scripts>/... plan                      # delegation, DS, wildcard, addresses
