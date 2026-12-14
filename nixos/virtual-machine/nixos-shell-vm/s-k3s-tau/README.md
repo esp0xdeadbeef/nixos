@@ -84,6 +84,16 @@ first `nixos-rebuild`. Deliver the image one of these two ways instead:
 Until one of those is done the deployment serves a placeholder from
 `nginx:alpine`, so the routing, Service and probes stay verifiable end to end.
 
+That is the state today: the application repository publishes no
+`packages.<system>.admin-image` yet (its flake exposes formatting and a shell
+only, because the URS is its only baseline), so `https://admin.<domain>/`
+answers the placeholder's 404 while `/healthz` answers `200 ok`. The hostname is
+routed correctly — TLS terminates at the edge, Traefik matches the one-label
+wildcard Ingress, the Service reaches the pod — there is simply no application
+to serve. Loading the real service is therefore a change in the application
+repository (publish `admin-image`) plus one option here (`imagePackage` with
+`nodeName`, or `image` pinned by digest), not an edge or DNS change.
+
 Nothing is pinned by default: a pulled image schedules on either cluster node,
 and the placeholder is an ordinary public image so it does too. The pin exists
 only for the import route (`nodeName`), because `services.k3s.images` puts the
