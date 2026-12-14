@@ -150,7 +150,7 @@
       type = "none";
       options = "bind";
       wantedBy = [ "local-fs.target" ];
-      before = [ "postfix.service" "dovecot2.service" ];
+      before = [ "postfix.service" "dovecot.service" ];
     }
   ];
 

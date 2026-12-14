@@ -54,12 +54,14 @@ let
     if [ -d ${esc source.path} ]; then
       echo "== ${source.name} <- ${source.path}"
       ${pkgs.coreutils}/bin/install -d -m 0750 ${esc "${cfg.nasRoot}/${cfg.cluster}/${source.name}"}
-      # `--copy-unsafe-links`: the target is CIFS, which cannot create a
-      # symlink, and the k3s manifests are symlinks into the store. Copying
-      # the pointed-at content turns a restore into "the file is there"
-      # instead of "a dangling link is there".
-      ${pkgs.rsync}/bin/rsync -rltH --numeric-ids --delete --delete-delay \
-        --copy-unsafe-links --exclude='*.sock' \
+      # No `-l`: CIFS cannot create symlinks, and some are pointers that only
+      # resolve inside the guest (the k3s node/agent token links into
+      # /var/lib/rancher), which makes `--copy-unsafe-links` fail with "symlink
+      # has no referent". Skipping links keeps the run honest: the data that
+      # matters (datastore snapshot, TLS material, volumes, mail) is regular
+      # files, and the links a guest needs are re-created at boot.
+      ${pkgs.rsync}/bin/rsync -rtH --numeric-ids --delete --delete-delay \
+        --exclude='*.sock' \
         --info=stats1 \
         ${lib.concatMapStrings (pattern: "--exclude=${esc pattern} ") source.exclude} \
         ${esc "${source.path}/"} ${esc "${cfg.nasRoot}/${cfg.cluster}/${source.name}/"}
