@@ -75,3 +75,29 @@ no `dig`-based duplicate of `plan` in this tree.
 The keystore under `secrets/` is no longer used for these mirrored zones; it
 stays in the tree only as the material for a zone we might sign ourselves. It is
 not loaded into the signing policy for a mirrored zone.
+
+## Minimal registrar inventory
+
+The registry portal now holds only what the three zones need, verified after a
+cleanup and re-checked with fresh internet.nl runs (100% each, DNSSEC existence
+and validity passed, no failed subtest):
+
+| store | before | now |
+| --- | --- | --- |
+| glue records | one per zone, pointing at our own edge / the old mail host | none on any zone |
+| zone `NS` leftovers (`ns1`/`ns2.<zone>` addresses, a nested `<zone>.<zone>` record) | present | removed; the zone `NS` RRset is the delegation's three nameservers |
+| stray `_acme-challenge` `NS` delegation | present | removed (it shadowed any `_acme-challenge` record) |
+| obsolete `_domainkey` `TXT` (`o=~`) and an unused `TLSA` at `_25._tcp` | present | removed |
+| convenience `imap` `CNAME` | present | removed (clients dial `mail.<zone>`) |
+| records per zone | 9 / 19 / 18 | 6 / 11 / 6 |
+
+The remaining records are all functional: apex `A`/`AAAA`, the delegation's
+`NS` set, the `*` `CNAME`, and -- where the zone is used for mail -- `MX`, the
+`SPF`/`DMARC`/`DKIM` `TXT` set, `www`, and `CAA`.
+
+Glue is the one thing worth understanding: it exists only for nameservers
+inside the delegated zone. Because the delegation uses the provider's own
+nameservers, the registrar must hold no glue at all; the rows that were there
+were orphans of an earlier attempt to serve the zones ourselves. Zone data and
+registrar data are different stores -- deleting the in-zone `ns1`/`ns2` records
+does not touch the glue table, and the cleanup has to be done in both.
