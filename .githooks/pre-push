@@ -210,6 +210,7 @@ def add_pattern(patterns: set[str], value: str, *, split_words: bool = False) ->
                 not is_allowed_address_literal(folded_word)
                 and len(folded_word) >= MIN_PATTERN_LENGTH
                 and folded_word not in IGNORED_VALUES
+                and folded_word not in ROLE_MAILBOX_LABELS
             ):
                 patterns.add(folded_word)
 
@@ -231,6 +232,25 @@ GENERIC_DOMAIN_LABELS = {
     "ns1", "ns2", "mx", "mx1", "mx2", "vps", "server", "shop", "store",
 }
 
+# RFC 2142 role mailboxes are not identity. They are protocol-mandated names
+# that appear in DNS SOA records, security.txt and mail configuration, so a
+# pattern derived for one matches ordinary configuration and reports a leak
+# that is not one. Measured: the SOA rname "hostmaster.<domain>" contributed the
+# bare label "hostmaster", which then blocked a DNS template whose only content
+# is "%s".
+#
+# The exemption is deliberately the fixed list below and nothing wider: a
+# person's mailbox local part is never one of these words, so it stays a
+# pattern. Only the *derived* word form is skipped -- a value that is itself one
+# of these words is still denylisted by add_pattern, and the email address and
+# domain it was split from are still added here.
+ROLE_MAILBOX_LABELS = {
+    "abuse", "admin", "administrator", "billing", "ftp", "hostmaster", "info",
+    "jobs", "mailer-daemon", "marketing", "news", "no-reply", "noc", "noreply",
+    "operations", "postmaster", "postoffice", "root", "sales", "security",
+    "support", "uucp", "usenet", "webmaster", "www",
+}
+
 
 def add_domain_pattern(patterns: set[str], domain: str) -> None:
     add_pattern(patterns, domain)
@@ -240,6 +260,7 @@ def add_domain_pattern(patterns: set[str], domain: str) -> None:
             len(folded) >= DOMAIN_LABEL_MIN_LENGTH
             and folded not in IGNORED_VALUES
             and folded not in GENERIC_DOMAIN_LABELS
+            and folded not in ROLE_MAILBOX_LABELS
         ):
             patterns.add(folded)
 
@@ -293,7 +314,8 @@ def denylist_from_plaintext(
             for domain in DOMAIN_RE.findall(value):
                 add_domain_pattern(patterns, domain)
             for localpart, domain in EMAIL_RE.findall(value):
-                add_pattern(patterns, localpart)
+                if localpart.casefold() not in ROLE_MAILBOX_LABELS:
+                    add_pattern(patterns, localpart)
                 add_domain_pattern(patterns, domain)
                 add_pattern(patterns, f"{localpart}@{domain}")
         if SECRET_KEY_RE.search(key):
