@@ -122,6 +122,17 @@ in
       appendHttpConfig = ''
         proxy_cache_path /var/cache/nginx/site levels=1:2 keys_zone=site:20m
                          max_size=1g inactive=10m use_temp_path=off;
+
+        # The public site is static and keeps the catch-all CSP. Authentik's
+        # login UI needs inline scripts/styles and data: images for the user
+        # avatar and TOTP QR code, and admin-app sends its own stricter CSP, so
+        # neither of those hosts may inherit the catch-all policy.
+        map $host $ingress_csp {
+          default "default-src 'self'; frame-ancestors 'none'";
+          "~^auth\." "";
+          "~^admin\." "";
+          "~^[0-9a-f]{32}\." "";
+        }
       '';
       recommendedProxySettings = true;
       recommendedTlsSettings = true;
@@ -176,7 +187,7 @@ in
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header Content-Security-Policy $ingress_csp always;
             add_header X-Frame-Options "DENY" always;
             add_header X-Cache $upstream_cache_status always;
             add_header X-Origin $upstream_status always;
@@ -195,7 +206,7 @@ in
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header Content-Security-Policy $ingress_csp always;
             add_header X-Frame-Options "DENY" always;
           '';
         };
@@ -209,7 +220,7 @@ in
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header Content-Security-Policy $ingress_csp always;
             add_header X-Frame-Options "DENY" always;
             default_type text/plain;
             add_header Cache-Control "no-store" always;
@@ -230,7 +241,7 @@ in
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-            add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+            add_header Content-Security-Policy $ingress_csp always;
             add_header X-Frame-Options "DENY" always;
             add_header X-Cache $upstream_cache_status always;
             proxy_cache site;
