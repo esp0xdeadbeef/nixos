@@ -497,4 +497,37 @@ in
     };
   };
 
+  # A dirty worktree is work. Run a dedicated dispatcher; it refuses to start
+  # while any Pi agent is alive and never touches protected production paths.
+  systemd.services.router-dirty-watch = {
+    description = "Router dirty-worktree repair dispatcher";
+    after = [ "network-online.target" "router-tmux-server.service" ];
+    wants = [ "network-online.target" "router-tmux-server.service" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-dirty-dispatch.sh";
+    };
+  };
+
+  systemd.timers.router-dirty-watch = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "5min";
+      Persistent = true;
+    };
+  };
+
 }
