@@ -109,6 +109,21 @@ def init_db() -> None:
             if "authentik_pk" not in cols:
                 db.execute("ALTER TABLE clients ADD COLUMN authentik_pk INTEGER")
 
+        # Sessions are ephemeral server-side state, so a pre-OIDC table with a
+        # different schema is rebuilt rather than patched in place. This also
+        # drops every session authenticated by the retired password mechanism.
+        sessions_exist = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'"
+        ).fetchone()
+        if sessions_exist:
+            scols = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
+            required = {
+                "token", "surface", "subject", "csrf", "id_token",
+                "created_at", "last_seen_at", "expires_at",
+            }
+            if not required.issubset(scols):
+                db.execute("DROP TABLE sessions")
+
         db.executescript(
             """
             CREATE TABLE IF NOT EXISTS clients (
@@ -156,21 +171,6 @@ def init_db() -> None:
             """
         )
 
-        # Sessions created before OIDC lack the CSRF/id-token columns and were
-        # authenticated by the retired mechanism; never keep them alive across
-        # the migration.
-        scols = {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}
-        invalidate = False
-        if "csrf" not in scols:
-            db.execute("ALTER TABLE sessions ADD COLUMN csrf TEXT NOT NULL DEFAULT ''")
-            invalidate = True
-        if "id_token" not in scols:
-            db.execute("ALTER TABLE sessions ADD COLUMN id_token TEXT NOT NULL DEFAULT ''")
-        if "last_seen_at" not in scols:
-            db.execute("ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0")
-            invalidate = True
-        if invalidate:
-            db.execute("DELETE FROM sessions")
         db.commit()
 
 
