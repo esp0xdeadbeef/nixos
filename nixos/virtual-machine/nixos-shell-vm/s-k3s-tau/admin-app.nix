@@ -262,8 +262,34 @@ in
                       path = "/healthz";
                       port = cfg.port;
                     };
-                    # Only the configuration is mounted: the placeholder serves
-                    # no files, so there is nothing to keep in sync with it.
+                    # The application reads its deployment data from the Secret
+                    # rendered from SOPS: the domain list it splits Hosts
+                    # against, the operator password hash and TOTP seed, and the
+                    # session key. Nothing of that is in the repository.
+                    env = [
+                      { name = "PORT"; value = toString cfg.port; }
+                      { name = "DATA_DIR"; value = "/data"; }
+                    ] ++ lib.optionals (!cfg.placeholder) [
+                      {
+                        name = "WEB_DOMAINS";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "WEB_DOMAINS"; };
+                      }
+                      {
+                        name = "ADMIN_PASSWORD_HASH";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "ADMIN_PASSWORD_HASH"; };
+                      }
+                      {
+                        name = "ADMIN_TOTP_SECRET";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "ADMIN_TOTP_SECRET"; };
+                      }
+                      {
+                        name = "SESSION_SECRET";
+                        valueFrom.secretKeyRef = { name = "admin-app-env"; key = "SESSION_SECRET"; };
+                      }
+                    ];
+                    # Only the configuration is mounted for the placeholder: it
+                    # serves no files, so there is nothing to keep in sync. The
+                    # application keeps its state on the volume.
                     volumeMounts = lib.optionals cfg.placeholder [
                       {
                         name = "placeholder";
@@ -271,11 +297,15 @@ in
                         subPath = "default.conf";
                         readOnly = true;
                       }
+                    ] ++ lib.optionals (!cfg.placeholder) [
+                      { name = "data"; mountPath = "/data"; }
                     ];
                   }
                 ];
                 volumes = lib.optionals cfg.placeholder [
                   { name = "placeholder"; configMap.name = name; }
+                ] ++ lib.optionals (!cfg.placeholder) [
+                  { name = "data"; persistentVolumeClaim.claimName = "admin-app-data"; }
                 ];
               };
             };
@@ -297,7 +327,22 @@ in
             ];
           };
         }
-      ];
+      ] ++ lib.optional (!cfg.placeholder) {
+        # Clients, sessions and the audit trail live in SQLite under /data; the
+        # cluster's default local-path class already exists, so this is the one
+        # persistent object the application owns.
+        apiVersion = "v1";
+        kind = "PersistentVolumeClaim";
+        metadata = {
+          name = "admin-app-data";
+          namespace = namespace;
+        };
+        spec = {
+          accessModes = [ "ReadWriteOnce" ];
+          storageClassName = "local-path";
+          resources.requests.storage = "1Gi";
+        };
+      };
 
     # A Nix-built image is not in a registry, so activation imports it into the
     # node's containerd. k3s reads its auto-deploy directory and this image
@@ -311,6 +356,62 @@ in
       after = [ "sops-install-secrets.service" ];
       serviceConfig.Type = "oneshot";
       serviceConfig.ExecStart = "${renderIngress}/bin/render-admin-ingress";
+    };
+
+    # The application's configuration is deployment data too: the domain list it
+    # splits Hosts against and the operator credentials it verifies. Rendered into
+    # a k8s Secret in the auto-deploy directory, never as literals in a manifest.
+    sops.secrets."admin_app_admin_password_hash" = {
+      sopsFile = ../../../../secrets/s-k3s-tau.yaml;
+      restartUnits = [ "admin-app-secrets.service" ];
+    };
+    sops.secrets."admin_app_admin_totp_secret" = {
+      sopsFile = ../../../../secrets/s-k3s-tau.yaml;
+      restartUnits = [ "admin-app-secrets.service" ];
+    };
+    sops.secrets."admin_app_session_secret" = {
+      sopsFile = ../../../../secrets/s-k3s-tau.yaml;
+      restartUnits = [ "admin-app-secrets.service" ];
+    };
+
+    systemd.services.admin-app-secrets = {
+      description = "Render the admin-app Secret from SOPS";
+      wantedBy = [ "k3s.service" ];
+      before = [ "k3s.service" ];
+      wants = [ "sops-install-secrets.service" ];
+      after = [ "sops-install-secrets.service" ];
+      path = [ pkgs.coreutils pkgs.gnused ];
+      script = ''
+        set -euo pipefail
+        for f in ${secretPath} \
+          ${config.sops.secrets."admin_app_admin_password_hash".path} \
+          ${config.sops.secrets."admin_app_admin_totp_secret".path} \
+          ${config.sops.secrets."admin_app_session_secret".path}; do
+          if [ ! -r "$f" ]; then
+            echo "admin-app secrets not installed yet; keeping existing manifest"
+            exit 0
+          fi
+        done
+        mkdir -p /var/lib/rancher/k3s/server/manifests
+        out=/var/lib/rancher/k3s/server/manifests/admin-app-secret.yaml
+        {
+          echo "apiVersion: v1"
+          echo "kind: Secret"
+          echo "metadata:"
+          echo "  name: admin-app-env"
+          echo "  namespace: ${namespace}"
+          echo "type: Opaque"
+          echo "stringData:"
+          domains=$(tr -s ' \n' ' ' < ${secretPath} | sed 's/ *$//')
+          printf "  WEB_DOMAINS: '%s'\n" "$domains"
+          printf "  ADMIN_PASSWORD_HASH: '%s'\n" "$(tr -d '\n' < ${config.sops.secrets."admin_app_admin_password_hash".path})"
+          printf "  ADMIN_TOTP_SECRET: '%s'\n" "$(tr -d '\n' < ${config.sops.secrets."admin_app_admin_totp_secret".path})"
+          printf "  SESSION_SECRET: '%s'\n" "$(tr -d '\n' < ${config.sops.secrets."admin_app_session_secret".path})"
+        } > "$out"
+        cat "$out" | sed 's/\(: \).*/\1<redacted>/'
+      '';
+      serviceConfig.Type = "oneshot";
+      serviceConfig.RemainAfterExit = true;
     };
   };
 }

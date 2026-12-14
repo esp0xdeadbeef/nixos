@@ -9,6 +9,7 @@ let
   isX86_64Linux = system == "x86_64-linux";
 
   base = rec {
+    admin-app = pkgs.callPackage ./admin-app { };
     autorecon = pkgs.callPackage ./autorecon { };
     mxbuild = pkgs.callPackage ./mxbuild { };
     netgear-admin = pkgs.callPackage ./netgear-admin { };

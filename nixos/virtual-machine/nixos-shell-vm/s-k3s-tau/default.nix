@@ -3,7 +3,9 @@
 # A VM rather than k3s-on-the-host on purpose: the cluster's storage, containerd
 # images and kubelet state are then one block device that can be snapshotted and
 # backed up, instead of being interleaved with the build host's own store.
-{ relativeRepo
+{ config
+, pkgs
+, relativeRepo
 , inputs
 , lib
 , profiles
@@ -61,5 +63,14 @@
 
   # The operator admin area and the per-client areas. Hostnames come from SOPS
   # (`web_domains`), so the Ingress is rendered at activation.
-  local.adminApp.enable = true;
+  #
+  # The image is built by this repository (`pkgs/admin-app`) and imported into
+  # this node's containerd at activation, so the deployment manifest and the
+  # code it runs are the same commit -- no registry, no kubectl step. The pod is
+  # pinned to this node because only this node imports the image.
+  local.adminApp = {
+    enable = true;
+    imagePackage = pkgs.admin-app;
+    nodeName = "s-k3s-tau";
+  };
 }
