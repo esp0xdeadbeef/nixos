@@ -10,8 +10,8 @@
 let
   sourceDir = "/persist/srv/autopersist/source";
   stateDir = "/persist/srv/autopersist/state";
-  ghTokenPath = "/run/secrets/gh-token";
-  repoUrl = "https://github.com/esp0xdeadbeef/autonomous-pentesting-service.git";
+  deployKeyPath = "/run/secrets/autopersist-deploy-key";
+  repoUrl = "git@github.com:esp0xdeadbeef/autonomous-pentesting-service.git";
   repoBranch = "main";
   manifestDir = "/var/lib/rancher/k3s/server/manifests";
 
@@ -45,15 +45,17 @@ let
       pkgs.gnused
       pkgs.k3s
       pkgs.nix
+      pkgs.openssh
     ];
     text = ''
       set -euo pipefail
 
       repo_url=${lib.escapeShellArg repoUrl}
       repo_branch=${lib.escapeShellArg repoBranch}
-      token_file=${lib.escapeShellArg ghTokenPath}
+      deploy_key=${lib.escapeShellArg deployKeyPath}
       src=${lib.escapeShellArg sourceDir}
       manifest_dir=${lib.escapeShellArg manifestDir}
+      known_hosts="/persist/srv/autopersist/known_hosts"
 
       has_source_checkout() {
         [ -d "$src/.git" ] \
@@ -63,35 +65,23 @@ let
 
       use_existing_checkout_or_fail() {
         if has_source_checkout; then
-          echo "autopersist: remote update failed; using existing PAT-fetched checkout" >&2
+          echo "autopersist: remote update failed; using existing deploy-key-fetched checkout" >&2
           return 0
         fi
         echo "autopersist: clone failed and no existing checkout is available" >&2
         exit 1
       }
 
-      if [ ! -s "$token_file" ]; then
-        echo "autopersist: missing GitHub token: $token_file" >&2
+      if [ ! -s "$deploy_key" ]; then
+        echo "autopersist: missing GitHub deploy key: $deploy_key" >&2
         exit 1
       fi
 
       install -d -m 0755 -o root -g root "$(dirname "$src")"
-
-      askpass="$(mktemp)"
-      trap 'rm -f "$askpass"' EXIT
-      cat > "$askpass" <<'EOF'
-      #!/bin/sh
-      case "$1" in
-        *Username*) printf '%s\n' x-access-token ;;
-        *Password*) tr -d '\r\n' < "$GITHUB_TOKEN_FILE" ;;
-        *) printf '\n' ;;
-      esac
-      EOF
-      chmod 0700 "$askpass"
-
-      export GIT_ASKPASS="$askpass"
+      touch "$known_hosts"
+      chmod 0600 "$known_hosts"
+      export GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$known_hosts"
       export GIT_TERMINAL_PROMPT=0
-      export GITHUB_TOKEN_FILE="$token_file"
 
       if [ -d "$src/.git" ]; then
         if git -C "$src" remote set-url origin "$repo_url" \
@@ -105,7 +95,7 @@ let
         fi
       else
         tmp="$(mktemp -d "$(dirname "$src")/source.tmp.XXXXXX")"
-        trap 'rm -f "$askpass"; rm -rf "$tmp"' EXIT
+        trap 'rm -rf "$tmp"' EXIT
         if git clone --depth=1 --branch "$repo_branch" "$repo_url" "$tmp/repo"; then
           rm -rf "$src"
           mv "$tmp/repo" "$src"
@@ -140,12 +130,12 @@ let
   };
 in
 {
-  sops.secrets.gh-token = {
+  sops.secrets.autopersist_deploy_key = {
     sopsFile = ../../../../secrets/s-k3s-tau.yaml;
     owner = "root";
     group = "root";
     mode = "0400";
-    path = ghTokenPath;
+    path = deployKeyPath;
   };
 
   sops.secrets.authentik_secret_key = {
@@ -215,7 +205,7 @@ in
     wants = [ "network-online.target" "sops-install-secrets.service" ];
     wantedBy = [ "multi-user.target" ];
     preStart = waitForReadableFiles "autopersist sync" (
-      [ ghTokenPath ] ++ builtins.attrValues secretPaths
+      [ deployKeyPath ] ++ builtins.attrValues secretPaths
     );
     serviceConfig = {
       Type = "oneshot";

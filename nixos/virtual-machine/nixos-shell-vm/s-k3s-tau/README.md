@@ -42,8 +42,9 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
 The service deployment lives in the private
 `esp0xdeadbeef/autonomous-pentesting-service` repository. It is not a Nix flake
 input here: this guest has an `autopersist-sync` service/timer that clones or
-updates that repository at runtime with the SOPS-supplied `gh-token` (the same
-runtime-sync pattern as `www` on `s-gamma`), then runs the checkout's own
+updates that repository at runtime with a SOPS-supplied read-only GitHub
+deploy key (the same runtime-sync pattern as `www` on `s-gamma`), then runs the
+checkout's own
 `deploy/sync-runtime.sh`. The checkout is kept at
 `/persist/srv/autopersist/source`, image-build state at
 `/persist/srv/autopersist/state`, and `web_domains` plus the Authentik/admin-app
@@ -113,7 +114,7 @@ The Authentik database is PostgreSQL 16 on a local-path PVC, with server and
 worker pinned to `s-k3s-tau`. A daily CronJob writes a compressed `pg_dump` to
 the `authentik-backup` PVC; `docs/backup.md` covers the persisted copy and
 restore path. All Authentik/admin-app secrets live in
-`secrets/k3s-cluster.yaml` (and the GitHub sync token in
+`secrets/k3s-cluster.yaml` (and the GitHub deploy key in
 `secrets/s-k3s-tau.yaml`) and are handed to the runtime sync as files; they are
 never embedded in Nix expressions or command-line arguments.
 
