@@ -24,11 +24,22 @@ let
   # backed-up virtiofs /persist share.
   containerdStateDir = "/persist-state/k3s/containerd";
   containerdMountPoint = "/var/lib/rancher/k3s/agent/containerd";
-  prepareContainerdState = ''
+  rancherEtcStateDir = "/persist-state/k3s/etc-rancher";
+  prepareK3sState = ''
     set -euo pipefail
     install -d -m 0700 ${containerdStateDir} ${containerdMountPoint}
     if ! ${pkgs.util-linux}/bin/mountpoint -q ${containerdMountPoint}; then
       ${pkgs.util-linux}/bin/mount --bind ${containerdStateDir} ${containerdMountPoint}
+    fi
+    # /etc/rancher/node/password is the agent's node credential; the VM root
+    # is rebuilt on every image update, so keep it on the local state disk or
+    # the agent registers with a new password and the server rejects it.
+    install -d -m 0700 ${rancherEtcStateDir}/node /etc/rancher
+    if [ ! -s ${rancherEtcStateDir}/node/password ] && [ -s /etc/rancher/node/password ] && [ ! -L /etc/rancher ]; then
+      install -m 0600 /etc/rancher/node/password ${rancherEtcStateDir}/node/password
+    fi
+    if ! ${pkgs.util-linux}/bin/mountpoint -q /etc/rancher; then
+      ${pkgs.util-linux}/bin/mount --bind ${rancherEtcStateDir} /etc/rancher
     fi
   '';
 in
@@ -130,7 +141,7 @@ in
     # the tmpfiles directories without a second fragile nested mount unit.
     systemd.services.k3s = {
       unitConfig.RequiresMountsFor = "/persist-state";
-      preStart = prepareContainerdState;
+      preStart = prepareK3sState;
     };
 
     # A plain fileSystems bind entry never made it into the image's fstab, so
