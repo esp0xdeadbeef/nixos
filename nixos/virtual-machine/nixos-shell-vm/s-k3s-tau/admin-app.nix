@@ -258,7 +258,15 @@ in
             strategy.type = "Recreate";
             selector.matchLabels.app = name;
             template = {
-              metadata.labels.app = name;
+              metadata = {
+                labels.app = name;
+                annotations = lib.optionalAttrs (cfg.imagePackage != null) {
+                  # A locally imported image keeps the same tag across rebuilds;
+                  # stamping the package path into the pod template makes the
+                  # Deployment recreate the pod when the image changes.
+                  "autopersist/image-package" = toString cfg.imagePackage;
+                };
+              };
               spec = {
                 # Only when an image is imported: a pulled image schedules
                 # anywhere, and this cluster has two nodes for a reason.
@@ -269,6 +277,10 @@ in
                   {
                     inherit name;
                     image = imageRef;
+                    # The Nix-built image is imported into containerd, not
+                    # pulled from a registry; `:latest` would otherwise make
+                    # kubelet try to pull it every time.
+                    imagePullPolicy = "IfNotPresent";
                     ports = [{ containerPort = cfg.port; }];
                     readinessProbe.httpGet = {
                       path = "/healthz";

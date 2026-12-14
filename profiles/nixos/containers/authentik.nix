@@ -85,6 +85,28 @@ let
     volumeMounts = [ dataVolumeMount ];
   };
 
+  # On a VM reboot k3s creates these pods before CoreDNS is serving; letting
+  # the app exit on DNS failure would trigger Deployment backoff. Hold the
+  # pod in init until PostgreSQL resolves and accepts the authentik database.
+  waitForPostgres = {
+    name = "wait-for-postgres";
+    image = postgresImage;
+    env = [
+      {
+        name = "PGPASSWORD";
+        valueFrom.secretKeyRef = {
+          name = "authentik-env";
+          key = "AUTHENTIK_POSTGRESQL__PASSWORD";
+        };
+      }
+    ];
+    command = [
+      "/bin/sh"
+      "-c"
+      "until psql -h authentik-postgresql -U authentik -d authentik -c 'select 1' >/dev/null 2>&1; do sleep 2; done"
+    ];
+  };
+
   # Shared between server and worker. The image is multi-env: server serves
   # HTTP and runs migrations, worker runs the task queue and the blueprint
   # watcher.
@@ -290,7 +312,7 @@ in
             spec = {
               inherit nodeSelector;
               terminationGracePeriodSeconds = 30;
-              initContainers = [ dataPermissions ];
+              initContainers = [ dataPermissions waitForPostgres ];
               containers = [ serverContainer ];
               volumes = [ blueprintVolume dataVolume shmVolume ];
             };
@@ -314,7 +336,7 @@ in
             spec = {
               inherit nodeSelector;
               terminationGracePeriodSeconds = 30;
-              initContainers = [ dataPermissions ];
+              initContainers = [ dataPermissions waitForPostgres ];
               containers = [ workerContainer ];
               volumes = [ blueprintVolume dataVolume shmVolume ];
             };
