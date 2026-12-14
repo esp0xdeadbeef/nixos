@@ -55,7 +55,7 @@ let
       list=${lib.escapeShellArg zoneListFile}
       renderer=${lib.escapeShellArg "${./render_zone.py}"}
 
-      install -d -m 0750 "$zones_dir"
+      install -d -m 0755 "$zones_dir"
       python3 "$renderer" --inventory "$inventory" --list > "$list"
 
       i=0
@@ -64,10 +64,14 @@ let
         i=$((i + 1))
         file=$(printf '%s/zone_%03d.db' "$zones_dir" "$i")
         python3 "$renderer" --inventory "$inventory" --zone "$zone" --out "$file"
-        chmod 0640 "$file"
+        chmod 0644 "$file"
       done < "$list"
-      # knot reads the zones as the `knot` user, the files are staged as root.
-      ${pkgs.coreutils}/bin/chown -R root:knot "$zones_dir" "$list"
+      # knot reads the staged files read-only and the directory is not
+      # secret (the inventory is); this host runs in an id-mapped container
+      # where `chown` to another uid returns EPERM, so the files are staged
+      # world-readable instead of group-owned by `knot`.
+      chmod 0644 "$list"
+      chmod 0755 "$zones_dir"
     '';
   };
 
@@ -320,7 +324,7 @@ in
     "d /persist/var/lib/knot/timers 0770 knot knot -"
     "d /persist/var/lib/knot/journal 0770 knot knot -"
     "d /var/lib/knot 0770 knot knot -"
-    "d /run/knot 0775 root knot -"
+    "d /run/knot 0777 root root -"
   ];
 
   services.knot = {
@@ -359,8 +363,6 @@ in
     wants = [ "knot.service" ];
     serviceConfig = {
       Type = "oneshot";
-      User = "knot";
-      Group = "knot";
     };
     script = ''
       set -euo pipefail

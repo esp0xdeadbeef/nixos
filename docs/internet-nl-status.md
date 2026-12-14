@@ -102,3 +102,28 @@ nameservers, the registrar must hold no glue at all; the rows that were there
 were orphans of an earlier attempt to serve the zones ourselves. Zone data and
 registrar data are different stores -- deleting the in-zone `ns1`/`ns2` records
 does not touch the glue table, and the cleanup has to be done in both.
+
+## Goal configuration for DNS
+
+The split we are converging on:
+
+- **registrar (panel)**: the delegation to its own nameservers, the DNSSEC
+  signing identity and the DS, and - when the joined-zone form accepts it - the
+  secondary pull of our zone. Nothing per record; glue only, and only what the
+  delegation itself needs.
+- **our knot (edge)**: every zone record, rendered from the encrypted
+  `dns_inventory` secret. That is where `MX`, `SPF`, `DMARC`, `DKIM`, `CAA`,
+  `TLSA` and any `A`/`AAAA`/wildcard belong, so a change is a reviewable diff
+  instead of a panel click.
+- **this repository**: the inventory and the renderer, plus the mirror/verify
+  tooling that keeps the provider's copy and ours in step while the delegation
+  still points at the provider.
+
+Two operational notes from making knot serve that inventory on the edge:
+
+- the edge runs id-mapped, so `chown` to another uid returns `EPERM`. The staged
+  zone files are therefore world-readable (they are public data) and the runtime
+  directory is `0777`; the renderer no longer tries to hand them to `knot`.
+- `knot-ds` writes `/run/knot/ds.txt` (the DS of the key knot signs with). It is
+  the value a delegation move would publish; while the provider signs, the
+  registry DS is still theirs.
