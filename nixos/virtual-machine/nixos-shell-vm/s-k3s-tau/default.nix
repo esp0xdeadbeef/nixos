@@ -35,7 +35,7 @@
     profiles.nixos.network.nebula-mesh
     profiles.nixos.containers.k3s
     ./web.nix
-    ./admin-app.nix
+    ./autopersist.nix
     ./acme-dns.nix
     ./pages.nix
     ./mail.nix
@@ -59,18 +59,5 @@
     ingress.enable = true;
     # The API is dialled over the mesh; this is the address agents join with.
     tlsSans = [ "100.64.0.21" ];
-  };
-
-  # The operator admin area and the per-client areas. Hostnames come from SOPS
-  # (`web_domains`), so the Ingress is rendered at activation.
-  #
-  # The image is built by this repository (`pkgs/admin-app`) and imported into
-  # this node's containerd at activation, so the deployment manifest and the
-  # code it runs are the same commit -- no registry, no kubectl step. The pod is
-  # pinned to this node because only this node imports the image.
-  local.adminApp = {
-    enable = true;
-    imagePackage = pkgs.admin-app;
-    nodeName = "s-k3s-tau";
   };
 }

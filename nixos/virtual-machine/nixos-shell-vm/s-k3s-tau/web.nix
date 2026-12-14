@@ -76,7 +76,10 @@ in
 
   sops.secrets."web_domains" = {
     sopsFile = ../../../../secrets/s-k3s-tau.yaml;
-    restartUnits = [ "public-site-ingress.service" ];
+    restartUnits = [
+      "public-site-ingress.service"
+      "autopersist-sync.service"
+    ];
   };
 
   # One Ingress per host from the SOPS list. Written before k3s starts so the

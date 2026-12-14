@@ -44,8 +44,6 @@ let
   '';
 in
 {
-  imports = [ ./authentik.nix ];
-
   options.local.k3s = {
     enable = lib.mkEnableOption "k3s on this host";
 
@@ -93,11 +91,6 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # Authentik is a cluster workload: the server role owns the k3s auto-deploy
-    # manifests, while agents only join. Enabling it here rather than in one
-    # guest's directory keeps the identity provider part of the cluster role.
-    local.authentik.enable = lib.mkDefault (cfg.role == "server");
-
     # containerd refuses to create a pod sandbox without /etc/hosts ("failed to
     # generate sandbox hosts file"), and this guest profile does not get one:
     # every pod, including the ingress, then sits in ContainerCreating forever.

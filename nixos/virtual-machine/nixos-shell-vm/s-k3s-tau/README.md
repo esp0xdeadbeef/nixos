@@ -37,9 +37,29 @@ vm-list | grep s-k3s-tau
 sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
 ```
 
-## The admin area and the per-client areas
+## The admin area, the per-client areas, and Authentik
 
-`admin-app.nix` serves both surfaces of the autonomous-pentesting service:
+The service deployment lives in the private
+`esp0xdeadbeef/autonomous-pentesting-service` repository. It is not a Nix flake
+input here: this guest has an `autopersist-sync` service/timer that clones or
+updates that repository at runtime with the SOPS-supplied `gh-token` (the same
+runtime-sync pattern as `www` on `s-gamma`), then runs the checkout's own
+`deploy/sync-runtime.sh`. The checkout is kept at
+`/persist/srv/autopersist/source`, image-build state at
+`/persist/srv/autopersist/state`, and `web_domains` plus the Authentik/admin-app
+secret paths are passed in by this host's SOPS declarations.
+
+`deploy/sync-runtime.sh` owns the deployment logic:
+
+- renders the Authentik workload, Secret, blueprint ConfigMap and canonical
+  `auth.<domain>` Ingress into `/var/lib/rancher/k3s/server/manifests/`;
+- renders the admin-app Deployment, Service, PVC, Secret and wildcard
+  `<domain>` Ingress;
+- builds `admin-image` from the checkout with Nix, imports it into this node's
+  containerd with `k3s ctr images import`, and updates the Deployment's
+  checkout-revision annotation so a new revision rolls the pod.
+
+The admin area serves both surfaces of the autonomous-pentesting service:
 
 | Host | Surface |
 | --- | --- |
@@ -57,54 +77,31 @@ Traefik's Ingress provider turns into a `HostRegexp`. Two consequences:
   now reaches this application instead of Traefik's 404. Adding a hostname is
   not free any more.
 
-Hostnames are still data: the Ingress is rendered at activation from
-`web_domains` in SOPS into k3s's auto-deploy directory, by
-`admin-app-ingress.service`, so no module holds a domain literal.
+Hostnames remain data: the Ingress files are rendered from `web_domains` in
+SOPS, so no repository holds a domain literal for this host.
 
 The edge needs no change for this. It already serves one certificate covering
 each apex *and* its wildcard, and its catch-all vhost forwards an unknown
 `Host` to the cluster unchanged (see `docs/dns01-multi-domain.md`).
 
-### What serves it
-
-The image is supplied by `local.adminApp`, not by a flake input. The
-application repository is private, and `profiles/nixos/nix/flake-inputs.nix`
-puts every input into `nix.registry` and `nix.nixPath` on every host, so a
-private input makes each host's evaluation fetch it anonymously and fail on the
-first `nixos-rebuild`. Deliver the image one of these two ways instead:
-
-- **pull by digest** — publish it to a registry, set `local.adminApp.image` to
-  `registry/name@sha256:...` and provide a pull secret; leave `imagePackage`
-  null. Preferred: nothing about a host's evaluation depends on having
-  credentials.
-- **import a Nix-built image** — set `imagePackage` (imported into this node's
-  containerd via `services.k3s.images`) plus `imageName`/`imageTag`, because a
-  derivation's output path does not reveal its image reference.
-
-Today this host imports `pkgs/admin-app` from this repository (`imagePackage`
-with `nodeName = "s-k3s-tau"`), so the running image and the manifest come from
-the same commit. The placeholder remains for a deployment that sets neither
-`image` nor `imagePackage`.
-
 ### Authentication
 
-Both surfaces authenticate through **Authentik**, declared at cluster level in
-`profiles/nixos/containers/authentik.nix` (enabled on the k3s server role) and
-served at the single canonical `auth.<primary-domain>` host (the first domain
-in `web_domains`). Every configured admin/client hostname redirects to that one
-issuer, so there is one Authentik session cookie instead of one per apex. The
-application stores no password, TOTP seed, or local login form.
+Both surfaces authenticate through **Authentik**, served at the single canonical
+`auth.<primary-domain>` host (the first domain in `web_domains`). Every
+configured admin/client hostname redirects to that one issuer, so there is one
+Authentik session cookie instead of one per apex. The application stores no
+password, TOTP seed, or local login form.
 
-The `Authentik` blueprint in `profiles/nixos/containers/render-authentik-manifests.sh`
-declares:
+The Authentik blueprint in the service repository's
+`deploy/render-authentik-manifests.sh` declares:
 
 - the confidential OIDC provider/application `admin-app` with PKCE on the
   canonical `https://auth.<primary-domain>/application/o/admin-app/` issuer, and
   exactly the `admin.<domain>` and `<client-id>.<domain>` redirect URIs for
   each configured web domain;
 - a password + TOTP authentication flow that forces TOTP enrolment on first
-  sign-in (`amr` contains both `pwd` and `mfa`); the Authentik admin UI uses
-  the same TOTP requirement;
+  sign-in and validates TOTP again after enrolment so `amr` contains both `pwd`
+  and `mfa`; the Authentik admin UI uses the same TOTP requirement;
 - group `autopersist-clients` and service account `admin-app-sync` with only
   the user/session permissions the admin-app needs to provision and revoke
   client accounts;
@@ -115,10 +112,10 @@ declares:
 The Authentik database is PostgreSQL 16 on a local-path PVC, with server and
 worker pinned to `s-k3s-tau`. A daily CronJob writes a compressed `pg_dump` to
 the `authentik-backup` PVC; `docs/backup.md` covers the persisted copy and
-restore path. All Authentik secrets live in `secrets/k3s-cluster.yaml` and are
-rendered into the `authentik-env` Secret before `k3s` starts; the admin-app
-OIDC and API credentials are rendered into `admin-app-env` from the same
-source.
+restore path. All Authentik/admin-app secrets live in
+`secrets/k3s-cluster.yaml` (and the GitHub sync token in
+`secrets/s-k3s-tau.yaml`) and are handed to the runtime sync as files; they are
+never embedded in Nix expressions or command-line arguments.
 
 The Authentik Ingress carries `traefik.ingress.kubernetes.io/router.priority:
 "100"` while the admin-app wildcard carries `"10"`, so the exact

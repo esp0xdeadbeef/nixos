@@ -7,8 +7,9 @@
 # function of the repository plus the encrypted secrets.
 #
 # The admin and per-client areas are *not* here: they belong to the application
-# (`admin-app.nix`), which renders its own Ingress from the same host list. Two
-# objects owning the same hostname is how a rollout silently becomes a 404.
+# repository's runtime deployment script, which renders its own Ingress from the
+# same host list. Two objects owning the same hostname is how a rollout silently
+# becomes a 404.
 { config, lib, pkgs, ... }:
 let
   inherit (lib) genAttrs;
