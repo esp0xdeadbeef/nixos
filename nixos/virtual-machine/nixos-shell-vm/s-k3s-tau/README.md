@@ -94,7 +94,11 @@ pulled from a registry instead.
 # the manifests k3s will apply
 sudo cat /var/lib/rancher/k3s/server/manifests/admin-app-ingress.yaml
 sudo kubectl -n admin get deploy,svc,ingress
-curl -sSI https://admin.<domain>/        # 200: the placeholder today
-curl -sSI https://<32-hex-id>.<domain>/  # the same service, same placeholder
-curl -sSI https://unused-name.<domain>/  # also routed: the wildcard is one label wide
+# Until an image is supplied every path answers 404, including the ones that
+# will later serve real surfaces: an unbuilt service looks like an unused
+# hostname. 200 from /healthz is the probe, and the only path that says yes.
+curl -sSI https://admin.<domain>/        # 404
+curl -sSI https://<32-hex-id>.<domain>/  # 404 -- routed, but nothing there yet
+curl -sSI https://unused-name.<domain>/  # 404 -- also routed: the wildcard is one label wide
+curl -sS  https://admin.<domain>/healthz # 200 ok
 ```

@@ -16,8 +16,9 @@
 #
 # Consequence worth knowing before adding a hostname: every single-label name
 # under a configured domain that resolves to the edge now reaches this
-# application instead of Traefik's 404. That is the price of not being able to
-# enumerate clients in advance.
+# application instead of Traefik's 404. What a caller observes is unchanged
+# (404); what changes is which component answers. The wildcard is the price of
+# not being able to enumerate clients in advance.
 #
 # Hostnames are data (`web_domains` in SOPS), never literals here, so the
 # Ingress is rendered at activation into k3s's auto-deploy directory -- the
@@ -54,44 +55,40 @@ let
 
   secretPath = config.sops.secrets."web_domains".path;
 
-  # Placeholder assets, used only while no application image exists. They keep
-  # the wiring verifiable end to end: the Host routes, the Service answers, the
-  # probe passes, and what is served says plainly that the application is not
-  # built yet. The probe path does not change between the placeholder and the
-  # real application, so switching images cannot silently fail readiness.
+  # Placeholder configuration, used only while no application image exists. It
+  # keeps the routing, Service and probe verifiable end to end while saying
+  # nothing: every path answers 404, so an unbuilt service is indistinguishable
+  # from an unused hostname, there is no page to index and no name to harvest.
+  #
+  # 404 and not 5xx on purpose: the edge retries `error timeout http_502
+  # http_503 http_504` against the backup upstream, so a 5xx here would double
+  # every request and hide the reason.
+  #
+  # The probe path stays 200 because the kubelet dials the pod directly. It is
+  # also the one path reachable through the Ingress, which is why it answers a
+  # bare `ok` and nothing about what this is.
   placeholder = {
     apiVersion = "v1";
     kind = "ConfigMap";
     metadata = {
       inherit name namespace;
     };
-    data = {
-      "index.html" = ''
-        <!doctype html>
-        <meta charset="utf-8">
-        <title>admin</title>
-        <body style="font:20px system-ui;margin:40px">
-        <h1>admin</h1>
-        <p>This hostname is reserved. There is no application here yet.</p>
-        </body>
-      '';
-      "default.conf" = ''
-        server {
-          listen ${toString cfg.port};
-          server_name _;
+    data."default.conf" = ''
+      server {
+        listen ${toString cfg.port};
+        server_name _;
 
-          location = /healthz {
-            default_type text/plain;
-            return 200 "ok\n";
-          }
-
-          location / {
-            root /usr/share/nginx/html;
-            index index.html;
-          }
+        location = /healthz {
+          default_type text/plain;
+          return 200 "ok\n";
         }
-      '';
-    };
+
+        location / {
+          default_type text/plain;
+          return 404 "not found\n";
+        }
+      }
+    '';
   };
 
   renderIngress = pkgs.writeShellApplication {
@@ -250,13 +247,9 @@ in
                       path = "/healthz";
                       port = cfg.port;
                     };
+                    # Only the configuration is mounted: the placeholder serves
+                    # no files, so there is nothing to keep in sync with it.
                     volumeMounts = lib.optionals cfg.placeholder [
-                      {
-                        name = "placeholder";
-                        mountPath = "/usr/share/nginx/html/index.html";
-                        subPath = "index.html";
-                        readOnly = true;
-                      }
                       {
                         name = "placeholder";
                         mountPath = "/etc/nginx/conf.d/default.conf";
