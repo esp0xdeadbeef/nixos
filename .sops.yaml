@@ -64,23 +64,6 @@ creation_rules:
           - *l-esp-root
           - *l-esp-deadbeef
           - *s-router-legacy-prod
-  # The cluster mailbox set: its own file, so the cluster hosts are recipients
-  # for exactly this set and never for the prod mailbox files.
-  - path_regex: '^(secrets/)*k3s-(mailbox|account)-[a-z0-9]+\.(env|ya?ml)$'
-    encrypted_regex: ".*"
-    key_groups:
-      - age:
-          - *s-k3s-tau
-          - *s-k3s-sigma
-          - *l-envil-root
-          - *l-envil-deadbeef
-          - *l-esp-root
-          - *l-esp-deadbeef
-          - *l-portal-root
-          - *l-portal-deadbeef
-
-  # The DNSSEC keystore (private keys + the LMDB that indexes them): it is the
-  # signing identity, so it belongs in SOPS rather than only on the edge box.
   - path_regex: '^(secrets/)*dns-keystore\.(tar\.gz|tgz|bin)$'
     encrypted_regex: ".*"
     key_groups:
@@ -118,6 +101,39 @@ creation_rules:
           - *l-esp-deadbeef
           - *l-portal-root
           - *l-portal-deadbeef
+
+  # The cluster serves the numbered sets for its three domains, so those files
+  # are also encrypted to the cluster hosts. The generic rules below stay
+  # without the cluster: it must not be able to read the other prod mailboxes.
+  - path_regex: '^(secrets/)*mailbox-00[123]\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-k3s-tau
+          - *s-k3s-sigma
+          - *l-envil-root
+          - *l-envil-deadbeef
+          - *l-esp-root
+          - *l-esp-deadbeef
+          - *l-portal-root
+          - *l-portal-deadbeef
+          - *s-gamma
+          - *s-mail-classifier
+
+  - path_regex: '^(secrets/)*mail-account-00[1-4]\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-k3s-tau
+          - *s-k3s-sigma
+          - *l-envil-root
+          - *l-envil-deadbeef
+          - *l-esp-root
+          - *l-esp-deadbeef
+          - *l-portal-root
+          - *l-portal-deadbeef
+          - *s-gamma
+          - *s-mail-classifier
 
   - path_regex: '^(secrets/)*mailbox-[A-Za-z0-9_-]+\.(env|ya?ml)$'
     encrypted_regex: ".*"

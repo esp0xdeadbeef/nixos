@@ -12,14 +12,26 @@
     profiles.nixos.mail.mailbox-sets
   ];
 
-  # The node is not a recipient of secrets/mailbox-*.yaml, and sops-install-secrets
-  # decrypts every declared secret -- one unreadable file aborts the whole
-  # install and leaves /run/secrets empty. An explicit empty list keeps the
-  # mailbox sets off this host until that recipient decision is made.
+  # The cluster serves the same numbered mailbox sets as the rest of the fleet
+  # -- one set per domain it hosts, with accounts 001..004.
+  # There is deliberately no cluster-specific copy: a second copy of a mailbox
+  # is a second password, and the ad-hoc "cluster"/"k3s-mailbox-b" sets had
+  # exactly that, so every client that still used the fleet password failed
+  # against this host. Recipients for these files live in .sops.yaml (the
+  # mailbox-00[123] and mail-account-00[1-4] rules add the cluster hosts).
   local.mail.mailboxSets = {
     enable = true;
-    names = [ "cluster" "k3s-mailbox-b" ];
-    accountNames = [ "mail-account-cluster" "k3s-account-b" ];
+    names = [
+      "mailbox-001"
+      "mailbox-002"
+      "mailbox-003"
+    ];
+    accountNames = [
+      "mail-account-001"
+      "mail-account-002"
+      "mail-account-003"
+      "mail-account-004"
+    ];
   };
 
   profiles.mail.server = {
@@ -41,8 +53,12 @@
     networkAddress.unit = "network-online.target";
     networkAddress.secretName = "mail/network/env";
     tls = {
-      fullchainPath = "/var/lib/mail/tls/cert.pem";
-      keyPath = "/var/lib/mail/tls/key.pem";
+      # On /persist: the guest root is rebuilt on every start, and a cert
+      # generated there rotates on every reboot (clients that had accepted it
+      # see a new unknown CA). Inbound SMTP still offers STARTTLS, so this pair
+      # has to survive a restart.
+      fullchainPath = "/persist/var/lib/mail/tls/cert.pem";
+      keyPath = "/persist/var/lib/mail/tls/key.pem";
     };
     # No server-side expunge/retention on this host.
     retention.enable = false;
@@ -77,7 +93,7 @@
     serviceConfig.RemainAfterExit = true;
     script = ''
       set -euo pipefail
-      dir=/var/lib/mail/tls
+      dir=/persist/var/lib/mail/tls
       mkdir -p "$dir"
       if [ ! -s "$dir/cert.pem" ]; then
         ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 397 \
@@ -107,17 +123,22 @@
   # dovecot 2.4 renamed this: `disable_plaintext_auth` is gone and is a fatal
   # config error, which took the whole mail runtime down.
   services.dovecot2.settings.auth_allow_cleartext = lib.mkForce true;
-  # ...but dollying cleartext auth out is fatal while ssl is *required*: the
-  # public hop terminates TLS at the edge, so imaps itself is not offered here.
-  services.dovecot2.settings.ssl = lib.mkForce "yes";
+
 
   # Same reason on submission: the edge already did TLS, so AUTH must be
   # allowed on the internal hop.
   services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
-  # NixOS's submission service requires TLS before it will advertise AUTH. The
-  # edge already terminated TLS, so on this hop that requirement means clients
-  # see no AUTH mechanism at all ("SMTP AUTH extension not supported").
-  services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "may";
+  # Do not offer STARTTLS on the client-facing passthrough ports (143, 587).
+  #
+  # The edge terminates client TLS on 465/993 with the ingress certificate,
+  # which covers every apex and wildcard we serve. The 143/587 listeners are a
+  # raw stream proxy, so a client that upgrades with STARTTLS lands on this
+  # host's certificate -- self-signed, generated at boot, and therefore a CA
+  # failure for every client that validates (the old one rotated whenever the
+  # guest rebooted). Inbound SMTP on 25 keeps opportunistic STARTTLS: senders
+  # do not validate there, and refusing it would only lose mail.
+  services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "none";
+  services.dovecot2.settings.ssl = lib.mkForce "no";
 
   # This projection needs a running dovecot and a populated ACL dict, and it
   # fails on the first boot. A single failed unit makes the VM manager declare
