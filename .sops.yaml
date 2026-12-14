@@ -691,14 +691,6 @@ creation_rules:
           - *l-envil-llm-jail
           - *l-envil-llm-jail-root
           - *l-envil-llm-jail-user
-  - path_regex: '^(secrets/)*s-llm.*\.(env|ya?ml)$'
-    encrypted_regex: ".*"
-    key_groups:
-      - age:
-          - *l-envil-llm-jail
-          - *l-envil-llm-jail-root
-          - *l-envil-llm-jail-user
-
   - path_regex: '^(secrets/)*hetz-test.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
