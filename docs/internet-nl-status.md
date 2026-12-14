@@ -87,7 +87,8 @@ and validity passed, no failed subtest):
 | glue records | one per zone, pointing at our own edge / the old mail host | none on any zone |
 | zone `NS` leftovers (`ns1`/`ns2.<zone>` addresses, a nested `<zone>.<zone>` record) | present | removed; the zone `NS` RRset is the delegation's three nameservers |
 | stray `_acme-challenge` `NS` delegation | present | removed (it shadowed any `_acme-challenge` record) |
-| obsolete `_domainkey` `TXT` (`o=~`) and an unused `TLSA` at `_25._tcp` | present | removed |
+| obsolete `_domainkey` `TXT` (`o=~`) | present | removed |
+| `TLSA` at `_25._tcp.<zone>` | held the hash of the edge certificate | removed: the mail guardrail compares against the mail leaf, so that pin could never validate and kept the unit red |
 | convenience `imap` `CNAME` | present | removed (clients dial `mail.<zone>`) |
 | records per zone | 9 / 19 / 18 | 6 / 11 / 6 |
 
