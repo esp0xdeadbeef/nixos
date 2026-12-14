@@ -27,6 +27,7 @@ in
     profiles.nixos.backup.nas-mirror
 
     ./libvirt.nix
+    ./k3s-guest-identity.nix
     ./nixos-shell-servers
     ./hardware
     ./connect-nas
