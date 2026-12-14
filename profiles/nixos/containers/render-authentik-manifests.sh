@@ -147,30 +147,8 @@ entries:
       not_configured_action: configure
       configuration_stages:
         - !KeyOf totp-stage
-      last_auth_threshold: seconds=0
+      last_auth_threshold: seconds=10
     id: mfa-stage
-  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
-    state: present
-    identifiers:
-      name: autopersist-mfa-validate
-    attrs:
-      device_classes:
-        - totp
-      not_configured_action: deny
-      last_auth_threshold: seconds=0
-    id: mfa-validate-stage
-  - model: authentik_policies_expression.expressionpolicy
-    state: present
-    identifiers:
-      name: autopersist-mfa-validation-required
-    attrs:
-      expression: |
-        flow_plan = request.context.get("flow_plan")
-        if not flow_plan:
-            return True
-        method_args = flow_plan.context.get("auth_method_args") or {}
-        return "mfa_devices" not in method_args
-    id: mfa-required-policy
   - model: authentik_stages_user_login.userloginstage
     state: present
     identifiers:
@@ -216,21 +194,10 @@ entries:
     state: present
     identifiers:
       order: 35
-      stage: !KeyOf mfa-validate-stage
+      stage: !KeyOf mfa-stage
       target: !KeyOf login-flow
     attrs:
       re_evaluate_policies: true
-    id: mfa-validate-binding
-  - model: authentik_policies.policybinding
-    state: present
-    identifiers:
-      order: 0
-      policy: !KeyOf mfa-required-policy
-      target: !KeyOf mfa-validate-binding
-    attrs:
-      enabled: true
-      negate: false
-      timeout: 30
   - model: authentik_flows.flowstagebinding
     state: present
     identifiers:
