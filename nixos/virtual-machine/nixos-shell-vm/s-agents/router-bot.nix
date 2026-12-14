@@ -127,7 +127,7 @@ in
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnBootSec = "20min";
-      OnCalendar = "Mon 04:00";
+      OnCalendar = "*-*-* 04:00:00";
       Persistent = true;
     };
   };
