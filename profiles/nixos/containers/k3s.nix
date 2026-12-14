@@ -161,6 +161,16 @@ in
       {
         enable = true;
         inherit (cfg) role;
+        # The VM's persisted /persist is virtiofs, so the container store uses
+        # containerd's native snapshotter, which copies an image snapshot per
+        # container instead of a cheap overlay mount. Large images (Authentik
+        # is ~400 MiB) can take minutes to create on a busy share; the kubelet
+        # default 2-minute runtime request timeout then cancels CreateContainer
+        # while containerd keeps the name reservation, wedging every retry.
+        # Give creation enough time to finish instead of leaking reservations.
+        extraKubeletConfig = {
+          runtimeRequestTimeout = "10m";
+        };
         extraFlags = [
           # The VM root filesystem is rebuilt from the image on every start, so
           # /var/lib/rancher would be empty each boot and the node would come up
