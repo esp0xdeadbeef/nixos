@@ -112,3 +112,52 @@ next `nas-backup` run picks the spool up.
 - **The guests' PostgreSQL/other app data**: there is none today. If a workload
   starts using a database, its dump belongs in the same list rather than a
   filesystem copy.
+
+## Can the cluster start without the s-tau host, or after wiping `/persist`?
+
+**Without s-tau: no, not without moving the VM.** The control-plane guest
+`s-k3s-tau` is started by s-tau only (`nixos/server/s-tau/nixos-shell-servers/servers.nix`
+lists it in `startOnBootInstances`) and its single persistent directory is on
+s-tau (`/persist/vm-persists/s-k3s-tau`). The agent `s-k3s-sigma` starts on
+s-sigma, but it dials the control plane at `https://100.64.0.21:6443` — the mesh
+address of the s-k3s-tau guest — so with s-tau down there is neither a server to
+join nor a route to that address. Removing `/persist` does not change that; it
+only empties the datastore on a machine that is running the VM.
+
+To bring the control plane up on a host that *is* running, add `s-k3s-tau` to
+that host's `startOnBootInstances` and provide its state directory there. The
+guest keeps its mesh address because the nebula identity comes from its SOPS
+document, not from the host.
+
+**Wiping the whole persist directory also removes the guest's SOPS identity.**
+The age key lives inside that same share:
+`/persist/vm-persists/s-k3s-tau/root/.config/sops/age/keys.txt`. Without it
+sops-nix installs nothing on the guest: no nebula certificate, no
+`k3s-cluster-token`, no `web_domains`, no admin-app or authentik secrets — a VM
+that boots healthy but cannot join, render manifests or serve a host. Keep that
+file when wiping anything else, or provision a replacement: the repository's own
+admin identity can decrypt `secrets/s-k3s-tau.yaml`, so add the new public key to
+`.sops.yaml` recipients for that file, re-encrypt, and place the matching private
+key at the path above before the guest starts.
+
+**With the age key intact and an empty datastore, the cluster does rebuild
+itself from the configuration**: k3s bootstraps a fresh SQLite datastore, the
+fixed `k3s-cluster-token` in `secrets/k3s-cluster.yaml` lets the agent rejoin,
+and every workload is declared (`services.k3s.manifests.*`, plus the
+systemd-rendered Ingress and Secret manifests and the imported images), so it is
+re-applied on boot.
+
+What is **not** rebuilt and has to come back from the NAS copy (or is lost):
+
+| path under the guest's `/persist` | what it is | consequence |
+| --- | --- | --- |
+| `var/lib/rancher/k3s/server/db` | kine SQLite datastore | rebuilt empty; current manifests re-apply, runtime history is gone |
+| `var/lib/rancher/k3s/storage` | local-path volumes | admin-app client/session/audit SQLite is gone |
+| `var/vmail` | maildirs | mail that was not copied to the NAS is gone |
+| `var/lib/mail/tls` | self-signed mail certificate | **regenerated ⇒ new SPKI ⇒ the DANE TLSA pin breaks until DNS is updated** |
+
+The NAS copies are under `/mnt/nas/private/backups/k3s/<guest>/…` (formatting
+above); restoring the `k3s-server` and `k3s-storage` directories before boot
+brings the cluster back with its state. The mail certificate is the one item
+whose loss is visible from outside: the TLSA record in `config/dns-records.txt`
+of the website repository pins that leaf's SPKI.
