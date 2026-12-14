@@ -127,3 +127,35 @@ Two operational notes from making knot serve that inventory on the edge:
 - `knot-ds` writes `/run/knot/ds.txt` (the DS of the key knot signs with). It is
   the value a delegation move would publish; while the provider signs, the
   registry DS is still theirs.
+
+## Result: 100% on both tests
+
+Measured 2026-12-14, with the delegation and DNSSEC still at the registrar:
+
+- website test, 100% for all three: IPv4 + IPv6 reachability, DNSSEC
+  existence/validity, and the (unscored) extras clean;
+- email test, 100% for all three, all five categories passed: IPv6, DNSSEC,
+  DMARC/DKIM/SPF, STARTTLS+DANE, RPKI.
+
+Twelve rows per zone, of which eleven are the minimum for both tests:
+
+| owner | type | value |
+| --- | --- | --- |
+| `@` | `A`, `AAAA` | the edge's addresses |
+| `@` | `NS` ×3 | the registrar's own nameservers |
+| `*` | `CNAME` | `@` |
+| `@` | `MX` | `10 mail.<zone>.` |
+| `mail` | `A`, `AAAA` | the edge's addresses (an MX target must not be a CNAME) |
+| `@` | `TXT` | `v=spf1 mx -all` |
+| `_dmarc` | `TXT` | `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` |
+| `mail._domainkey` | `TXT` | the DKIM public key |
+| `_25._tcp.mail` | `TLSA` | `3 1 1 <SPKI of the leaf the mail host serves on port 25>` |
+
+Two things this depended on, both outside the zone data:
+
+- the edge has to accept port 25 (and the submission/imap ports) on IPv6 as
+  well as IPv4 — `ingress.nix` listened on `0.0.0.0` only, so the MX target had
+  no IPv6 reachability even though it had an AAAA record;
+- the TLSA owner is `_25._tcp.mail`, the MX target, and it pins the mail host's
+  leaf key, not the edge certificate: the edge proxies port 25 in plaintext,
+  because that hop is inside the encrypted mesh.

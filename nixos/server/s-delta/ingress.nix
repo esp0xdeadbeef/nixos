@@ -91,22 +91,27 @@ in
         upstream mail25  { server 100.64.0.21:25  max_fails=2 fail_timeout=10s; server 100.64.0.22:25  backup; }
         upstream mail587 { server 100.64.0.21:587 max_fails=2 fail_timeout=10s; server 100.64.0.22:587 backup; }
         upstream imap143 { server 100.64.0.21:143 max_fails=2 fail_timeout=10s; server 100.64.0.22:143 backup; }
-        server { listen 25;  proxy_pass mail25;  proxy_connect_timeout 10s; }
+        # IPv6 as well as IPv4: internet.nl's mail test fails the domain when
+        # the MX target is only reachable over one family, and the host has
+        # both addresses anyway.
+        server { listen 25;     listen [::]:25;     proxy_pass mail25;  proxy_connect_timeout 10s; }
         server {
           listen 465 ssl;
+          listen [::]:465 ssl;
           ssl_certificate     ${cfg.tls.certificate};
           ssl_certificate_key ${cfg.tls.certificateKey};
           proxy_pass mail587;
           proxy_connect_timeout 10s;
         }
-        server { listen 587; proxy_pass mail587; proxy_connect_timeout 10s; }
-        server { listen 143; proxy_pass imap143; proxy_connect_timeout 10s; }
+        server { listen 587;    listen [::]:587;    proxy_pass mail587; proxy_connect_timeout 10s; }
+        server { listen 143;    listen [::]:143;    proxy_pass imap143; proxy_connect_timeout 10s; }
         # Clients validate the name they dialled, so the public names must be
         # served by *this* certificate. The backend is reached over nebula
         # (already encrypted), so TLS ends here and the hop inside the mesh is
         # plain -- dovecot/postfix keep exactly the config they had.
         server {
           listen 993 ssl;
+          listen [::]:993 ssl;
           ssl_certificate     ${cfg.tls.certificate};
           ssl_certificate_key ${cfg.tls.certificateKey};
           proxy_pass imap143;
