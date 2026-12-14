@@ -1,10 +1,14 @@
-# The demo pages and their Ingress rules, rendered from configuration.
+# The demo pages, and the ACME DNS zones, rendered from configuration.
 #
 # These objects used to be created with `kubectl apply` by hand, which meant a
 # rebuild could not reproduce them and a second domain was a manual rollout.
 # The host list comes from SOPS (`web_domains`) and the manifests are written
 # into k3s's auto-deploy directory before k3s starts, so the cluster state is a
 # function of the repository plus the encrypted secrets.
+#
+# The admin and per-client areas are *not* here: they belong to the application
+# (`admin-app.nix`), which renders its own Ingress from the same host list. Two
+# objects owning the same hostname is how a rollout silently becomes a 404.
 { config, lib, pkgs, ... }:
 let
   inherit (lib) genAttrs;
@@ -38,14 +42,6 @@ let
           <!doctype html><meta charset="utf-8"><title>Tijdelijk niet beschikbaar</title>
           <body style="font:20px system-ui;margin:40px">Werkzaamheden. Probeer het later opnieuw.</body>
       ---
-      apiVersion: v1
-      kind: ConfigMap
-      metadata: { name: admin-page, namespace: home }
-      data:
-        index.html: |
-          <!doctype html><meta charset="utf-8"><title>admin</title>
-          <body style="font:20px system-ui;margin:40px">hello admin</body>
-      ---
       apiVersion: apps/v1
       kind: Deployment
       metadata: { name: home-page, namespace: home }
@@ -70,31 +66,6 @@ let
       spec:
         selector: { app: home-page }
         ports: [ { port: 80, targetPort: 80 } ]
-      ---
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata: { name: admin, namespace: home }
-      spec:
-        replicas: 1
-        selector: { matchLabels: { app: admin } }
-        template:
-          metadata: { labels: { app: admin } }
-          spec:
-            containers:
-              - name: nginx
-                image: nginx:alpine
-                ports: [ { containerPort: 80 } ]
-                volumeMounts: [ { name: site, mountPath: /usr/share/nginx/html, readOnly: true } ]
-            volumes:
-              - name: site
-                configMap: { name: admin-page }
-      ---
-      apiVersion: v1
-      kind: Service
-      metadata: { name: admin, namespace: home }
-      spec:
-        selector: { app: admin }
-        ports: [ { port: 80, targetPort: 80 } ]
       YAML
 
             # --- ingresses -------------------------------------------------------
@@ -108,17 +79,6 @@ let
               for d in $domains; do
                 printf '    - host: %s\n' "$d"
                 printf '      http: { paths: [ { path: /, pathType: Prefix, backend: { service: { name: home-page, port: { number: 80 } } } } ] }\n'
-              done
-              echo "---"
-              echo "apiVersion: networking.k8s.io/v1"
-              echo "kind: Ingress"
-              echo "metadata: { name: admin, namespace: home }"
-              echo "spec:"
-              echo "  ingressClassName: traefik"
-              echo "  rules:"
-              for d in $domains; do
-                printf '    - host: admin.%s\n' "$d"
-                printf '      http: { paths: [ { path: /, pathType: Prefix, backend: { service: { name: admin, port: { number: 80 } } } } ] }\n'
               done
             } > "$dir/home-ingress.yaml"
 
@@ -153,7 +113,7 @@ let
 in
 {
   systemd.services.cluster-pages = {
-    description = "Render the demo pages, ingresses and acme zones from SOPS";
+    description = "Render the demo page, its ingress and the acme zones from SOPS";
     wantedBy = [ "k3s.service" ];
     before = [ "k3s.service" ];
     wants = [ "sops-install-secrets.service" ];

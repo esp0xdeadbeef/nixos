@@ -25,6 +25,15 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # The application behind admin.<domain> and <client-id>.<domain>.
+    # Private repository; fetched over the same credential as every other
+    # esp0xdeadbeef input. It currently publishes only a requirements baseline,
+    # so the workload runs a placeholder until it exposes an image.
+    autonomous-pentesting-service = {
+      url = "github:esp0xdeadbeef/autonomous-pentesting-service";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Network control-plane / renderer graph.
     # network-labs is only used by s-router-nixos, which reads its lab
     # intent/inventory from the network-labs repo's active-lab directory.

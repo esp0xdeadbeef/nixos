@@ -33,6 +33,7 @@
     profiles.nixos.network.nebula-mesh
     profiles.nixos.containers.k3s
     ./web.nix
+    ./admin-app.nix
     ./acme-dns.nix
     ./pages.nix
     ./mail.nix
@@ -57,4 +58,8 @@
     # The API is dialled over the mesh; this is the address agents join with.
     tlsSans = [ "100.64.0.21" ];
   };
+
+  # The operator admin area and the per-client areas. Hostnames come from SOPS
+  # (`web_domains`), so the Ingress is rendered at activation.
+  local.adminApp.enable = true;
 }
