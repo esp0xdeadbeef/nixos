@@ -16,6 +16,8 @@
 #    ingress does not need to know which R730 is awake today.
 { config
 , lib
+, pkgs
+, relativeRepo
 , ...
 }:
 let
@@ -133,6 +135,8 @@ in
           "~^admin\." "";
           "~^[0-9a-f]{32}\." "";
         }
+
+        include /run/s-delta/security-txt-map.conf;
       '';
       recommendedProxySettings = true;
       recommendedTlsSettings = true;
@@ -198,12 +202,13 @@ in
         # internet.nl recommends security.txt. Raw config, because the typed
         # `return` option mangles a multi-line body; the contact is derived from
         # the requested host so no domain is written here. Subdomains redirect
-        # to the apex security.txt (derived from the Host header) so a service
-        # hostname never advertises postmaster@auth.<domain> as its contact.
+        # to the apex security.txt only when the Host matches an apex listed in
+        # SOPS (`security_txt_domains`); this is an allow-list, so an arbitrary
+        # Host header can never turn this into an open redirect.
         locations."= /.well-known/security.txt" = {
           extraConfig = ''
-            if ($host ~ ^([^.]+)\.(.+\..+)$) {
-              return 301 https://$2/.well-known/security.txt;
+            if ($security_txt_apex != "") {
+              return 301 https://$security_txt_apex/.well-known/security.txt;
             }
             default_type text/plain;
             return 200 "Contact: mailto:postmaster@$host\nExpires: 2027-12-31T00:00:00.000Z\nPreferred-Languages: en\n";
@@ -257,6 +262,72 @@ in
           '';
         };
       };
+    };
+
+    sops.secrets.security_txt_domains = {
+      sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      restartUnits = [ "s-delta-security-txt-config.service" "nginx.service" ];
+    };
+
+    systemd.tmpfiles.rules = [
+      "d /run/s-delta 0755 root root -"
+    ];
+
+    systemd.services.s-delta-security-txt-config = {
+      description = "Render the security.txt apex allow-list from SOPS";
+      before = [ "nginx.service" ];
+      requiredBy = [ "nginx.service" ];
+      wants = [ "sops-install-secrets.service" ];
+      after = [ "sops-install-secrets.service" ];
+      path = [
+        pkgs.bash
+        pkgs.coreutils
+        pkgs.gnugrep
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        set -euo pipefail
+        domains_file=${lib.escapeShellArg config.sops.secrets.security_txt_domains.path}
+        out=/run/s-delta/security-txt-map.conf
+        if [ ! -r "$domains_file" ]; then
+          echo "security.txt domains secret is not readable: $domains_file" >&2
+          exit 1
+        fi
+        domains=$(tr -s ' \n,' '\n' < "$domains_file" | grep -v '^$' || true)
+        [ -n "$domains" ] || {
+          echo "security.txt domains secret is empty" >&2
+          exit 1
+        }
+        tmp="$(mktemp /run/s-delta/security-txt-map.conf.XXXXXX)"
+        trap 'rm -f "$tmp"' EXIT
+        {
+          echo 'map $host $security_txt_apex {'
+          echo '  hostnames;'
+          echo '  default "";'
+          for d in $domains; do
+            case "$d" in
+              [a-z0-9]*.[a-z0-9]*)
+                ;;
+              *)
+                echo "invalid domain in security.txt domains secret: $d" >&2
+                exit 1
+                ;;
+            esac
+            printf '  %s "";\n' "$d"
+            printf '  *.%s %s;\n' "$d" "$d"
+          done
+          echo '}'
+        } > "$tmp"
+        chmod 0644 "$tmp"
+        mv -f "$tmp" "$out"
+        trap - EXIT
+      '';
     };
   };
 }
