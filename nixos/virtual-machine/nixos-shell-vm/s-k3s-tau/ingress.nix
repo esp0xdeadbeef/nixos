@@ -68,6 +68,13 @@ let
                 args = [
                   "--entrypoints.web.address=:80"
                   "--entrypoints.websecure.address=:443"
+                  # TLS terminates at the public edge and the edge forwards
+                  # plain HTTP here with X-Forwarded-Proto: https. Traefik
+                  # normally overwrites that header from its own connection
+                  # scheme; trust the edge header so Authentik/OIDC builds
+                  # https issuers and redirect URIs instead of http.
+                  "--entrypoints.web.forwardedHeaders.insecure=true"
+                  "--entrypoints.websecure.forwardedHeaders.insecure=true"
                   "--providers.kubernetesingress.ingressclass=traefik"
                   "--api.dashboard=false"
                 ];
