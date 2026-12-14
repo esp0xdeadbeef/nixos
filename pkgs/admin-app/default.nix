@@ -33,7 +33,12 @@ pkgs.dockerTools.buildImage {
   config = {
     Cmd = [ "${pkgs.python3}/bin/python3" "/app/server.py" ];
     ExposedPorts."8080/tcp" = { };
-    Env = [ "PYTHONDONTWRITEBYTECODE=1" "DATA_DIR=/data" "PORT=8080" ];
+    Env = [
+      "PYTHONDONTWRITEBYTECODE=1"
+      "DATA_DIR=/data"
+      "PORT=8080"
+      "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
+    ];
     Labels = {
       "org.opencontainers.image.title" = "admin-app";
       "org.opencontainers.image.description" =
