@@ -143,148 +143,160 @@ in
     description = "Run the lab DHCP test client on the access-local bridge";
   };
 
-  config = lib.mkIf config.sRouterTestClientsDhcpClient.enable {
-    # Second fixture on the *recursive* lane. The renderer-emitted
-    # `recursive-dns-nixos-client` cannot be extended from the host (FS-983
-    # keeps its container definition renderer-owned), so this container is
-    # host-declared and asserts the modelled `recursive-client` contract from
-    # the only side the host is allowed to own: its own test container.
-    containers.dhcp-recursive-test = {
-      autoStart = true;
-      privateNetwork = true;
-      hostBridge = "dns545nr";
-      config = {
-        system.stateVersion = "26.05";
-        networking.useHostResolvConf = false;
-        services.resolved.enable = true;
-        systemd.network.enable = true;
-        systemd.network.networks."10-eth0" = {
-          matchConfig.Name = "eth0";
-          networkConfig.DHCP = "ipv4";
-          dhcpV4Config.UseDNS = false;
-        };
-        systemd.services.recursive-lane-assert = {
-          description = "Assert the recursive-client lane lease and web egress";
-          wantedBy = [ "multi-user.target" ];
-          after = [ "network.target" ];
-          wants = [ "network.target" ];
-          path = with pkgs; [
-            bash
-            coreutils
-            curl
-            gawk
-            iproute2
-          ];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
+  config = lib.mkMerge [
+    {
+      # Host-local reboot rebuilds on nixos-shell use the virtio root disk only for
+      # the running system; they must not try to install GRUB onto that disk.
+      boot.loader.grub.enable = lib.mkForce true;
+      boot.loader.grub.efiSupport = lib.mkForce false;
+      boot.loader.grub.device = lib.mkOverride 1 "nodev";
+      boot.loader.grub.devices = lib.mkOverride 1 [ "nodev" ];
+      boot.loader.systemd-boot.enable = lib.mkForce false;
+      boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
+    }
+    (lib.mkIf config.sRouterTestClientsDhcpClient.enable {
+      # Second fixture on the *recursive* lane. The renderer-emitted
+      # `recursive-dns-nixos-client` cannot be extended from the host (FS-983
+      # keeps its container definition renderer-owned), so this container is
+      # host-declared and asserts the modelled `recursive-client` contract from
+      # the only side the host is allowed to own: its own test container.
+      containers.dhcp-recursive-test = {
+        autoStart = true;
+        privateNetwork = true;
+        hostBridge = "dns545nr";
+        config = {
+          system.stateVersion = "26.05";
+          networking.useHostResolvConf = false;
+          services.resolved.enable = true;
+          systemd.network.enable = true;
+          systemd.network.networks."10-eth0" = {
+            matchConfig.Name = "eth0";
+            networkConfig.DHCP = "ipv4";
+            dhcpV4Config.UseDNS = false;
           };
-          script = ''
-            set -u
+          systemd.services.recursive-lane-assert = {
+            description = "Assert the recursive-client lane lease and web egress";
+            wantedBy = [ "multi-user.target" ];
+            after = [ "network.target" ];
+            wants = [ "network.target" ];
+            path = with pkgs; [
+              bash
+              coreutils
+              curl
+              gawk
+              iproute2
+            ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = ''
+              set -u
 
-            gw=""
-            i=0
-            while [ "$i" -lt 60 ]; do
-              gw=$(ip -4 route show default | awk '/^default/ { print $3; exit }')
-              [ -n "$gw" ] && break
-              i=$((i + 1))
-              sleep 1
-            done
-            if [ -z "$gw" ]; then
-              echo "ASSERT FAIL: recursive lane got no DHCP gateway" >&2
-              exit 1
-            fi
-            echo "recursive lease gateway: $gw"
-
-            i=0
-            while [ "$i" -lt 30 ]; do
-              if curl -m 8 -sS -o /dev/null http://1.1.1.1 2>/dev/null; then
-                echo "ASSERT OK: recursive-client web egress works"
-                exit 0
+              gw=""
+              i=0
+              while [ "$i" -lt 60 ]; do
+                gw=$(ip -4 route show default | awk '/^default/ { print $3; exit }')
+                [ -n "$gw" ] && break
+                i=$((i + 1))
+                sleep 1
+              done
+              if [ -z "$gw" ]; then
+                echo "ASSERT FAIL: recursive lane got no DHCP gateway" >&2
+                exit 1
               fi
-              i=$((i + 1))
-              sleep 2
-            done
-            echo "ASSERT FAIL: recursive-client web egress blocked" >&2
-            exit 1
-          '';
+              echo "recursive lease gateway: $gw"
+
+              i=0
+              while [ "$i" -lt 30 ]; do
+                if curl -m 8 -sS -o /dev/null http://1.1.1.1 2>/dev/null; then
+                  echo "ASSERT OK: recursive-client web egress works"
+                  exit 0
+                fi
+                i=$((i + 1))
+                sleep 2
+              done
+              echo "ASSERT FAIL: recursive-client web egress blocked" >&2
+              exit 1
+            '';
+          };
         };
       };
-    };
 
-    containers.dhcp-test = {
-      autoStart = true;
-      privateNetwork = true;
-      hostBridge = "dns545nl";
-      config = {
-        system.stateVersion = "26.05";
-        networking.useHostResolvConf = false;
-        services.resolved.enable = true;
-        systemd.network.enable = true;
-        systemd.network.networks."10-eth0" = {
-          matchConfig.Name = "eth0";
-          networkConfig.DHCP = "ipv4";
-          dhcpV4Config.UseDNS = false;
-        };
-
-        # Prove the modelled service, not just the lease.
-        #
-        # `local-client` is allowed DNS to the access-local resolver (FS-540
-        # relation `local-client-to-access`, dports 53) and nothing else: the
-        # access-local input policy is `drop` with only DHCP + DNS permitted,
-        # so ICMP is blocked BY DESIGN. Asserting the allowed path (TCP/53 to
-        # the DHCP-supplied gateway) is what actually exercises the modelled
-        # relation; a ping test would "fail" on a correct configuration.
-        systemd.services.dhcp-service-assert = {
-          description = "Assert the DHCP lease and the allowed DNS service path";
-          wantedBy = [ "multi-user.target" ];
-          after = [ "network.target" ];
-          wants = [ "network.target" ];
-          # NixOS units get a minimal PATH; name every tool the script uses so
-          # the assertion cannot fail for a reason unrelated to the network.
-          path = with pkgs; [
-            bash
-            coreutils
-            gawk
-            iproute2
-          ];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
+      containers.dhcp-test = {
+        autoStart = true;
+        privateNetwork = true;
+        hostBridge = "dns545nl";
+        config = {
+          system.stateVersion = "26.05";
+          networking.useHostResolvConf = false;
+          services.resolved.enable = true;
+          systemd.network.enable = true;
+          systemd.network.networks."10-eth0" = {
+            matchConfig.Name = "eth0";
+            networkConfig.DHCP = "ipv4";
+            dhcpV4Config.UseDNS = false;
           };
-          script = ''
-            set -u
 
-            gw=""
-            i=0
-            while [ "$i" -lt 60 ]; do
-              gw=$(ip -4 route show default | awk '/^default/ { print $3; exit }')
-              [ -n "$gw" ] && break
-              i=$((i + 1))
-              sleep 1
-            done
+          # Prove the modelled service, not just the lease.
+          #
+          # `local-client` is allowed DNS to the access-local resolver (FS-540
+          # relation `local-client-to-access`, dports 53) and nothing else: the
+          # access-local input policy is `drop` with only DHCP + DNS permitted,
+          # so ICMP is blocked BY DESIGN. Asserting the allowed path (TCP/53 to
+          # the DHCP-supplied gateway) is what actually exercises the modelled
+          # relation; a ping test would "fail" on a correct configuration.
+          systemd.services.dhcp-service-assert = {
+            description = "Assert the DHCP lease and the allowed DNS service path";
+            wantedBy = [ "multi-user.target" ];
+            after = [ "network.target" ];
+            wants = [ "network.target" ];
+            # NixOS units get a minimal PATH; name every tool the script uses so
+            # the assertion cannot fail for a reason unrelated to the network.
+            path = with pkgs; [
+              bash
+              coreutils
+              gawk
+              iproute2
+            ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = ''
+              set -u
 
-            if [ -z "$gw" ]; then
-              echo "ASSERT FAIL: no DHCP default gateway on eth0" >&2
-              exit 1
-            fi
-            echo "lease gateway: $gw"
+              gw=""
+              i=0
+              while [ "$i" -lt 60 ]; do
+                gw=$(ip -4 route show default | awk '/^default/ { print $3; exit }')
+                [ -n "$gw" ] && break
+                i=$((i + 1))
+                sleep 1
+              done
 
-            i=0
-            while [ "$i" -lt 30 ]; do
-              if timeout 3 bash -c "exec 3<>/dev/tcp/$gw/53" 2>/dev/null; then
-                echo "ASSERT OK: allowed DNS service reachable at $gw:53"
-                exit 0
+              if [ -z "$gw" ]; then
+                echo "ASSERT FAIL: no DHCP default gateway on eth0" >&2
+                exit 1
               fi
-              i=$((i + 1))
-              sleep 1
-            done
+              echo "lease gateway: $gw"
 
-            echo "ASSERT FAIL: modelled DNS service unreachable at $gw:53" >&2
-            exit 1
-          '';
+              i=0
+              while [ "$i" -lt 30 ]; do
+                if timeout 3 bash -c "exec 3<>/dev/tcp/$gw/53" 2>/dev/null; then
+                  echo "ASSERT OK: allowed DNS service reachable at $gw:53"
+                  exit 0
+                fi
+                i=$((i + 1))
+                sleep 1
+              done
+
+              echo "ASSERT FAIL: modelled DNS service unreachable at $gw:53" >&2
+              exit 1
+            '';
+          };
         };
       };
-    };
-  };
+    })
+  ];
 }
