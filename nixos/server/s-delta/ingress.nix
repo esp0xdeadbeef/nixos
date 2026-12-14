@@ -197,9 +197,14 @@ in
 
         # internet.nl recommends security.txt. Raw config, because the typed
         # `return` option mangles a multi-line body; the contact is derived from
-        # the requested host so no domain is written here.
+        # the requested host so no domain is written here. Subdomains redirect
+        # to the apex security.txt (derived from the Host header) so a service
+        # hostname never advertises postmaster@auth.<domain> as its contact.
         locations."= /.well-known/security.txt" = {
           extraConfig = ''
+            if ($host ~ ^([^.]+)\.(.+\..+)$) {
+              return 301 https://$2/.well-known/security.txt;
+            }
             default_type text/plain;
             return 200 "Contact: mailto:postmaster@$host\nExpires: 2027-12-31T00:00:00.000Z\nPreferred-Languages: en\n";
             add_header Cache-Control "no-store" always;
