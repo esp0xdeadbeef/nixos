@@ -306,11 +306,11 @@
         "systems": "systems"
       },
       "locked": {
-        "lastModified": 1797151152,
-        "narHash": "sha256-UImoV5FV4aukterQMq4jKYE2kC90qw8UqGq39qScArc=",
+        "lastModified": 1797237067,
+        "narHash": "sha256-dmCAOMO3WN0O1I0+2/avADdnbEGOLUbAqL8GPfSUIRY=",
         "owner": "numtide",
         "repo": "llm-agents.nix",
-        "rev": "74eb504725e496cc94f6b8d9092ec09bda4a009e",
+        "rev": "92ed3c3ffc6ce4331415c5167b7f84068b9a4d46",
         "type": "github"
       },
       "original": {
@@ -3934,27 +3934,24 @@
     "network-renderer-access-endpoint-nixos": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -3966,27 +3963,24 @@
     "network-renderer-access-endpoint-nixos_10": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer"
+          "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -3998,31 +3992,24 @@
     "network-renderer-access-endpoint-nixos_11": {
       "inputs": {
         "network-control-plane-model": [
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796242471,
-        "narHash": "sha256-BvHmg5fDMP6jquazbV48IvZbbAMa3h1NOaBWRf0yQZs=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "1807d2dade12096f1bc50d0a81d84290870c8387",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4034,31 +4021,24 @@
     "network-renderer-access-endpoint-nixos_12": {
       "inputs": {
         "network-control-plane-model": [
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906576,
-        "narHash": "sha256-orclnEuYwI2e/Q9HBsF2aie4A4SUham8FQp7KP05b9Y=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "09c9cfc9dc629aa802d11a8f53e171532c91a921",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4083,11 +4063,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4099,31 +4079,24 @@
     "network-renderer-access-endpoint-nixos_14": {
       "inputs": {
         "network-control-plane-model": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "nixos-network-compiler-legacy-prod",
           "network-labs"
         ],
         "network-realization-model": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4135,31 +4108,24 @@
     "network-renderer-access-endpoint-nixos_15": {
       "inputs": {
         "network-control-plane-model": [
-          "nixos-network-compiler-prod",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "nixos-network-compiler-prod",
           "network-labs"
         ],
         "network-realization-model": [
-          "nixos-network-compiler-prod",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "nixos-network-compiler-prod",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4171,35 +4137,24 @@
     "network-renderer-access-endpoint-nixos_2": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796242471,
-        "narHash": "sha256-BvHmg5fDMP6jquazbV48IvZbbAMa3h1NOaBWRf0yQZs=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "1807d2dade12096f1bc50d0a81d84290870c8387",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4211,35 +4166,24 @@
     "network-renderer-access-endpoint-nixos_3": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906576,
-        "narHash": "sha256-orclnEuYwI2e/Q9HBsF2aie4A4SUham8FQp7KP05b9Y=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "09c9cfc9dc629aa802d11a8f53e171532c91a921",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4251,27 +4195,24 @@
     "network-renderer-access-endpoint-nixos_4": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod"
+          "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4283,35 +4224,24 @@
     "network-renderer-access-endpoint-nixos_5": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod",
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796242471,
-        "narHash": "sha256-BvHmg5fDMP6jquazbV48IvZbbAMa3h1NOaBWRf0yQZs=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "1807d2dade12096f1bc50d0a81d84290870c8387",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4323,35 +4253,24 @@
     "network-renderer-access-endpoint-nixos_6": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod",
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906576,
-        "narHash": "sha256-orclnEuYwI2e/Q9HBsF2aie4A4SUham8FQp7KP05b9Y=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "09c9cfc9dc629aa802d11a8f53e171532c91a921",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4363,27 +4282,24 @@
     "network-renderer-access-endpoint-nixos_7": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod"
+          "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797174924,
-        "narHash": "sha256-XBO/cEh3R5cIUNTYx0Ls5uflLeSb2HzjeA2/UU5yqus=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "64e3791de9d5bec146141d13ac16b2ea9a735b04",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4395,35 +4311,24 @@
     "network-renderer-access-endpoint-nixos_8": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796242471,
-        "narHash": "sha256-BvHmg5fDMP6jquazbV48IvZbbAMa3h1NOaBWRf0yQZs=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "1807d2dade12096f1bc50d0a81d84290870c8387",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4435,35 +4340,24 @@
     "network-renderer-access-endpoint-nixos_9": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906576,
-        "narHash": "sha256-orclnEuYwI2e/Q9HBsF2aie4A4SUham8FQp7KP05b9Y=",
+        "lastModified": 1797251770,
+        "narHash": "sha256-I8uB4UImd2ZohrdvO3zEhhg9sXmNs6rmhw8VvPrOG1E=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-access-endpoint-nixos",
-        "rev": "09c9cfc9dc629aa802d11a8f53e171532c91a921",
+        "rev": "4675ba8f151575332a3423a91386be11e4f9ef42",
         "type": "github"
       },
       "original": {
@@ -4475,27 +4369,24 @@
     "network-renderer-containerlab-linux-backend": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797180458,
-        "narHash": "sha256-ZGhA1lDi+3ikJ614e0usYDtJ1ENs4BoZHFXIefXC6yg=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "410559895d1fc1febcaedef626f66b99a7966470",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4507,27 +4398,24 @@
     "network-renderer-containerlab-linux-backend_10": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer"
+          "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797190142,
-        "narHash": "sha256-eNbBpgbh21MRxw4A8qqSF4h5oEmwFtKNbyxs/0RzRF4=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "e4b6e32d9ecdb1bea4f0b2737cc6d487330cf2bf",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4539,31 +4427,24 @@
     "network-renderer-containerlab-linux-backend_11": {
       "inputs": {
         "network-control-plane-model": [
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-R4mMItxNXQ4BlUmiCZT7e1pP9l/rLnm6gf5YXv+rd44=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "d1480b1f1bff7748a9400cd6dfe07896fd3fb823",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4575,31 +4456,24 @@
     "network-renderer-containerlab-linux-backend_12": {
       "inputs": {
         "network-control-plane-model": [
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906580,
-        "narHash": "sha256-Kcgck2+4XwRv/zx23PthvpDiAgYxjbV1FNw78Z34cPc=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "a504f3dd4d607cbe2bb93e7c087163db18c4d7d0",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4624,11 +4498,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797190142,
-        "narHash": "sha256-eNbBpgbh21MRxw4A8qqSF4h5oEmwFtKNbyxs/0RzRF4=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "e4b6e32d9ecdb1bea4f0b2737cc6d487330cf2bf",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4640,31 +4514,24 @@
     "network-renderer-containerlab-linux-backend_14": {
       "inputs": {
         "network-control-plane-model": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "nixos-network-compiler-legacy-prod",
           "network-labs"
         ],
         "network-realization-model": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797180458,
-        "narHash": "sha256-ZGhA1lDi+3ikJ614e0usYDtJ1ENs4BoZHFXIefXC6yg=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "410559895d1fc1febcaedef626f66b99a7966470",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4676,31 +4543,24 @@
     "network-renderer-containerlab-linux-backend_15": {
       "inputs": {
         "network-control-plane-model": [
-          "nixos-network-compiler-prod",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "nixos-network-compiler-prod",
           "network-labs"
         ],
         "network-realization-model": [
-          "nixos-network-compiler-prod",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "nixos-network-compiler-prod",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797180458,
-        "narHash": "sha256-ZGhA1lDi+3ikJ614e0usYDtJ1ENs4BoZHFXIefXC6yg=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "410559895d1fc1febcaedef626f66b99a7966470",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4712,35 +4572,24 @@
     "network-renderer-containerlab-linux-backend_2": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-R4mMItxNXQ4BlUmiCZT7e1pP9l/rLnm6gf5YXv+rd44=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "d1480b1f1bff7748a9400cd6dfe07896fd3fb823",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4752,35 +4601,24 @@
     "network-renderer-containerlab-linux-backend_3": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906580,
-        "narHash": "sha256-Kcgck2+4XwRv/zx23PthvpDiAgYxjbV1FNw78Z34cPc=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "a504f3dd4d607cbe2bb93e7c087163db18c4d7d0",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4792,27 +4630,24 @@
     "network-renderer-containerlab-linux-backend_4": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod"
+          "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797190142,
-        "narHash": "sha256-eNbBpgbh21MRxw4A8qqSF4h5oEmwFtKNbyxs/0RzRF4=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "e4b6e32d9ecdb1bea4f0b2737cc6d487330cf2bf",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4824,35 +4659,24 @@
     "network-renderer-containerlab-linux-backend_5": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod",
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-R4mMItxNXQ4BlUmiCZT7e1pP9l/rLnm6gf5YXv+rd44=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "d1480b1f1bff7748a9400cd6dfe07896fd3fb823",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4864,35 +4688,24 @@
     "network-renderer-containerlab-linux-backend_6": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod",
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906580,
-        "narHash": "sha256-Kcgck2+4XwRv/zx23PthvpDiAgYxjbV1FNw78Z34cPc=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "a504f3dd4d607cbe2bb93e7c087163db18c4d7d0",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4904,27 +4717,24 @@
     "network-renderer-containerlab-linux-backend_7": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod"
+          "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797190142,
-        "narHash": "sha256-eNbBpgbh21MRxw4A8qqSF4h5oEmwFtKNbyxs/0RzRF4=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "e4b6e32d9ecdb1bea4f0b2737cc6d487330cf2bf",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4936,35 +4746,24 @@
     "network-renderer-containerlab-linux-backend_8": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796238554,
-        "narHash": "sha256-R4mMItxNXQ4BlUmiCZT7e1pP9l/rLnm6gf5YXv+rd44=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "d1480b1f1bff7748a9400cd6dfe07896fd3fb823",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -4976,35 +4775,24 @@
     "network-renderer-containerlab-linux-backend_9": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
           "network-labs"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795906580,
-        "narHash": "sha256-Kcgck2+4XwRv/zx23PthvpDiAgYxjbV1FNw78Z34cPc=",
+        "lastModified": 1797247720,
+        "narHash": "sha256-RXBSu/ikcyMd18v0gdRU0HH2CXxzsr4/8SBAIuRMzYQ=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-containerlab-linux-backend",
-        "rev": "a504f3dd4d607cbe2bb93e7c087163db18c4d7d0",
+        "rev": "cc1375ff5b7c7658818cfed59e29ea692cd4d243",
         "type": "github"
       },
       "original": {
@@ -6367,22 +6155,22 @@
     "network-renderer-openconfig": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig"
@@ -6404,22 +6192,22 @@
     "network-renderer-openconfig_10": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs-prod-renderer",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_10"
@@ -6441,37 +6229,32 @@
     "network-renderer-openconfig_11": {
       "inputs": {
         "network-control-plane-model": [
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-realization-model",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_11"
       },
       "locked": {
-        "lastModified": 1795974189,
-        "narHash": "sha256-4RC96pqiXqNjIASukaCrH0cB7pZW2CvXo0fSD1KVLic=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "2c3adb96b03ed8b4f5394c1d6631f3dba0928479",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6483,37 +6266,32 @@
     "network-renderer-openconfig_12": {
       "inputs": {
         "network-control-plane-model": [
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-realization-schema",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_12"
       },
       "locked": {
-        "lastModified": 1795906590,
-        "narHash": "sha256-29rr0/Kuaum1vU0kQR3segS7UsIvxsXeLluAXA4hNqY=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "fc4a6cbf5824bc74787752223bf65d843fa54e58",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6525,27 +6303,22 @@
     "network-renderer-openconfig_13": {
       "inputs": {
         "network-control-plane-model": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "nixos-network-compiler-legacy-prod",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_13"
@@ -6567,27 +6340,22 @@
     "network-renderer-openconfig_14": {
       "inputs": {
         "network-control-plane-model": [
-          "nixos-network-compiler-prod",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "nixos-network-compiler-prod",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "nixos-network-compiler-prod",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "nixos-network-compiler-prod",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "nixos-network-compiler-prod",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_14"
@@ -6609,42 +6377,32 @@
     "network-renderer-openconfig_2": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_2"
       },
       "locked": {
-        "lastModified": 1795974189,
-        "narHash": "sha256-4RC96pqiXqNjIASukaCrH0cB7pZW2CvXo0fSD1KVLic=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "2c3adb96b03ed8b4f5394c1d6631f3dba0928479",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6656,42 +6414,32 @@
     "network-renderer-openconfig_3": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_3"
       },
       "locked": {
-        "lastModified": 1795906590,
-        "narHash": "sha256-29rr0/Kuaum1vU0kQR3segS7UsIvxsXeLluAXA4hNqY=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "fc4a6cbf5824bc74787752223bf65d843fa54e58",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6703,22 +6451,22 @@
     "network-renderer-openconfig_4": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-legacy-prod",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-legacy-prod"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs-legacy-prod",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs-legacy-prod",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs-legacy-prod",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_4"
@@ -6741,41 +6489,31 @@
       "inputs": {
         "network-control-plane-model": [
           "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod",
-          "network-realization-model",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
           "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-realization-model"
         ],
         "network-realization-schema": [
           "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "network-realization-schema"
         ],
         "nixpkgs": [
           "network-labs-prod",
-          "network-realization-model",
-          "network-labs",
           "nixpkgs"
         ],
         "openconfig": "openconfig_5"
       },
       "locked": {
-        "lastModified": 1795974189,
-        "narHash": "sha256-4RC96pqiXqNjIASukaCrH0cB7pZW2CvXo0fSD1KVLic=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "2c3adb96b03ed8b4f5394c1d6631f3dba0928479",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6788,41 +6526,31 @@
       "inputs": {
         "network-control-plane-model": [
           "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod",
-          "network-realization-schema",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
           "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-model"
         ],
         "network-realization-schema": [
           "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "network-realization-schema"
         ],
         "nixpkgs": [
           "network-labs-prod",
-          "network-realization-schema",
-          "network-labs",
           "nixpkgs"
         ],
         "openconfig": "openconfig_6"
       },
       "locked": {
-        "lastModified": 1795906590,
-        "narHash": "sha256-29rr0/Kuaum1vU0kQR3segS7UsIvxsXeLluAXA4hNqY=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "fc4a6cbf5824bc74787752223bf65d843fa54e58",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6871,42 +6599,32 @@
     "network-renderer-openconfig_8": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
-          "network-realization-model",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_8"
       },
       "locked": {
-        "lastModified": 1795974189,
-        "narHash": "sha256-4RC96pqiXqNjIASukaCrH0cB7pZW2CvXo0fSD1KVLic=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "2c3adb96b03ed8b4f5394c1d6631f3dba0928479",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -6918,42 +6636,32 @@
     "network-renderer-openconfig_9": {
       "inputs": {
         "network-control-plane-model": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-control-plane-model"
         ],
         "network-labs": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs"
+          "network-labs-prod"
         ],
         "network-realization-model": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-model"
         ],
         "network-realization-schema": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "network-realization-schema"
         ],
         "nixpkgs": [
-          "network-labs-prod-renderer",
-          "network-realization-schema",
-          "network-labs",
+          "network-labs-prod",
           "nixpkgs"
         ],
         "openconfig": "openconfig_9"
       },
       "locked": {
-        "lastModified": 1795906590,
-        "narHash": "sha256-29rr0/Kuaum1vU0kQR3segS7UsIvxsXeLluAXA4hNqY=",
+        "lastModified": 1797028992,
+        "narHash": "sha256-tLT9ePFuquOioy9NbnsUtfmOPlM6jTtijGtG/mwLMLA=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-openconfig",
-        "rev": "fc4a6cbf5824bc74787752223bf65d843fa54e58",
+        "rev": "8cac9410656e217d1ba7459a7fd2df079ec50752",
         "type": "github"
       },
       "original": {
@@ -8771,11 +8479,11 @@
     "openconfig_12": {
       "flake": false,
       "locked": {
-        "lastModified": 1795864642,
-        "narHash": "sha256-uyLsYLe3lNkSTJmPUbv7hxBNQPKevcFvILC6g/v7/wc=",
+        "lastModified": 1795880768,
+        "narHash": "sha256-ciTUij1qsHheUgh89IX7GFi4iwBKSe56VVj8fRsj5Yc=",
         "owner": "openconfig",
         "repo": "public",
-        "rev": "6d09c964ee49383e812370a2b0db9218b9745472",
+        "rev": "9e074506c24efeffd1af544f3783f9bd1a803e3a",
         "type": "github"
       },
       "original": {
@@ -8835,11 +8543,11 @@
     "openconfig_3": {
       "flake": false,
       "locked": {
-        "lastModified": 1795864642,
-        "narHash": "sha256-uyLsYLe3lNkSTJmPUbv7hxBNQPKevcFvILC6g/v7/wc=",
+        "lastModified": 1795880768,
+        "narHash": "sha256-ciTUij1qsHheUgh89IX7GFi4iwBKSe56VVj8fRsj5Yc=",
         "owner": "openconfig",
         "repo": "public",
-        "rev": "6d09c964ee49383e812370a2b0db9218b9745472",
+        "rev": "9e074506c24efeffd1af544f3783f9bd1a803e3a",
         "type": "github"
       },
       "original": {
@@ -8883,11 +8591,11 @@
     "openconfig_6": {
       "flake": false,
       "locked": {
-        "lastModified": 1795864642,
-        "narHash": "sha256-uyLsYLe3lNkSTJmPUbv7hxBNQPKevcFvILC6g/v7/wc=",
+        "lastModified": 1795880768,
+        "narHash": "sha256-ciTUij1qsHheUgh89IX7GFi4iwBKSe56VVj8fRsj5Yc=",
         "owner": "openconfig",
         "repo": "public",
-        "rev": "6d09c964ee49383e812370a2b0db9218b9745472",
+        "rev": "9e074506c24efeffd1af544f3783f9bd1a803e3a",
         "type": "github"
       },
       "original": {
@@ -8931,11 +8639,11 @@
     "openconfig_9": {
       "flake": false,
       "locked": {
-        "lastModified": 1795864642,
-        "narHash": "sha256-uyLsYLe3lNkSTJmPUbv7hxBNQPKevcFvILC6g/v7/wc=",
+        "lastModified": 1795880768,
+        "narHash": "sha256-ciTUij1qsHheUgh89IX7GFi4iwBKSe56VVj8fRsj5Yc=",
         "owner": "openconfig",
         "repo": "public",
-        "rev": "6d09c964ee49383e812370a2b0db9218b9745472",
+        "rev": "9e074506c24efeffd1af544f3783f9bd1a803e3a",
         "type": "github"
       },
       "original": {
@@ -8947,11 +8655,11 @@
     "pin-refresh-source": {
       "flake": false,
       "locked": {
-        "lastModified": 1797199390,
-        "narHash": "sha256-CiSZqdMpj/jYCve+Go9dc+uPVLqMMhSGKooN6IkJITs=",
+        "lastModified": 1797229045,
+        "narHash": "sha256-1yx5AI8vk8d5YpI3ebNCeBqsrgMWRv5FglGUShG9NNI=",
         "owner": "esp0xdeadbeef",
         "repo": "nixos",
-        "rev": "eedf57213041d420804f45c14a965906de1a881a",
+        "rev": "322eef5305457029244d9f9404a6ade91089a9b6",
         "type": "github"
       },
       "original": {
