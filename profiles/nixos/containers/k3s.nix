@@ -17,6 +17,20 @@
 }:
 let
   cfg = config.local.k3s;
+
+  # containerd's image/snapshot store is reproducible, so it lives on the local
+  # /persist-state btrfs disk where overlayfs works and snapshots are cheap.
+  # The rest of /var/lib/rancher (server DB, local-path volumes) stays on the
+  # backed-up virtiofs /persist share.
+  containerdStateDir = "/persist-state/k3s/containerd";
+  containerdMountPoint = "/var/lib/rancher/k3s/agent/containerd";
+  prepareContainerdState = ''
+    set -euo pipefail
+    install -d -m 0700 ${containerdStateDir} ${containerdMountPoint}
+    if ! ${pkgs.util-linux}/bin/mountpoint -q ${containerdMountPoint}; then
+      ${pkgs.util-linux}/bin/mount --bind ${containerdStateDir} ${containerdMountPoint}
+    fi
+  '';
 in
 {
   imports = [ ./authentik.nix ];
@@ -108,7 +122,16 @@ in
 
     systemd.tmpfiles.rules = [
       "d /persist/var/lib/rancher 0700 root root -"
+      "d /persist-state/k3s/containerd 0700 root root -"
     ];
+
+    # Mount the local containerd store before k3s starts. Doing it in the
+    # service's preStart keeps the ordering after /persist, /persist-state and
+    # the tmpfiles directories without a second fragile nested mount unit.
+    systemd.services.k3s = {
+      unitConfig.RequiresMountsFor = "/persist-state";
+      preStart = prepareContainerdState;
+    };
 
     # A plain fileSystems bind entry never made it into the image's fstab, so
     # declare the mount unit directly and order it before anything k3s does.
@@ -161,13 +184,9 @@ in
       {
         enable = true;
         inherit (cfg) role;
-        # The VM's persisted /persist is virtiofs, so the container store uses
-        # containerd's native snapshotter, which copies an image snapshot per
-        # container instead of a cheap overlay mount. Large images (Authentik
-        # is ~400 MiB) can take minutes to create on a busy share; the kubelet
-        # default 2-minute runtime request timeout then cancels CreateContainer
-        # while containerd keeps the name reservation, wedging every retry.
-        # Give creation enough time to finish instead of leaking reservations.
+        # Keep image/container setup headroom for large first-time pulls and
+        # unpacks on the external links; cancelling CreateContainer leaves
+        # containerd name reservations behind and wedges the retries.
         extraKubeletConfig = {
           runtimeRequestTimeout = "10m";
         };
@@ -176,9 +195,6 @@ in
           # /var/lib/rancher would be empty each boot and the node would come up
           # as a brand-new cluster: no nodes, no ingresses, nothing. Keep the
           # control-plane state on the persistent disk instead.
-          # /persist cannot host overlayfs, so containerd needs the native
-          # snapshotter once its root lives there (see the bind mount below).
-          "--snapshotter=native"
           # servicelb off: no LoadBalancer is used, the ingress binds 80/443
           # itself. traefik off: k3s's addon is a one-shot Helm job whose
           # manifest is re-applied on every start, which resets the Service and
