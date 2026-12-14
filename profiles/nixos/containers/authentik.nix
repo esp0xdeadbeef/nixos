@@ -420,7 +420,7 @@ in
       wants = [ "sops-install-secrets.service" ];
       after = [ "sops-install-secrets.service" ];
       serviceConfig.Type = "oneshot";
-      serviceConfig.ExecStart = "${render} /bin/render-authentik-manifests";
+      serviceConfig.ExecStart = lib.getExe render;
     };
   };
 }
