@@ -144,19 +144,24 @@ Measured 2026-12-14, with the delegation and DNSSEC still at the registrar:
 - email test, 100% for all three, all five categories passed: IPv6, DNSSEC,
   DMARC/DKIM/SPF, STARTTLS+DANE, RPKI.
 
-Twelve rows per zone, of which eleven are the minimum for both tests:
+Eleven rows per zone; nothing else in the zone:
 
 | owner | type | value |
 | --- | --- | --- |
 | `@` | `A`, `AAAA` | the edge's addresses |
 | `@` | `NS` ×3 | the registrar's own nameservers |
 | `*` | `CNAME` | `@` |
-| `@` | `MX` | `10 mail.<zone>.` |
-| `mail` | `A`, `AAAA` | the edge's addresses (an MX target must not be a CNAME) |
+| `@` | `MX` | `10 @` (the apex is the target, so no `mail` host is needed) |
 | `@` | `TXT` | `v=spf1 mx -all` |
 | `_dmarc` | `TXT` | `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s` |
 | `mail._domainkey` | `TXT` | the DKIM public key |
-| `_25._tcp.mail` | `TLSA` | `3 1 1 <SPKI of the leaf the mail host serves on port 25>` |
+| `_25._tcp.@` | `TLSA` | `3 1 1 <SPKI of the leaf the mail host serves on port 25>` |
+
+Two rows earlier versions carried were removed after testing showed the score does
+not need them: a `mail` host with its own `A`/`AAAA` (the apex MX target already
+has both, and a `mail.<zone>` target would inherit the wildcard CNAME, which
+resolvers refuse for MX) and `CAA` ("CAA for mail server" is a recommendation, not
+a scored item).
 
 Two things this depended on, both outside the zone data:
 

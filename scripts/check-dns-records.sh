@@ -3,7 +3,7 @@
 #
 # The registrar is the authoritative server *and* the DNSSEC signer for these
 # domains, so the zone it serves is what the internet sees; this script is the
-# check that it still holds the twelve rows the tests need, on every nameserver
+# check that it still holds the eleven rows the tests need, on every nameserver
 # the delegation names (that provider updates its nodes minutes apart, so "one
 # node shows it" is not convergence).
 #
@@ -115,4 +115,4 @@ if ((fail)); then
   echo "FAIL: the zone shape does not match the 100% configuration" >&2
   exit 1
 fi
-echo "OK: every zone holds the twelve-row shape on every nameserver"
+echo "OK: every zone holds the eleven-row shape on every nameserver"
