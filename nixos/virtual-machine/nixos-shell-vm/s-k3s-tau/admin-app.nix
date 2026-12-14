@@ -190,12 +190,16 @@ in
     };
 
     nodeName = lib.mkOption {
-      type = lib.types.str;
-      default = "s-k3s-tau";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
       description = ''
-        Node pinned to the workload. The image is imported into the control
-        plane node's containerd only, so scheduling elsewhere would leave the
-        pod pulling a tag no registry has.
+        Node the workload is pinned to, as a `kubernetes.io/hostname` selector.
+
+        Only an *imported* image needs this: `services.k3s.images` puts it in
+        one node's containerd, so anywhere else the pod would pull a tag no
+        registry has. A pulled image needs no pin, and without one the pod runs
+        on whichever cluster node is available -- there is no second pin to
+        maintain and no reason to prefer the control plane.
       '';
     };
   };
@@ -205,6 +209,13 @@ in
       {
         assertion = !(cfg.placeholder && cfg.imagePackage != null);
         message = "local.adminApp: a real imagePackage cannot be served with placeholder = true";
+      }
+      {
+        # An imported image exists in exactly one node's containerd, so an
+        # unpinned pod can land where the image is not and fail to pull a tag
+        # that no registry carries.
+        assertion = cfg.imagePackage == null || cfg.nodeName != null;
+        message = "local.adminApp: importing imagePackage needs nodeName (the node that imports it)";
       }
     ];
 
@@ -233,7 +244,11 @@ in
             template = {
               metadata.labels.app = name;
               spec = {
-                nodeSelector."kubernetes.io/hostname" = cfg.nodeName;
+                # Only when an image is imported: a pulled image schedules
+                # anywhere, and this cluster has two nodes for a reason.
+                nodeSelector = lib.optionalAttrs (cfg.nodeName != null) {
+                  "kubernetes.io/hostname" = cfg.nodeName;
+                };
                 containers = [
                   {
                     inherit name;

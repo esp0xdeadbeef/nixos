@@ -84,9 +84,11 @@ first `nixos-rebuild`. Deliver the image one of these two ways instead:
 Until one of those is done the deployment serves a placeholder from
 `nginx:alpine`, so the routing, Service and probes stay verifiable end to end.
 
-The workload is pinned to this node: an imported image exists only in this
-node's containerd, and the reason for the pin must be revisited if the image is
-pulled from a registry instead.
+Nothing is pinned by default: a pulled image schedules on either cluster node,
+and the placeholder is an ordinary public image so it does too. The pin exists
+only for the import route (`nodeName`), because `services.k3s.images` puts the
+image in one node's containerd and nowhere else -- `imagePackage` without
+`nodeName` is refused rather than left to fail as an image pull.
 
 ### Checking it
 
