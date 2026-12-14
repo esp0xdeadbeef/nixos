@@ -67,15 +67,26 @@ each apex *and* its wildcard, and its catch-all vhost forwards an unknown
 
 ### What serves it
 
-The image comes from the `autonomous-pentesting-service` flake:
-`packages.<system>.admin-image`. When that output exists it is imported into
-this node's containerd on activation (`services.k3s.images`) and the workload
-switches from the placeholder to it with no edit here. Until then the
-deployment serves a placeholder page from `nginx:alpine` so the routing,
-Service, and probes stay verifiable end to end.
+The image is supplied by `local.adminApp`, not by a flake input. The
+application repository is private, and `profiles/nixos/nix/flake-inputs.nix`
+puts every input into `nix.registry` and `nix.nixPath` on every host, so a
+private input makes each host's evaluation fetch it anonymously and fail on the
+first `nixos-rebuild`. Deliver the image one of these two ways instead:
 
-The workload is pinned to this node, because a Nix-built image is imported
-here and no registry carries its tag.
+- **pull by digest** — publish it to a registry, set `local.adminApp.image` to
+  `registry/name@sha256:...` and provide a pull secret; leave `imagePackage`
+  null. Preferred: nothing about a host's evaluation depends on having
+  credentials.
+- **import a Nix-built image** — set `imagePackage` (imported into this node's
+  containerd via `services.k3s.images`) plus `imageName`/`imageTag`, because a
+  derivation's output path does not reveal its image reference.
+
+Until one of those is done the deployment serves a placeholder from
+`nginx:alpine`, so the routing, Service and probes stay verifiable end to end.
+
+The workload is pinned to this node: an imported image exists only in this
+node's containerd, and the reason for the pin must be revisited if the image is
+pulled from a registry instead.
 
 ### Checking it
 

@@ -1,25 +1,5 @@
 {
   "nodes": {
-    "autonomous-pentesting-service": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797211405,
-        "narHash": "sha256-gxAQY9vlC+FBMQ5Y4fTJ8dD72TjJJsEbKE3HbZBhFmY=",
-        "owner": "esp0xdeadbeef",
-        "repo": "autonomous-pentesting-service",
-        "rev": "986cab59439e151060ed227ccb9cf6971d3ae624",
-        "type": "github"
-      },
-      "original": {
-        "owner": "esp0xdeadbeef",
-        "repo": "autonomous-pentesting-service",
-        "type": "github"
-      }
-    },
     "blobs": {
       "flake": false,
       "locked": {
@@ -9004,7 +8984,6 @@
     },
     "root": {
       "inputs": {
-        "autonomous-pentesting-service": "autonomous-pentesting-service",
         "cheat-sheets": "cheat-sheets",
         "disko": "disko",
         "home-manager": "home-manager",

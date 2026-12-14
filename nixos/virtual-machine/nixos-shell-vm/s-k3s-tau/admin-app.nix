@@ -22,8 +22,15 @@
 # Hostnames are data (`web_domains` in SOPS), never literals here, so the
 # Ingress is rendered at activation into k3s's auto-deploy directory -- the
 # same mechanism the public site uses.
+#
+# The image is supplied by an option and not by a flake input on purpose. The
+# application repository is private, and `profiles/nixos/nix/flake-inputs.nix`
+# puts *every* input into `nix.registry` and `nix.nixPath` on *every* host, so
+# declaring a private input made each host's evaluation fetch it anonymously
+# and fail (`HTTP error 404`) on the first `nixos-rebuild`. Adding the input is
+# not the way to deliver this: publish the image to a registry and pin it by
+# digest, or set `image`/`imagePackage` on the host that builds it.
 { config
-, inputs
 , lib
 , pkgs
 , ...
@@ -34,10 +41,9 @@ let
   namespace = "admin";
   name = "admin-app";
 
-  # What the workload serves. The application image comes from the
-  # `autonomous-pentesting-service` flake as soon as it publishes
-  # `packages.<system>.admin-image`; until then the placeholder is served, and
-  # nothing here has to be edited to switch over.
+  # What the workload serves. With no image supplied this is the placeholder,
+  # which keeps the routing, Service and probes verifiable end to end without
+  # pretending an application exists.
   imageRef =
     if cfg.image != null then
       cfg.image
@@ -66,14 +72,7 @@ let
         <title>admin</title>
         <body style="font:20px system-ui;margin:40px">
         <h1>admin</h1>
-        <p>The admin and client areas are wired to this service, but no
-        application image exists yet, so a placeholder is served.</p>
-        <p>The image is taken automatically from
-        <code>autonomous-pentesting-service</code> as soon as that flake
-        publishes <code>packages.&lt;system&gt;.admin-image</code>. Nothing is
-        created here for a client until the application exists.</p>
-        <p>Requirements baseline: autonomous-pentesting-service,
-        <code>GAMP/URS</code>.</p>
+        <p>This hostname is reserved. There is no application here yet.</p>
         </body>
       '';
       "default.conf" = ''
@@ -144,10 +143,9 @@ in
       type = lib.types.str;
       default = "admin-app";
       description = ''
-        Repository name the application image is built with. It must match what
-        the `autonomous-pentesting-service` flake names its `admin-image`
-        derivation, because a derivation's output path does not reveal its
-        image reference.
+        Repository name the application image is built with. A derivation's
+        output path does not reveal its image reference, so this has to be
+        stated next to `imagePackage`.
       '';
     };
 
@@ -159,16 +157,12 @@ in
 
     imagePackage = lib.mkOption {
       type = lib.types.nullOr lib.types.package;
-      default = lib.attrByPath
-        [ "packages" pkgs.stdenv.hostPlatform.system "admin-image" ]
-        null
-        inputs.autonomous-pentesting-service;
-      defaultText = lib.literalExpression ''
-        inputs.autonomous-pentesting-service.packages.''${system}.admin-image
-      '';
+      default = null;
       description = ''
-        Nix-built containerd image, imported into the cluster on activation so
-        the pod resolves a tag no registry has.
+        Nix-built containerd image to import on activation, for an image that is
+        not in a registry. Leave it null when the image is pulled by reference
+        instead; importing and pulling the same workload is not a supported
+        combination.
       '';
     };
 
