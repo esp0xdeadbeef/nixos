@@ -530,4 +530,38 @@ in
     };
   };
 
+  # Weekly spec refresh and full GAMP validation. The updater updates
+  # network-codex-agent/GAMP and ~/github/GAMP-for-agents, rebuilds the
+  # content-addressed prelude, and validates every GAMP trace/test/SMS/SMT row.
+  systemd.services.router-spec-update = {
+    description = "Weekly GAMP spec update and full validation";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "6h";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-spec-update.sh";
+    };
+  };
+
+  systemd.timers.router-spec-update = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "Sun *-*-* 03:30:00";
+      Persistent = true;
+      RandomizedDelaySec = "15m";
+    };
+  };
+
 }
