@@ -141,7 +141,11 @@ The admin area serves both surfaces of the autonomous-pentesting service:
 | `<client-id>.<domain>` | one client's own area |
 
 Both point at one Service, because one application serves both; what separates
-them is the `Host` the edge forwards. Client identifiers are created after this
+them is the `Host` the edge forwards. Each environment is visibly labelled:
+Authentik's brand custom CSS renders an `Environment: <env> - <domain>` banner
+without changing the domain-scoped brand title used in TOTP labels; the admin
+and client portal pages render `Environment: <env>`; and admin-app responses
+carry `X-Autopersist-Environment: <env>`. Client identifiers are created after this
 is deployed, so the Ingress rule is a one-label wildcard (`*.<domain>`), which
 Traefik's Ingress provider turns into a `HostRegexp`. Two consequences:
 
