@@ -126,6 +126,7 @@ let
       pkgs.k3s
       pkgs.nix
       pkgs.openssh
+      pkgs.systemd
     ];
     text = ''
             set -euo pipefail
@@ -346,6 +347,7 @@ in
       pkgs.python3
       pkgs.openssh
       pkgs.nixos-anywhere
+      pkgs.nixos-rebuild
       pkgs.nix
       pkgs.hcloud
       pkgs.gitMinimal
