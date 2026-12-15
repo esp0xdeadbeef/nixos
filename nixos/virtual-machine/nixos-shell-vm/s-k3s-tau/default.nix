@@ -36,7 +36,6 @@
     profiles.nixos.containers.k3s
     ./web.nix
     ./autopersist.nix
-    ./longhorn.nix
     ./acme-dns.nix
     ./pages.nix
     ./mail.nix
