@@ -99,6 +99,53 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    # Longhorn v1 data engine needs the host iSCSI initiator and a writable
+    # ext4/XFS filesystem backing its replica store. The k3s VM's root is an
+    # overlay and /persist-state is btrfs, so carve a small ext4 image there
+    # and mount it at Longhorn's default data path before k3s starts.
+    boot.kernelModules = [ "iscsi_tcp" "dm_mod" "ext4" "xfs" ];
+    services.openiscsi = {
+      enable = true;
+      name = "iqn.2026-12.nl.autopersist:${config.networking.hostName}";
+    };
+    environment.systemPackages = [
+      pkgs.openiscsi
+      pkgs.util-linux
+      pkgs.e2fsprogs
+      pkgs.xfsprogs
+      pkgs.nfs-utils
+    ];
+    systemd.services.longhorn-data = {
+      description = "Prepare the local Longhorn replica filesystem";
+      wantedBy = [ "k3s.service" ];
+      before = [ "k3s.service" ];
+      unitConfig.RequiresMountsFor = "/persist-state";
+      path = [
+        pkgs.coreutils
+        pkgs.util-linux
+        pkgs.e2fsprogs
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        set -euo pipefail
+        img=/persist-state/longhorn.img
+        mnt=/var/lib/longhorn
+        if [ ! -f "$img" ]; then
+          truncate -s 8G "$img"
+          mkfs.ext4 -F -L longhorn "$img"
+        fi
+        mkdir -p "$mnt"
+        if ! mountpoint -q "$mnt"; then
+          mount -o loop "$img" "$mnt"
+        fi
+        mount --make-shared "$mnt"
+        mount --make-shared /dev 2>/dev/null || true
+      '';
+    };
+
     # containerd refuses to create a pod sandbox without /etc/hosts ("failed to
     # generate sandbox hosts file"), and this guest profile does not get one:
     # every pod, including the ingress, then sits in ContainerCreating forever.
