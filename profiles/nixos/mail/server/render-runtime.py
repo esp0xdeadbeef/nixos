@@ -146,6 +146,11 @@ def main() -> None:
     parser.add_argument("--tls-fullchain", required=True)
     parser.add_argument("--tls-key", required=True)
     parser.add_argument("--shared-sender-login-map", required=True)
+    parser.add_argument(
+        "--skip-public-bind",
+        action="store_true",
+        help="Do not bind outbound SMTP to PUBLIC_IPV4/WEB_IPV6 (overlay relay).",
+    )
     args = parser.parse_args()
 
     if not os.path.isfile(args.mail_env):
@@ -155,8 +160,9 @@ def main() -> None:
     source_env(args.network_env)
 
     require_env("MAIL_FQDN")
-    require_env("PUBLIC_IPV4")
-    require_env("WEB_IPV6")
+    if not args.skip_public_bind:
+        require_env("PUBLIC_IPV4")
+        require_env("WEB_IPV6")
 
     postfix_dir = Path(args.postfix_dir)
     dovecot_dir = Path(args.dovecot_dir)
@@ -438,17 +444,24 @@ def main() -> None:
         main_cf.unlink()
         main_cf.write_bytes(content)
 
-    subprocess.run(
+    postconf_args = [
+        "postconf",
+        "-c",
+        "/var/lib/postfix/conf",
+        "-e",
+        f"myhostname = {canonical_mail_host}",
+        f"mydomain = {canonical_domain}",
+        f"myorigin = {canonical_domain}",
+    ]
+    if not args.skip_public_bind:
+        postconf_args.extend(
+            [
+                f"smtp_bind_address = {os.environ['PUBLIC_IPV4']}",
+                f"smtp_bind_address6 = {os.environ['WEB_IPV6']}",
+            ]
+        )
+    postconf_args.extend(
         [
-            "postconf",
-            "-c",
-            "/var/lib/postfix/conf",
-            "-e",
-            f"myhostname = {canonical_mail_host}",
-            f"mydomain = {canonical_domain}",
-            f"myorigin = {canonical_domain}",
-            f"smtp_bind_address = {os.environ['PUBLIC_IPV4']}",
-            f"smtp_bind_address6 = {os.environ['WEB_IPV6']}",
             f"smtp_helo_name = {canonical_mail_host}",
             f"smtpd_banner = {canonical_mail_host} ESMTP",
             f"virtual_mailbox_domains = hash:{vdomains}",
@@ -459,9 +472,9 @@ def main() -> None:
             "smtpd_sender_restrictions = permit_mynetworks, "
             f"permit_sasl_authenticated, check_sender_access hash:{local_sender_reject}",
             f"smtpd_tls_chain_files = {args.tls_key} {args.tls_fullchain}",
-        ],
-        check=True,
+        ]
     )
+    subprocess.run(postconf_args, check=True)
 
     subprocess.run(["postfix", "-c", "/var/lib/postfix/conf", "check"], check=True)
 

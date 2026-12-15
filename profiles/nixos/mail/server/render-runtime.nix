@@ -7,6 +7,7 @@
 , mailTlsFullchainPath
 , mailTlsKeyPath
 , networkAddressEnvPath
+, outboundPublicBind ? true
 , pkgs
 , postfixRuntimeDir
 , sharedSenderLoginMap
@@ -36,6 +37,7 @@ pkgs.writeShellApplication {
       --dovecot-dir ${lib.escapeShellArg dovecotRuntimeDir} \
       --tls-fullchain ${lib.escapeShellArg mailTlsFullchainPath} \
       --tls-key ${lib.escapeShellArg mailTlsKeyPath} \
-      --shared-sender-login-map ${lib.escapeShellArg sharedSenderLoginMap}
+      --shared-sender-login-map ${lib.escapeShellArg sharedSenderLoginMap} \
+      ${lib.optionalString (!outboundPublicBind) "--skip-public-bind"}
   '';
 }

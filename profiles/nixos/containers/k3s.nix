@@ -375,16 +375,16 @@ in
           # underlay to the mesh so cross-node pod traffic stays on one common
           # routed interface (and inherits the mesh MTU).
           "--flannel-iface=nebula.mesh"
-          # servicelb off: no LoadBalancer is used, the ingress binds 80/443
-          # itself. traefik off: k3s's addon is a one-shot Helm job whose
-          # manifest is re-applied on every start, which resets the Service and
-          # any hostPort/hostNetwork settings -- the ingress then silently
+          # ServiceLB stays enabled so the mail LoadBalancer Service can use
+          # k3s's built-in load balancer (Klipper) on the ingress node pool.
+          # traefik off: k3s's addon is a one-shot Helm job whose manifest is
+          # re-applied on every start, which resets the Service and any
+          # hostPort/hostNetwork settings -- the ingress then silently
           # disappears and the edge times out. Traefik is declared in
           # s-k3s-tau/ingress.nix instead.
           # server-only flags: an agent rejects them ("flag provided but not
           # defined: -disable") and fails to start.
         ] ++ lib.optionals (cfg.role == "server") [
-          "--disable=servicelb"
           "--disable=traefik"
           "--disable=coredns"
           "--disable=local-storage"
@@ -416,8 +416,8 @@ in
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is
         # being retired by the Kubernetes project, so this deliberately does not
-        # declare it. servicelb stays disabled: Traefik is a DaemonSet with
-        # hostPort 80/443, which is what the public L4 forwarder dials.
+        # declare it. ServiceLB stays enabled and is restricted to the ingress
+        # node pool via the documented svccontroller.k3s.cattle.io/enablelb label.
       }
       // lib.optionalAttrs (cfg.role == "server") {
         tokenFile = config.sops.secrets."k3s-cluster-token".path;

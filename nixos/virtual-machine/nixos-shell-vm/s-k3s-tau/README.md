@@ -65,9 +65,11 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
   `cryptsetup`, `mount`, `umount`, …) are linked into `/usr/bin` and `/usr/sbin`
   by tmpfiles because nsenter invokes them by bare name.
 - All service PersistentVolumeClaims use `longhorn`: `admin-app-data`,
-  `authentik-data`, `authentik-backup`, and `data-authentik-postgresql-0`.
-  Workloads have no fixed node selector; app pods carry 30-second
-  not-ready/unreachable tolerations so a lost VM is rescheduled to the survivor.
+  `authentik-data`, `authentik-backup`, `data-authentik-postgresql-0`, and the
+  mail workload's `mail-data` (1 GiB, mounted at `/var/vmail`,
+  `/var/lib/postfix`, `/var/lib/dovecot` and `/var/lib/mail`). Workloads have no
+  fixed node selector; app and mail pods carry 30-second not-ready/unreachable
+  tolerations so a lost VM is rescheduled to the survivor.
   Authentik `server`, `worker`, and PostgreSQL are co-located by required pod
   affinity because the shared media PVC is ReadWriteOnce.
 - The service runs three isolated environments in the cluster: `prod`
@@ -90,6 +92,15 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
   by the `longhorn-global-manager-ha` DaemonSet (one pod per node) so the
   cluster-wide pod/deletion controller always has a warm standby; each CSI
   controller Deployment runs two replicas with hard anti-affinity (one per VM).
+- Mail is a k3s Deployment on the shared `mail-data` Longhorn PVC. Both servers
+  import the same content-addressed mail image at boot (linked into
+  `/var/lib/rancher/k3s/agent/images` after the persisted bind mount) and
+  render the same `mail` namespace manifests. ServiceLB, restricted to the
+  `s-delta` ingress node with the documented `enablelb=true` label, exposes the
+  mail Service as a LoadBalancer on raw IPv4 ports 25/587/143; `s-delta` nginx
+  terminates TLS for 465/993 and carries the IPv6 listeners into the local
+  ServiceLB ports. A stopped node's mail pod is rescheduled to the surviving
+  server with its PVC and maildirs intact.
 
 ## The admin area, the per-client areas, and Authentik
 

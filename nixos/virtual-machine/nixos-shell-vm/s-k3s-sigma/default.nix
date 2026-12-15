@@ -59,6 +59,9 @@ in
     # Keep the Traefik DaemonSet manifests owned by both servers rather than
     # only the tau host image, so a sigma-only restart still reconciles them.
     ../s-k3s-tau/ingress.nix
+    # Mail workload manifests + SOPS secret declarations are shared with tau so
+    # either server can run the pod after failover.
+    ../s-k3s-tau/mail.nix
     # The agent reaches the control plane over the mesh, so the mesh profile has
     # to be imported here as well -- without it there is no nebula unit, no mesh
     # address and k3s can never connect.

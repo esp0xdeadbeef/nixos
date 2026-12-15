@@ -64,6 +64,14 @@ certificate.
   the public static site is shared across all `web_domains`.
 - The service PVCs in every environment (`admin-app-data`, `authentik-data`,
   `authentik-backup`, `data-authentik-postgresql-0`) are Longhorn volumes.
+- Mail runs as a single-replica k3s Deployment (`mail` namespace) on one
+  `mail-data` Longhorn PVC (1 GiB, mounted at `/var/vmail`, `/var/lib/postfix`,
+  `/var/lib/dovecot` and `/var/lib/mail`). The image is built from the same
+  NixOS mail module as the old host service; its tag is content-addressed and
+  the image is linked into `/var/lib/rancher/k3s/agent/images` after the
+  persisted bind mount so both servers import the identical image at boot.
+  Mail pods tolerate not-ready/unreachable for 30s and use Recreate strategy so
+  the ReadWriteOnce volume moves to the surviving server on node loss.
 - Each environment deploys from its own branch of the service repository:
   `prod` -> `prod`, `staging` -> `staging`, `testing` -> `main`. The sync
   checks out each branch under `/persist/srv/autopersist/checkouts/<env>` and
@@ -96,11 +104,24 @@ certificate.
   (hostPort 80/443). `s-delta` runs a separate `traefik-ingress` DaemonSet,
   pinned to the `ingress-node=true` label and tolerating the ingress taint,
   listening on 8080/8443. `s-delta`'s nginx remains the public TLS/ACME/cache
-  and mail stream edge and proxies HTTP only to the local ingress at
+  edge for HTTP and proxies HTTP only to the local ingress at
   `127.0.0.1:8080`; `/healthz` is proxied to the real backend instead of being
   answered locally by nginx. When `s-k3s-tau` is down, `s-k3s-sigma` keeps the
   control plane and reschedules pods to itself; public requests fail fast while
   endpoints move and recover without the edge dialling a dead node.
+- ServiceLB is enabled on both servers. The mail `Service` is a real
+  `LoadBalancer` whose ServiceLB DaemonSet is allow-listed to `s-delta` through
+  the documented `svccontroller.k3s.cattle.io/enablelb=true` node label, with
+  the ingress taint tolerated via
+  `svccontroller.k3s.cattle.io/tolerations`. ServiceLB therefore owns raw IPv4
+  ports 25/587/143 on `s-delta` and follows the mail pod's endpoints when it
+  moves between `s-k3s-tau` and `s-k3s-sigma`. nginx keeps only TLS termination
+  for 465/993 (serving the public ACME certificate) and the IPv6 listeners for
+  25/587/143; both dial `127.0.0.1` into the local ServiceLB host ports, so
+  failover is still the Kubernetes Service, never a hardcoded node IP.
+  Verified by stopping `s-k3s-sigma` while the mail pod was on it: the pod was
+  evicted and rescheduled to `s-k3s-tau`, the Longhorn volume attached there,
+  and IMAP/SMTP auth through the edge recovered.
 
 ## Checking it
 

@@ -132,30 +132,21 @@ step needs no console at all.
    list is a SOPS value (`domain-onboarding.md`), never a `.nix` literal -- and
    the pre-push privacy scan enforces that.
 
-## Mail: MX must not point here
+## Mail: public mail edge for the k3s workload
 
-This host runs no MTA. Its public address is the ingress for HTTP(S) only, so an
-`MX` that names the bare host (and therefore follows the `A` record to this box)
-delivers mail to a port nobody listens on: measured `:25 :465 :587 :993` all
-closed here, `postfix`/`dovecot` inactive.
+This host still runs no MTA itself, but it is the public edge for mail that
+runs as a k3s Deployment on the control-plane VMs. The node carries
+`svccontroller.k3s.cattle.io/enablelb=true`, so the k3s ServiceLB allow-list
+puts the `svclb-mail-*` pod only on this node. Its host ports own raw IPv4
+:25, :587 and :143 and forward through the `mail/mail` LoadBalancer Service to
+whichever control-plane node currently hosts the mail pod.
 
-The mail itself still exists on the mail host, which does answer on `:25` — that
-was verified from three vantage points in the fleet (`s-tau`, `s-sigma`, and this
-VPS). An earlier "port 25 closed" reading was the *client's* ISP blocking
-outbound 25, not the server.
-
-Fixed at the registrar's DNS panel (three records, done):
-
-1. delete the `mail` CNAME that points at the zone apex,
-2. add `mail A <mail host's public address>`,
-3. `MX 10 mail.<domain>` (SPF is `v=spf1 mx -all`, so it follows the new MX).
-
-Verified afterwards: `MX 10 mail.<domain>` and `mail.<domain> A <mail host>` resolve
-from 1.1.1.1 and from the authoritative nameservers, and an SMTP probe to
-`mail.<domain>:25` completes `220` / `250 2.1.0 Ok` (MAIL) / `250 2.1.5 Ok` (RCPT).
-
-The VPS still runs no MTA: forwarding 25/465/587/993 from here only becomes
-useful when mail itself runs in the cluster.
+nginx is no longer the mail upstream list. It only terminates public TLS for
+:465/:993 with the ACME certificate and owns the IPv6 listeners for
+:25/:587/:143; both forward to the local ServiceLB host ports on `127.0.0.1`,
+so failover is Kubernetes endpoint movement rather than a hardcoded backend
+node. The mail state lives on the `mail-data` Longhorn PVC and is rescheduled
+with the pod; this VPS holds no mail data.
 
 ## Wildcard subdomains
 

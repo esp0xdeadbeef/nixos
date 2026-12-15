@@ -1,185 +1,513 @@
-# Mail for the cluster node, configured exactly like the mail host.
+# Mail as a first-class k3s workload.
 #
-# The hand-written postfix/dovecot block that used to live here proved the
-# transport end to end but served a single SOPS password. The real stack is the
-# pair of profiles s-gamma uses: `mail.server` (postfix + dovecot + virtual
-# accounts + shared namespaces) and `mail.mailbox-sets`, which is what turns the
-# SOPS mailbox YAML into actual accounts.
-{ config, lib, pkgs, profiles, relativeRepo, ... }:
+# The workload runs as a single-replica Deployment with its maildirs, Postfix
+# queue and Dovecot ACL database on one Longhorn PVC. A K3s LoadBalancer Service
+# (ServiceLB/Klipper) exposes the raw mail ports through an ingress-node pool;
+# failover is Kubernetes rescheduling the pod and updating the Service
+# endpoints, not a hand-maintained list of control-plane addresses.
+#
+# The image is built from the same NixOS mail module as the old host service,
+# so the rendered Postfix/Dovecot configuration and mailbox rendering script are
+# identical. Both workload-capable k3s servers import this module: either can
+# render the manifest and preload the identical image, and whichever node the
+# pod lands on has the decrypted SOPS mailbox files under /run/secrets.
+{ config
+, lib
+, name
+, pkgs
+, profiles
+, relativeRepo
+, self
+, ...
+}:
+let
+  hostName = config.networking.hostName;
+  postfixPkg = config.services.postfix.package;
+  dovecotPkg = config.services.dovecot2.package;
+
+  postfixSetup = pkgs.writeText "k3s-mail-postfix-setup.sh" config.systemd.services.postfix-setup.script;
+  renderRuntime = config.systemd.services."${hostName}-mail-runtime-config".script;
+  dovecotConf = toString config.environment.etc."dovecot/dovecot.conf".source;
+  nsswitchConf = toString config.environment.etc."nsswitch.conf".source;
+  servicesEtc = toString config.environment.etc.services.source;
+
+  # Same static NixOS security-wrapper trick used for /run/wrappers/bin. Nix
+  # store outputs cannot carry setgid bits, so the entrypoint installs these
+  # into the writable container layer at startup with owner root:postdrop and
+  # mode 2511.
+  unsecvars = lib.overrideDerivation (pkgs.srcOnly pkgs.glibc) ({ name, ... }: {
+    name = "${name}-unsecvars";
+    installPhase = ''
+      mkdir $out
+      cp sysdeps/generic/unsecvars.h $out
+    '';
+  });
+  mkWrapper = sourceProg: pkgs.pkgsStatic.callPackage "${pkgs.path}/nixos/modules/security/wrappers/wrapper.nix" {
+    inherit sourceProg unsecvars;
+  };
+  wrapperSendmail = mkWrapper "${postfixPkg}/bin/sendmail";
+  wrapperPostdrop = mkWrapper "${postfixPkg}/bin/postdrop";
+
+  binPath = lib.makeBinPath [
+    pkgs.coreutils
+    pkgs.findutils
+    pkgs.gnugrep
+    pkgs.gnused
+    pkgs.gawk
+    pkgs.procps
+    pkgs.postfix
+    pkgs.dovecot
+    pkgs.python3
+    pkgs.openssl
+    pkgs.shadow
+    pkgs.util-linux
+  ];
+
+  virtualMailUid = 993;
+
+  entrypoint = pkgs.writeScript "k3s-mail-entrypoint" ''
+    #!${pkgs.bash}/bin/bash
+    set -euo pipefail
+    export PATH=${binPath}
+    export HOME=/root
+
+    # doveadm/dovecot write temporary config files under /tmp; the image root
+    # has no writable /tmp unless we create it in the container layer.
+    install -d -m 1777 /tmp
+    install -d -m 0755 /run/wrappers/bin /run/dovecot2 /run/mail /run/mail/mail
+    install -d -m 0750 -o root -g postfix /run/mail/mail/postfix
+    install -d -m 0750 -o root -g dovecot2 /run/mail/mail/dovecot
+    install -d -m 0755 -o root -g root /run/current-system/sw/lib/dovecot
+    ln -sfn ${dovecotPkg}/lib/dovecot/modules /run/current-system/sw/lib/dovecot/modules
+
+    install -m 2511 -o root -g 14 /usr/libexec/mail-wrappers/sendmail /run/wrappers/bin/sendmail
+    install -m 2511 -o root -g 14 /usr/libexec/mail-wrappers/postdrop /run/wrappers/bin/postdrop
+
+    install -d -m 0750 -o virtualMail -g virtualMail /var/vmail
+    install -d -m 0755 -o root -g root /var/lib/postfix /var/lib/dovecot /var/lib/mail
+    install -d -m 0700 -o postfix -g postfix /var/lib/postfix/data
+    install -d -m 0770 -o virtualMail -g virtualMail /var/lib/dovecot/db
+    install -d -m 0755 -o root -g root /var/lib/mail/tls
+
+    if [ ! -s /var/lib/mail/tls/cert.pem ] || [ ! -s /var/lib/mail/tls/key.pem ]; then
+      ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 397 \
+        -subj "/CN=${hostName}" \
+        -keyout /var/lib/mail/tls/key.pem -out /var/lib/mail/tls/cert.pem 2>/dev/null
+    fi
+    chown root:postfix /var/lib/mail/tls/cert.pem /var/lib/mail/tls/key.pem
+    chmod 0644 /var/lib/mail/tls/cert.pem
+    chmod 0640 /var/lib/mail/tls/key.pem
+
+    ${pkgs.bash}/bin/bash /usr/local/bin/postfix-setup.sh
+    ${renderRuntime}
+
+    ${dovecotPkg}/bin/dovecot -F &
+    dovecot_pid=$!
+    for _ in $(seq 1 60); do
+      if [ -S /run/dovecot2/auth ] && [ -S /run/dovecot2/dovecot-lmtp ]; then
+        break
+      fi
+      if ! kill -0 "$dovecot_pid" 2>/dev/null; then
+        echo "dovecot exited before sockets were ready" >&2
+        wait "$dovecot_pid" || true
+        exit 1
+      fi
+      sleep 1
+    done
+    if [ ! -S /run/dovecot2/auth ] || [ ! -S /run/dovecot2/dovecot-lmtp ]; then
+      echo "dovecot sockets did not appear" >&2
+      kill "$dovecot_pid" 2>/dev/null || true
+      exit 1
+    fi
+
+    ${postfixPkg}/bin/postfix start
+    master_pid_file=/var/lib/postfix/queue/pid/master.pid
+    for _ in $(seq 1 30); do
+      if [ -s "$master_pid_file" ]; then
+        break
+      fi
+      sleep 1
+    done
+    if [ ! -s "$master_pid_file" ]; then
+      echo "postfix master pid file did not appear" >&2
+      ${postfixPkg}/bin/postfix stop || true
+      kill "$dovecot_pid" 2>/dev/null || true
+      exit 1
+    fi
+
+    cleanup() {
+      ${postfixPkg}/bin/postfix stop >/dev/null 2>&1 || true
+      kill "$dovecot_pid" 2>/dev/null || true
+      wait "$dovecot_pid" 2>/dev/null || true
+      exit 0
+    }
+    trap cleanup TERM INT
+
+    while true; do
+      if ! kill -0 "$dovecot_pid" 2>/dev/null; then
+        echo "dovecot exited" >&2
+        ${postfixPkg}/bin/postfix stop >/dev/null 2>&1 || true
+        exit 1
+      fi
+      if [ -r "$master_pid_file" ]; then
+        master_pid=$(cat "$master_pid_file" 2>/dev/null || true)
+        if [ -n "$master_pid" ] && ! kill -0 "$master_pid" 2>/dev/null; then
+          echo "postfix master exited" >&2
+          kill "$dovecot_pid" 2>/dev/null || true
+          exit 1
+        fi
+      fi
+      sleep 5 &
+      wait $! || true
+    done
+  '';
+
+  rootfs = pkgs.runCommand "k3s-mail-rootfs" { } ''
+    mkdir -p $out/etc/dovecot $out/usr/local/bin \
+      $out/usr/libexec/mail-wrappers $out/bin $out/var/empty $out/root
+    ln -s ${pkgs.bash}/bin/bash $out/bin/sh
+    ln -s ${pkgs.coreutils}/bin/false $out/bin/false
+    ln -s /var/lib/postfix/conf $out/etc/postfix
+    ln -s ${dovecotConf} $out/etc/dovecot/dovecot.conf
+    ln -s ${nsswitchConf} $out/etc/nsswitch.conf
+    ln -s ${servicesEtc} $out/etc/services
+
+    cat > $out/etc/passwd <<'EOF'
+    root:x:0:0:root:/root:/bin/sh
+    postfix:x:13:13:Postfix mail server user:/var/empty:/bin/false
+    dovecot2:x:46:46:Dovecot user:/var/empty:/bin/false
+    dovenull:x:47:47:Dovecot user for untrusted logins:/var/empty:/bin/false
+    virtualMail:x:${toString virtualMailUid}:${toString virtualMailUid}:Virtual Mail User:/var/vmail:/bin/false
+    nobody:x:65534:65534:Unprivileged account:/var/empty:/bin/false
+    EOF
+    cat > $out/etc/group <<'EOF'
+    root:x:0:
+    postfix:x:13:
+    postdrop:x:14:
+    dovecot2:x:46:
+    dovenull:x:47:
+    virtualMail:x:${toString virtualMailUid}:
+    nogroup:x:65534:
+    nobody:x:65534:
+    EOF
+
+    cp ${entrypoint} $out/entrypoint.sh
+    chmod 0755 $out/entrypoint.sh
+    cp ${postfixSetup} $out/usr/local/bin/postfix-setup.sh
+    chmod 0755 $out/usr/local/bin/postfix-setup.sh
+    cp ${wrapperSendmail}/bin/security-wrapper $out/usr/libexec/mail-wrappers/sendmail
+    cp ${wrapperPostdrop}/bin/security-wrapper $out/usr/libexec/mail-wrappers/postdrop
+    chmod 0755 $out/usr/libexec/mail-wrappers/sendmail $out/usr/libexec/mail-wrappers/postdrop
+  '';
+
+  # Content-addressed tag: the image is imported asynchronously by k3s at
+  # boot, so a mutable :local tag lets the kubelet start a stale cached image
+  # (IfNotPresent) and never notice the new import. A tag derived from the
+  # rootfs derivation changes whenever the entrypoint, config or packages do.
+  imageTag = builtins.substring 0 16 (builtins.hashString "sha256" rootfs.drvPath);
+
+  mailImage = pkgs.dockerTools.buildLayeredImage {
+    name = "k3s-mail";
+    tag = imageTag;
+    contents = [ rootfs ];
+    config = {
+      Entrypoint = [ "/entrypoint.sh" ];
+      Cmd = [ ];
+      Env = [
+        "PATH=${binPath}"
+        "HOME=/root"
+      ];
+      WorkingDir = "/";
+    };
+  };
+
+  # One PVC, mounted at the few absolute paths the shared mail module and
+  # Postfix/Dovecot compile in. subPath keeps the directories disjoint.
+  mailDataMounts = [
+    {
+      name = "mail-data";
+      mountPath = "/var/vmail";
+      subPath = "vmail";
+    }
+    {
+      name = "mail-data";
+      mountPath = "/var/lib/postfix";
+      subPath = "postfix";
+    }
+    {
+      name = "mail-data";
+      mountPath = "/var/lib/dovecot";
+      subPath = "dovecot";
+    }
+    {
+      name = "mail-data";
+      mountPath = "/var/lib/mail";
+      subPath = "mail";
+    }
+  ];
+
+  manifestsFor = imageRef: [
+    {
+      apiVersion = "v1";
+      kind = "Namespace";
+      metadata.name = "mail";
+    }
+    {
+      apiVersion = "v1";
+      kind = "PersistentVolumeClaim";
+      metadata = {
+        name = "mail-data";
+        namespace = "mail";
+      };
+      spec = {
+        accessModes = [ "ReadWriteOnce" ];
+        storageClassName = "longhorn";
+        resources.requests.storage = "1Gi";
+      };
+    }
+    {
+      apiVersion = "apps/v1";
+      kind = "Deployment";
+      metadata = {
+        name = "mail";
+        namespace = "mail";
+      };
+      spec = {
+        replicas = 1;
+        strategy.type = "Recreate";
+        selector.matchLabels.app = "mail";
+        template = {
+          metadata.labels.app = "mail";
+          spec = {
+            terminationGracePeriodSeconds = 30;
+            tolerations = [
+              {
+                key = "node.kubernetes.io/not-ready";
+                operator = "Exists";
+                effect = "NoExecute";
+                tolerationSeconds = 30;
+              }
+              {
+                key = "node.kubernetes.io/unreachable";
+                operator = "Exists";
+                effect = "NoExecute";
+                tolerationSeconds = 30;
+              }
+            ];
+            containers = [
+              {
+                name = "mail";
+                image = imageRef;
+                imagePullPolicy = "IfNotPresent";
+                ports = [
+                  { name = "smtp"; containerPort = 25; protocol = "TCP"; }
+                  { name = "submission"; containerPort = 587; protocol = "TCP"; }
+                  { name = "imap"; containerPort = 143; protocol = "TCP"; }
+                ];
+                securityContext = {
+                  runAsUser = 0;
+                  allowPrivilegeEscalation = true;
+                  capabilities.add = [
+                    "CHOWN"
+                    "DAC_OVERRIDE"
+                    "FOWNER"
+                    "NET_BIND_SERVICE"
+                    "SETGID"
+                    "SETUID"
+                    "SYS_CHROOT"
+                    "SYS_RESOURCE"
+                  ];
+                };
+                readinessProbe = {
+                  tcpSocket.port = 25;
+                  initialDelaySeconds = 2;
+                  periodSeconds = 5;
+                  failureThreshold = 12;
+                };
+                livenessProbe = {
+                  tcpSocket.port = 143;
+                  initialDelaySeconds = 15;
+                  periodSeconds = 10;
+                  failureThreshold = 6;
+                };
+                volumeMounts = mailDataMounts ++ [
+                  {
+                    name = "secrets";
+                    mountPath = "/run/secrets";
+                    readOnly = true;
+                  }
+                ];
+                resources = {
+                  requests = { cpu = "50m"; memory = "128Mi"; };
+                  limits = { memory = "512Mi"; };
+                };
+              }
+            ];
+            volumes = [
+              {
+                name = "mail-data";
+                persistentVolumeClaim.claimName = "mail-data";
+              }
+              {
+                name = "secrets";
+                hostPath = {
+                  path = "/run/secrets";
+                  type = "Directory";
+                };
+              }
+            ];
+          };
+        };
+      };
+    }
+    {
+      apiVersion = "v1";
+      kind = "Service";
+      metadata = {
+        name = "mail";
+        namespace = "mail";
+        annotations = {
+          # s-delta is tainted ingress-only; ServiceLB copies this into the
+          # svclb pod tolerations. Without it the LoadBalancer pod cannot
+          # schedule on s-delta and no hostPort is opened on the public edge.
+          "svccontroller.k3s.cattle.io/tolerations" = builtins.toJSON [
+            {
+              key = "ingress";
+              operator = "Exists";
+              effect = "NoSchedule";
+            }
+          ];
+        };
+      };
+      spec = {
+        type = "LoadBalancer";
+        externalTrafficPolicy = "Cluster";
+        selector.app = "mail";
+        ports = [
+          { name = "smtp"; port = 25; targetPort = 25; protocol = "TCP"; }
+          { name = "submission"; port = 587; targetPort = 587; protocol = "TCP"; }
+          { name = "imap"; port = 143; targetPort = 143; protocol = "TCP"; }
+        ];
+      };
+    }
+  ];
+in
 {
   imports = [
     profiles.nixos.mail.server
     profiles.nixos.mail.mailbox-sets
   ];
 
-  # The cluster serves the same numbered mailbox sets as the rest of the fleet
-  # -- one set per domain it hosts, with accounts 001..004.
-  # There is deliberately no cluster-specific copy: a second copy of a mailbox
-  # is a second password, and the ad-hoc "cluster"/"k3s-mailbox-b" sets had
-  # exactly that, so every client that still used the fleet password failed
-  # against this host. Recipients for these files live in .sops.yaml (the
-  # mailbox-00[123] and mail-account-00[1-4] rules add the cluster hosts).
-  local.mail.mailboxSets = {
-    enable = true;
-    names = [
-      "mailbox-001"
-      "mailbox-002"
-      "mailbox-003"
-    ];
-    accountNames = [
-      "mail-account-001"
-      "mail-account-002"
-      "mail-account-003"
-      "mail-account-004"
-    ];
-  };
-
-  profiles.mail.server = {
-    enable = true;
-    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
-    sharedNamespacePrefix = "s";
-    sharedNamespaceIncludeDomain = false;
-    sharedExplicitInbox = false;
-    sharedInheritInboxAcl = true;
-    # The manager treats any failed unit as an unhealthy image and reverts the
-    # whole VM to the previous generation. This one runs at boot, before
-    # dovecot can provide the ACL dict, so it fails every time. It is only a
-    # projection refresh -- run it on demand, not at boot.
-    sharedSubscriptions = {
-      service.wantedBy = lib.mkForce [ ];
-      service.startWithDovecot = lib.mkForce false;
-      timer.enable = false;
+  options.local.k3sMail = {
+    image = lib.mkOption {
+      type = lib.types.package;
+      description = "The k3s mail workload image loaded by both control-plane servers.";
     };
-    networkAddress.unit = "network-online.target";
-    networkAddress.secretName = "mail/network/env";
-    tls = {
-      # On /persist: the guest root is rebuilt on every start, and a cert
-      # generated there rotates on every reboot (clients that had accepted it
-      # see a new unknown CA). Inbound SMTP still offers STARTTLS, so this pair
-      # has to survive a restart.
-      fullchainPath = "/persist/var/lib/mail/tls/cert.pem";
-      keyPath = "/persist/var/lib/mail/tls/key.pem";
+    tag = lib.mkOption {
+      type = lib.types.str;
+      description = "Content-addressed image tag shared by both control-plane servers.";
     };
-    # No server-side expunge/retention on this host.
-    retention.enable = false;
   };
 
-  # A self-signed pair until the issuer can hand the cluster a certificate; the
-  # delegated _acme-challenge zones make that possible, but nothing drives them
-  # yet.
-  # The profile points postfix at an rspamd milter. On this host rspamd cannot
-  # start (its runtime unit requires a DKIM key that does not exist yet), and a
-  # milter that is down rejects *every* message with 451. Until DKIM material is
-  # provisioned, postfix must not consult a milter at all.
-  # CoreDNS cannot answer PTR for mesh addresses, and smtpd performs the lookup
-  # synchronously before the banner: clients complete the handshake and then get
-  # nothing. Log addresses instead of names.
-  services.postfix.settings.main.smtpd_peername_lookup = lib.mkForce "no";
-
-  # rspamd is not usable here (its runtime-config unit wants DKIM keys that do
-  # not exist yet) and a failed unit rejects the whole image, so keep it off.
-  services.rspamd.enable = lib.mkForce false;
-
-  services.postfix.settings.main.smtpd_milters = lib.mkForce "";
-  services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";
-
-  systemd.services.mail-tls = {
-    description = "TLS material for the mail services";
-    # Both daemons read this pair; either one starting first fails once and the
-    # manager then treats the whole image as unhealthy.
-    wantedBy = [ "postfix.service" "dovecot.service" ];
-    before = [ "postfix.service" "dovecot.service" ];
-    serviceConfig.Type = "oneshot";
-    serviceConfig.RemainAfterExit = true;
-    script = ''
-      set -euo pipefail
-      dir=/persist/var/lib/mail/tls
-      mkdir -p "$dir"
-      if [ ! -s "$dir/cert.pem" ]; then
-        ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 397 \
-          -subj "/CN=${config.networking.hostName}" \
-          -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
-      fi
-      chown root:postfix "$dir/cert.pem" "$dir/key.pem"
-      chmod 0644 "$dir/cert.pem"
-      chmod 0640 "$dir/key.pem"
-    '';
-  };
-
-  # The profile reads these paths but does not declare them.
-  sops.secrets."mail/server/env" = {
-    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
-    restartUnits = [ "postfix.service" "dovecot.service" ];
-  };
-  sops.secrets."mail/network/env" = {
-    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
-    restartUnits = [ "postfix.service" "dovecot.service" ];
-  };
-
-  # The edge terminates client TLS and hands the connection on inside nebula
-  # (already encrypted). Dovecot therefore sees a plaintext hop and refuses the
-  # login -- "LOGINDISABLED" in the capability list, which is what made every
-  # client fail even with correct credentials. Trust the mesh, not the world.
-  # dovecot 2.4 renamed this: `disable_plaintext_auth` is gone and is a fatal
-  # config error, which took the whole mail runtime down.
-  services.dovecot2.settings.auth_allow_cleartext = lib.mkForce true;
-
-
-  # Same reason on submission: the edge already did TLS, so AUTH must be
-  # allowed on the internal hop.
-  services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
-  # Do not offer STARTTLS on the client-facing passthrough ports (143, 587).
-  #
-  # The edge terminates client TLS on 465/993 with the ingress certificate,
-  # which covers every apex and wildcard we serve. The 143/587 listeners are a
-  # raw stream proxy, so a client that upgrades with STARTTLS lands on this
-  # host's certificate -- self-signed, generated at boot, and therefore a CA
-  # failure for every client that validates (the old one rotated whenever the
-  # guest rebooted). Inbound SMTP on 25 keeps opportunistic STARTTLS: senders
-  # do not validate there, and refusing it would only lose mail.
-  services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "none";
-  services.dovecot2.settings.ssl = lib.mkForce "no";
-
-  # This projection needs a running dovecot and a populated ACL dict, and it
-  # fails on the first boot. A single failed unit makes the VM manager declare
-  # the whole image unhealthy and revert it, so keep it out of boot entirely.
-  systemd.services."${config.networking.hostName}-mail-shared-subscriptions".enable = lib.mkForce false;
-
-  # Sending over IPv6 is refused by the receiver (no reverse name for this
-  # node's address), so delivery stays on IPv4 and goes out through the edge.
-  services.postfix.settings.main.relayhost = lib.mkForce [ "[100.64.0.20]:2525" ];
-  services.postfix.settings.main.inet_protocols = lib.mkForce "ipv4";
-
-  networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
-
-  # The guest root is rebuilt from the image on every start, so /var/vmail on
-  # it is a spool that disappears with the next image. Move the maildirs onto
-  # the persisted share (the host's /persist/vm-persists/<vm>), the same way
-  # the k3s profile keeps /var/lib/rancher: a bind mount on the fixed path,
-  # because dovecot's mail_home and the profile's subscription renderer both
-  # spell /var/vmail out.
-  #
-  # First deployment needs the old spool seeded, or the mount hides it:
-  #   rsync -aHAX /var/vmail/ /persist/var/vmail/
-  # while the old path is still active (see docs/backup.md).
-  systemd.tmpfiles.rules = [ "d /persist/var/vmail 0750 virtualMail virtualMail -" ];
-
-  systemd.mounts = [
+  config = lib.mkMerge [
+    # The image is built once from the canonical s-k3s-tau evaluation. Sigma
+    # loads that exact derivation instead of rebuilding a second (possibly
+    # hostname-different) image under the same tag.
+    (lib.mkIf (name == "s-k3s-tau") {
+      local.k3sMail.image = mailImage;
+      local.k3sMail.tag = imageTag;
+    })
+    (lib.mkIf (name != "s-k3s-tau") {
+      local.k3sMail.image = self.nixosConfigurations.s-k3s-tau.config.local.k3sMail.image;
+      local.k3sMail.tag = self.nixosConfigurations.s-k3s-tau.config.local.k3sMail.tag;
+    })
     {
-      what = "/persist/var/vmail";
-      where = "/var/vmail";
-      type = "none";
-      options = "bind";
-      wantedBy = [ "local-fs.target" ];
-      before = [ "postfix.service" "dovecot.service" ];
+      local.mail.mailboxSets = {
+        enable = true;
+        names = [
+          "mailbox-001"
+          "mailbox-002"
+          "mailbox-003"
+        ];
+        accountNames = [
+          "mail-account-001"
+          "mail-account-002"
+          "mail-account-003"
+          "mail-account-004"
+        ];
+      };
+
+      profiles.mail.server = {
+        enable = true;
+        sopsFile = relativeRepo.sourcePath "secrets/k3s-mail.yaml";
+        runtimeRoot = "/run/mail";
+        sharedNamespacePrefix = "s";
+        sharedNamespaceIncludeDomain = false;
+        sharedExplicitInbox = false;
+        sharedInheritInboxAcl = true;
+        sharedSubscriptions = {
+          service.wantedBy = lib.mkForce [ ];
+          service.startWithDovecot = lib.mkForce false;
+          timer.enable = false;
+        };
+        networkAddress.unit = "network-online.target";
+        networkAddress.secretName = "mail/network/env";
+        tls = {
+          fullchainPath = "/var/lib/mail/tls/cert.pem";
+          keyPath = "/var/lib/mail/tls/key.pem";
+        };
+        retention.enable = false;
+        daneTlsaCheck.enable = false;
+        # The pod relays via s-delta on the mesh, so it must not try to bind a
+        # node's public address (the pod can move between tau and sigma).
+        outboundPublicBind = false;
+      };
+
+      # Pin the virtual mailbox uid to the value the existing /persist maildir
+      # owner has; the image bakes the same numeric uid into /etc/passwd.
+      users.users.virtualMail.uid = lib.mkForce virtualMailUid;
+      users.groups.virtualMail.gid = lib.mkForce virtualMailUid;
+
+      sops.secrets."mail/network/env" = {
+        sopsFile = relativeRepo.sourcePath "secrets/k3s-mail.yaml";
+        restartUnits = [ ];
+      };
+
+      # Config files are still generated by the NixOS mail modules for the
+      # container image, but the host must not run a second Postfix/Dovecot.
+      services.rspamd.enable = lib.mkForce false;
+      systemd.services.postfix.enable = lib.mkForce false;
+      systemd.services.postfix-setup.enable = lib.mkForce false;
+      systemd.services.dovecot.enable = lib.mkForce false;
+      systemd.services."${hostName}-mail-runtime-config".enable = lib.mkForce false;
+      systemd.services."${hostName}-mail-shared-subscriptions".enable = lib.mkForce false;
+
+      services.postfix.settings.main.smtpd_peername_lookup = lib.mkForce "no";
+      services.postfix.settings.main.smtpd_milters = lib.mkForce "";
+      services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";
+      services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
+      services.postfix.settings.main.relayhost = lib.mkForce [ "[100.64.0.20]:2525" ];
+      services.postfix.settings.main.inet_protocols = lib.mkForce "ipv4";
+      services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "none";
+
+      services.dovecot2.settings.auth_allow_cleartext = lib.mkForce true;
+      services.dovecot2.settings.ssl = lib.mkForce "no";
+      services.dovecot2.settings.mail_plugin_dir = lib.mkForce "${dovecotPkg}/lib/dovecot/modules";
+
+      networking.firewall.allowedTCPPorts = [ 25 465 587 143 993 ];
+
+      services.k3s.images = [ config.local.k3sMail.image ];
+      services.k3s.manifests.mail.content = manifestsFor "k3s-mail:${config.local.k3sMail.tag}";
+
+      # The activation-time symlink created by services.k3s.images lands on the
+      # ephemeral root filesystem and is then hidden by the persisted
+      # /var/lib/rancher bind mount in k3s' preStart. Re-link it after the mount
+      # so k3s imports the image into containerd on every boot.
+      systemd.services.k3s.preStart = lib.mkAfter ''
+        install -d -m 0755 /var/lib/rancher/k3s/agent/images
+        ${pkgs.coreutils}/bin/ln -sfn ${config.local.k3sMail.image} \
+          /var/lib/rancher/k3s/agent/images/${config.local.k3sMail.image.name}
+      '';
     }
   ];
-
-  # The manager's health probe fails the whole image if *any* unit is failed.
-  # This service waits for a SOPS secret and can lose that race on first boot,
-  # so it retries instead of leaving a failed unit behind.
-  systemd.services."${config.networking.hostName}-mail-runtime-config" = {
-    wants = [ "sops-install-secrets.service" ];
-    after = [ "sops-install-secrets.service" ];
-  };
 }

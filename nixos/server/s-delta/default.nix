@@ -93,7 +93,12 @@ in
     tokenFile = config.sops.secrets."s-delta-k3s-token".path;
   };
 
-  services.k3s.nodeLabel = [ "ingress-node=true" ];
+  services.k3s.nodeLabel = [
+    "ingress-node=true"
+    # ServiceLB allow-list mode: only this public edge node should run
+    # LoadBalancer svclb hostPort pods (see k3s networking-services docs).
+    "svccontroller.k3s.cattle.io/enablelb=true"
+  ];
   services.k3s.nodeTaint = [ "ingress=true:NoSchedule" ];
 
   # The certificate still lives on this box (lego wrote it); the vhost terminates

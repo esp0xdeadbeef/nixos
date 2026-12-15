@@ -84,38 +84,36 @@ in
       # Small responses are answered from here; the origin (the cluster) is only
       # hit on a miss. 10s freshness: the page changes rarely, and a stale-by-10s
       # cache is worth far more than a per-request round trip over the mesh.
-      # Mail is proxied, not DNAT'd. A userland TCP proxy makes this host the
-      # client to the cluster, so the reply path is this host's own socket and
-      # neither kube-proxy nor conntrack can black-hole it -- which is exactly
-      # what DNAT into the mesh kept doing.
+      # Mail: raw IPv4 ports (25/587/143) are owned by the k3s LoadBalancer
+      # Service (ServiceLB) on this ingress node, which load-balances over the
+      # mail Deployment and follows pod rescheduling automatically. nginx is
+      # left with only the two things ServiceLB does not do here: TLS
+      # termination for 465/993 (clients validate the public ACME certificate)
+      # and the IPv6 listeners (the single-stack k3s hostPort path is IPv4
+      # only). Both dial the local ServiceLB hostPort via loopback, so the
+      # backend choice is still the k3s Service, never a hardcoded node IP.
       streamConfig = ''
-        upstream mail25  { server 100.64.0.21:25  max_fails=2 fail_timeout=10s; server 100.64.0.22:25  backup; }
-        upstream mail587 { server 100.64.0.21:587 max_fails=2 fail_timeout=10s; server 100.64.0.22:587 backup; }
-        upstream imap143 { server 100.64.0.21:143 max_fails=2 fail_timeout=10s; server 100.64.0.22:143 backup; }
-        # IPv6 as well as IPv4: internet.nl's mail test fails the domain when
-        # the MX target is only reachable over one family, and the host has
-        # both addresses anyway.
-        server { listen 25;     listen [::]:25;     proxy_pass mail25;  proxy_connect_timeout 10s; }
+        # IPv6 public mail ports -> local k3s ServiceLB hostPort.
+        server { listen [::]:25  ipv6only=on; proxy_pass 127.0.0.1:25;  proxy_connect_timeout 10s; }
+        server { listen [::]:587 ipv6only=on; proxy_pass 127.0.0.1:587; proxy_connect_timeout 10s; }
+        server { listen [::]:143 ipv6only=on; proxy_pass 127.0.0.1:143; proxy_connect_timeout 10s; }
+        # Clients validate the name they dialled, so the public names must be
+        # served by *this* certificate. 465/993 terminate TLS here and hand the
+        # stream to the local ServiceLB submission/IMAP port.
         server {
           listen 465 ssl;
           listen [::]:465 ssl;
           ssl_certificate     ${cfg.tls.certificate};
           ssl_certificate_key ${cfg.tls.certificateKey};
-          proxy_pass mail587;
+          proxy_pass 127.0.0.1:587;
           proxy_connect_timeout 10s;
         }
-        server { listen 587;    listen [::]:587;    proxy_pass mail587; proxy_connect_timeout 10s; }
-        server { listen 143;    listen [::]:143;    proxy_pass imap143; proxy_connect_timeout 10s; }
-        # Clients validate the name they dialled, so the public names must be
-        # served by *this* certificate. The backend is reached over nebula
-        # (already encrypted), so TLS ends here and the hop inside the mesh is
-        # plain -- dovecot/postfix keep exactly the config they had.
         server {
           listen 993 ssl;
           listen [::]:993 ssl;
           ssl_certificate     ${cfg.tls.certificate};
           ssl_certificate_key ${cfg.tls.certificateKey};
-          proxy_pass imap143;
+          proxy_pass 127.0.0.1:143;
           proxy_connect_timeout 10s;
         }
       '';
