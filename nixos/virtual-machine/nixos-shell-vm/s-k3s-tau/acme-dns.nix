@@ -40,11 +40,24 @@
       kind = "Deployment";
       metadata = { name = "acme-dns"; namespace = "kube-system"; };
       spec = {
-        replicas = 1;
+        replicas = 2;
         selector.matchLabels.app = "acme-dns";
         template = {
           metadata.labels.app = "acme-dns";
           spec = {
+            tolerations = [
+              { key = "node.kubernetes.io/not-ready"; operator = "Exists"; effect = "NoExecute"; tolerationSeconds = 30; }
+              { key = "node.kubernetes.io/unreachable"; operator = "Exists"; effect = "NoExecute"; tolerationSeconds = 30; }
+            ];
+            affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution = [
+              {
+                weight = 100;
+                podAffinityTerm = {
+                  topologyKey = "kubernetes.io/hostname";
+                  labelSelector.matchLabels.app = "acme-dns";
+                };
+              }
+            ];
             containers = [{
               name = "coredns";
               image = "rancher/mirrored-coredns-coredns:1.14.7";

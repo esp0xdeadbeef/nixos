@@ -48,6 +48,10 @@ let
       install -d -m 0700 /var/lib/rancher/k3s/server/cred
       install -m 0600 ${config.sops.templates."k3s-encryption-config".path} /var/lib/rancher/k3s/server/cred/encryption-config.json
     fi
+    # The built-in coredns addon is disabled in favour of coredns-ha; remove
+    # the stale addon manifest from the persisted directory so it cannot be
+    # re-applied with its single replica.
+    rm -f /var/lib/rancher/k3s/server/manifests/coredns.yaml
   '';
 
   # Longhorn's host-namespace helper commands are invoked by bare name through
@@ -81,7 +85,7 @@ let
       [ "/usr/bin" "/usr/sbin" ];
 in
 {
-  imports = [ ./etcd.nix ];
+  imports = [ ./etcd.nix ./coredns.nix ];
 
   options.local.k3s = {
     enable = lib.mkEnableOption "k3s on this host";
@@ -347,6 +351,7 @@ in
         ] ++ lib.optionals (cfg.role == "server") [
           "--disable=servicelb"
           "--disable=traefik"
+          "--disable=coredns"
           "--disable=local-storage"
           "--datastore-endpoint=https://100.64.0.20:2379,https://100.64.0.21:2379,https://100.64.0.22:2379"
           "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"

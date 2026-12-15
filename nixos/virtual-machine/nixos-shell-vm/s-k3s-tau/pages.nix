@@ -47,11 +47,19 @@ let
       kind: Deployment
       metadata: { name: home-page, namespace: home }
       spec:
-        replicas: 1
+        replicas: 2
         selector: { matchLabels: { app: home-page } }
         template:
           metadata: { labels: { app: home-page } }
           spec:
+            tolerations:
+              - { key: "node.kubernetes.io/not-ready", operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+              - { key: "node.kubernetes.io/unreachable", operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: ScheduleAnyway
+                labelSelector: { matchLabels: { app: home-page } }
             containers:
               - name: nginx
                 image: nginx:alpine

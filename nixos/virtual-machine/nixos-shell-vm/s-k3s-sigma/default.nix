@@ -53,6 +53,9 @@ in
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
+    # Both servers run the same runtime sync, so either surviving VM can render
+    # manifests and has the admin-app image in its local containerd store.
+    ../s-k3s-tau/autopersist.nix
     # The agent reaches the control plane over the mesh, so the mesh profile has
     # to be imported here as well -- without it there is no nebula unit, no mesh
     # address and k3s can never connect.

@@ -131,11 +131,19 @@ let
 in
 {
   sops.secrets.autopersist_deploy_key = {
-    sopsFile = ../../../../secrets/s-k3s-tau.yaml;
+    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
     owner = "root";
     group = "root";
     mode = "0400";
     path = deployKeyPath;
+  };
+
+  sops.secrets."web_domains" = {
+    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+    restartUnits = [
+      "public-site-ingress.service"
+      "autopersist-sync.service"
+    ];
   };
 
   sops.secrets.authentik_secret_key = {

@@ -74,14 +74,6 @@ in
 {
   services.k3s.manifests.public-site.content = workload;
 
-  sops.secrets."web_domains" = {
-    sopsFile = ../../../../secrets/s-k3s-tau.yaml;
-    restartUnits = [
-      "public-site-ingress.service"
-      "autopersist-sync.service"
-    ];
-  };
-
   # One Ingress per host from the SOPS list. Written before k3s starts so the
   # auto-deploy path picks it up, and re-rendered whenever the secret changes.
   systemd.services.public-site-ingress = {
