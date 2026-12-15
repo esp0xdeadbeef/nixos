@@ -48,6 +48,36 @@ let
       install -m 0600 ${config.sops.templates."k3s-encryption-config".path} /var/lib/rancher/k3s/server/cred/encryption-config.json
     fi
   '';
+
+  # Longhorn's host-namespace helper commands are invoked by bare name through
+  # nsenter, so they must be reachable on the standard PATH (/usr/bin, /usr/sbin)
+  # as well as /run/current-system/sw/bin. NixOS only populates the latter.
+  longhornHostBins = [
+    "blkid"
+    "cryptsetup"
+    "dmsetup"
+    "e2fsck"
+    "fstrim"
+    "iscsiadm"
+    "lsblk"
+    "mkfs.ext4"
+    "mkfs.xfs"
+    "modprobe"
+    "mount.nfs"
+    "resize2fs"
+    "xfs_repair"
+  ];
+  longhornCompatRules =
+    lib.concatMap
+      (
+        dir:
+        map (name: "L+ ${dir}/${name} - - - - /run/current-system/sw/bin/${name}") longhornHostBins
+        ++ [
+          "L+ ${dir}/mount - - - - /run/wrappers/bin/mount"
+          "L+ ${dir}/umount - - - - /run/wrappers/bin/umount"
+        ]
+      )
+      [ "/usr/bin" "/usr/sbin" ];
 in
 {
   imports = [ ./etcd.nix ];
@@ -59,10 +89,10 @@ in
       type = lib.types.enum [ "server" "agent" ];
       default = "agent";
       description = ''
-        `server` is the control plane and therefore the only node that can be
-        joined to. Start with one server; with two VMs an embedded-etcd quorum
-        of 2 has zero fault tolerance, so the second node is an agent until a
-        third voter exists.
+        `server` is a k3s control-plane node. Both cluster servers use the
+        external three-member etcd cluster (one member per failure domain:
+        s-delta and the two k3s VMs), so either VM can be lost without losing
+        quorum.
       '';
     };
 
@@ -103,7 +133,7 @@ in
     # ext4/XFS filesystem backing its replica store. The k3s VM's root is an
     # overlay and /persist-state is btrfs, so carve a small ext4 image there
     # and mount it at Longhorn's default data path before k3s starts.
-    boot.kernelModules = [ "iscsi_tcp" "dm_mod" "ext4" "xfs" ];
+    boot.kernelModules = [ "iscsi_tcp" "dm_mod" "dm_crypt" "ext4" "xfs" ];
     services.openiscsi = {
       enable = true;
       name = "iqn.2026-12.nl.autopersist:${config.networking.hostName}";
@@ -114,6 +144,9 @@ in
       pkgs.e2fsprogs
       pkgs.xfsprogs
       pkgs.nfs-utils
+      pkgs.cryptsetup
+      pkgs.lvm2
+      pkgs.kmod
     ];
     systemd.services.longhorn-data = {
       description = "Prepare the local Longhorn replica filesystem";
@@ -206,6 +239,11 @@ in
     local.etcd.dataDir = lib.mkDefault "/persist-state/etcd";
 
     systemd.tmpfiles.rules = [
+      "d /usr/bin 0755 root root -"
+      "d /usr/sbin 0755 root root -"
+    ]
+    ++ longhornCompatRules
+    ++ [
       "d /persist/var/lib/rancher 0700 root root -"
       "d /persist-state/k3s/containerd 0700 root root -"
     ];
@@ -231,32 +269,40 @@ in
       }
     ];
 
-    # The datastore is SQLite (kine), not etcd, so `k3s etcd-snapshot save`
-    # refuses with "etcd datastore disabled". SQLite's own backup API is the
-    # consistent copy: it holds a read lock and writes a standalone database,
-    # which a plain rsync of the live `state.db` + `-wal` cannot guarantee.
-    # The file lands under the persisted server tree, so the host-side NAS
-    # snapshot picks it up and never has to copy the live files.
-    systemd.services.k3s-db-snapshot = lib.mkIf (cfg.role == "server") {
-      description = "Consistent SQLite snapshot of the k3s datastore";
-      after = [ "k3s.service" ];
-      requires = [ "k3s.service" ];
-      path = with pkgs; [ coreutils findutils sqlite ];
+    # The cluster datastore is the external three-member etcd cluster, so the
+    # backup is an etcdctl snapshot rather than a SQLite file. Every server
+    # writes its own snapshot under the persisted server tree, where the host
+    # NAS snapshot picks it up. etcdctl snapshot save requires one endpoint;
+    # try the members in turn so a snapshot still succeeds during a member
+    # outage.
+    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server") {
+      description = "Snapshot the external etcd datastore";
+      after = [ "etcd.service" "sops-install-secrets.service" ];
+      path = with pkgs; [ coreutils findutils etcd ];
       serviceConfig.Type = "oneshot";
       script = ''
         set -euo pipefail
-        db=/var/lib/rancher/k3s/server/db/state.db
         dir=/var/lib/rancher/k3s/server/db/snapshots
-        [ -s "$db" ] || { echo "no datastore at $db yet"; exit 0; }
         install -d -m 0700 "$dir"
-        tmp="$dir/.state.db.tmp"
-        sqlite3 "$db" ".backup '$tmp'"
-        mv "$tmp" "$dir/state-$(date -u +%Y%m%dT%H%M%SZ).db"
-        find "$dir" -maxdepth 1 -name 'state-*.db' -type f -mtime +14 -delete
+        tmp="$dir/.etcd-snapshot.tmp"
+        ok=0
+        for ep in https://100.64.0.20:2379 https://100.64.0.21:2379 https://100.64.0.22:2379; do
+          rm -f "$tmp"
+          if etcdctl --endpoints="$ep" --cacert=${config.sops.secrets.etcd_ca_crt.path} --cert=${config.sops.secrets."etcd_${safeHostName}_crt".path} --key=${config.sops.secrets."etcd_${safeHostName}_key".path} snapshot save "$tmp"; then
+            ok=1
+            break
+          fi
+        done
+        if [ "$ok" != 1 ]; then
+          echo "failed to snapshot etcd from any member" >&2
+          exit 1
+        fi
+        mv "$tmp" "$dir/etcd-${config.networking.hostName}-$(date -u +%Y%m%dT%H%M%SZ).db"
+        find "$dir" -maxdepth 1 -name 'etcd-*.db' -type f -mtime +14 -delete
       '';
     };
 
-    systemd.timers.k3s-db-snapshot = lib.mkIf (cfg.role == "server") {
+    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server") {
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "*-*-* 03:00:00";
@@ -293,6 +339,7 @@ in
         ] ++ lib.optionals (cfg.role == "server") [
           "--disable=servicelb"
           "--disable=traefik"
+          "--disable=local-storage"
           "--datastore-endpoint=https://100.64.0.20:2379,https://100.64.0.21:2379,https://100.64.0.22:2379"
           "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
           "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"
@@ -325,17 +372,15 @@ in
           createNamespace = true;
           values = {
             persistence = {
-              defaultClass = false;
+              defaultClass = true;
               defaultClassReplicaCount = 2;
               defaultFsType = "ext4";
               reclaimPolicy = "Retain";
               volumeBindingMode = "Immediate";
             };
             defaultSettings = {
-              defaultReplicaCount = {
-                v1 = 2;
-                v2 = 2;
-              };
+              # Longhorn stores this setting as a JSON string, not an attrset.
+              defaultReplicaCount = ''{"v1":"2","v2":"2"}'';
               storageOverProvisioningPercentage = 100;
               storageMinimalAvailablePercentage = 5;
               nodeDownPodDeletionPolicy = "delete-both-statefulset-and-deployment-pod";
