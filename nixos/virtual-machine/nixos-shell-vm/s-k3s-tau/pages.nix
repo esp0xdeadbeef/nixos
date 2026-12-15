@@ -48,6 +48,7 @@ let
       metadata: { name: home-page, namespace: home }
       spec:
         replicas: 2
+        strategy: { type: Recreate }
         selector: { matchLabels: { app: home-page } }
         template:
           metadata: { labels: { app: home-page } }

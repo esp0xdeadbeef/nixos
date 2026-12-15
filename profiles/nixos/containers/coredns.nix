@@ -100,7 +100,10 @@ let
         revisionHistoryLimit = 0;
         strategy = {
           type = "RollingUpdate";
-          rollingUpdate.maxUnavailable = 1;
+          rollingUpdate = {
+            maxUnavailable = 1;
+            maxSurge = 0;
+          };
         };
         selector.matchLabels."k8s-app" = "kube-dns";
         template = {
