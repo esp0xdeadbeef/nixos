@@ -235,7 +235,7 @@ let
   # interface name attaches to). Same validated envelope as the VM binding, so
   # the renderer accepts it (FS-770-HDS-010).
   containerPlatformBinding =
-    { hostName, bundle, interfaceBridges, target ? "nixos" }:
+    { hostName, bundle, interfaceBridges, deploymentHosts ? { }, target ? "nixos" }:
     let
       bindingBase = {
         kind = "network-platform-binding-bundle";
@@ -243,7 +243,13 @@ let
         bundleIdentity = bundle.bundleIdentity;
         inherit target;
         requestScope = bundle.requestScope;
-        categories.deployment.containerTargets.${hostName} = { inherit interfaceBridges; };
+        categories.deployment =
+          {
+            containerTargets.${hostName} = { inherit interfaceBridges; };
+          }
+          // lib.optionalAttrs (deploymentHosts != { }) {
+            hosts = deploymentHosts;
+          };
         provenance = {
           producer = "nixos/${hostName}";
           producerRevision = "local-working-tree";

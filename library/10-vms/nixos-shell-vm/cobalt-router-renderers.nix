@@ -70,18 +70,12 @@ let
   # These are the host's own eth0/uplink facts from the inventory.
   deploymentHosts = producer.deploymentHostsFrom inventory;
 
-  platformBinding = producer.vmNicsPlatformBinding {
-    inherit hostName vmNics deploymentHosts;
-    bundle = canonicalBundle;
-  };
-
   # FS-770-HDS-010: a container-hosted target needs the same host attachment a
-  # VM NIC gets. With vmNics empty there is no VM binding, so supply the host
-  # bridge per interface name instead (inventory fact: eth1 is the WAN uplink on
-  # br-wan, the LAN side is the trunk bridge). The renderer applies this to every
-  # rendered container and fails closed on a bridge the host does not render.
+  # VM NIC gets. The container binding also carries the host's deployment facts
+  # (deployment.hosts), so selecting it for vmNics == [] does not drop the uplink
+  # and management network definitions the renderer reads from the same binding.
   containerBinding = producer.containerPlatformBinding {
-    inherit hostName;
+    inherit hostName deploymentHosts;
     bundle = canonicalBundle;
     # eth1 is the WAN uplink on br-cobalt-wan; the LAN side is the trunk bridge.
     #
@@ -121,17 +115,23 @@ let
     };
   };
 
+  platformBinding =
+    if vmNics == [ ] then
+      containerBinding
+    else
+      producer.vmNicsPlatformBinding {
+        inherit hostName vmNics deploymentHosts;
+        bundle = canonicalBundle;
+      };
+
   render-nixos =
     nixosRendererInput.libBySystem.${system}.renderer.canonical.hostModule (
       rendererInput
       // {
         inherit lib selectorFile;
       }
-      // lib.optionalAttrs (platformBinding != null) {
+      // {
         inherit platformBinding;
-      }
-      // lib.optionalAttrs (platformBinding == null) {
-        platformBinding = containerBinding;
       }
     );
 
