@@ -225,6 +225,52 @@ The Authentik Ingress carries `traefik.ingress.kubernetes.io/router.priority:
 `auth.<domain>` host wins over the one-label `HostRegexp` generated for
 `*.<domain>`.
 
+### Sandbox provider provisioning and PackML lifecycle
+
+The host-side `autopersist-provisioner.service` (defined in `autopersist.nix`,
+listening on the Nebula mesh at `100.64.0.21/22:8790`) provisions client
+sandboxes with the selected hosting-provider credential. It uses the
+package paths `pkgs.python3`, `pkgs.openssh`, `pkgs.nixos-anywhere`,
+`pkgs.nixos-rebuild`, `pkgs.nix`, `pkgs.hcloud`, `pkgs.systemd`, and
+`pkgs.coreutils`; no `/run/current-system` binary paths are hardcoded.
+
+Deployment-wide provider configuration lives encrypted in
+`secrets/k3s-autopersist-providers-testing.json` (testing only) with the
+provider token, provider defaults (`fsn1`, `cx23`, `ubuntu-24.04`), the
+fixed operator authorized keys, and the provisioner control SSH key. No
+client id, server id, public address, or customer SSH key is stored in
+SOPS: those live in the admin-app SQLite database and the per-client
+Hetzner server created at provisioning time. The provisioner control
+token is the `autopersist/provisioner_token` key in
+`secrets/k3s-cluster.yaml`.
+
+`deploy/sync-runtime.sh` hands the testing provider file to the
+`admin-app-providers` Secret, copies the provisioner and target flake
+(`deploy/provisioner/`) into `/persist/srv/autopersist/runtime/`, and
+restarts the service only when its source hash changes. Provisioning
+creates a temporary provider SSH key and VM, runs `nixos-anywhere`, installs
+the control/operator/customer keys, pushes the configuration with
+`nixos-rebuild switch --target-host`, and deletes the temporary key. The
+target layout is p1 BIOS boot, p2 ESP, p3 unencrypted ext4 root, p4 raw
+data; the first client unlock formats p4 as LUKS2, mounts `/mnt`, and
+subsequent unlocks verify the passphrase without storing it.
+
+Runtime state follows the PackML names (`STOPPED`, `RESETTING`, `IDLE`,
+`STARTING`, `EXECUTE`, `STOPPING`, `ABORTED`, hold/suspend states) with
+asynchronous start/stop/unlock workers and auto-refreshing admin/client
+pages while a transition is active. Stop uses SSH `systemctl poweroff`
+after unmounting `/mnt`, closing LUKS and syncing; the provider hard
+poweroff is only a fallback, because it corrupts the vfat ESP and can
+leave GRUB without a config.
+
+Hetzner's routed IPv6 `/64` is turned into a static `::1/64` address and
+`fe80::1` default route in the generated target `ipv6.nix`, so both IPv4
+and IPv6 are stored and shown in the admin/client UI. When the sandbox is
+running and unlocked, both UI surfaces show the IPv4/IPv6 SSH endpoints
+and the SSH tunnel command for ARTEX's loopback WebUI
+(`ssh -N -L 8787:127.0.0.1:8787 root@<address>`, then
+`http://127.0.0.1:8787`); the WebUI is not exposed publicly.
+
 ### Checking it
 
 ```bash
