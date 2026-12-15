@@ -394,7 +394,7 @@ in
             defaultSettings = {
               # Longhorn stores this setting as a JSON string, not an attrset.
               defaultReplicaCount = ''{"v1":"2","v2":"2"}'';
-              storageOverProvisioningPercentage = 100;
+              storageOverProvisioningPercentage = 150;
               storageMinimalAvailablePercentage = 5;
               nodeDownPodDeletionPolicy = "delete-both-statefulset-and-deployment-pod";
               autoDeletePodWhenVolumeDetachedUnexpectedly = true;
