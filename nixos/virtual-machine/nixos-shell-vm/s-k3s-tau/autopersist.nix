@@ -78,7 +78,11 @@ let
       map (field: spec.${field} // { inherit (spec) sopsFile; }) envSecretFields
     )
     envOrder;
-  envSecretFiles = map (decl: config.sops.secrets.${decl.name}.path) envSecretDecls;
+  envSecretFiles = map (decl: config.sops.secrets.${decl.name}.path) envSecretDecls
+    ++ [
+    config.sops.secrets.testing_providers_file.path
+    config.sops.secrets.autopersist_provisioner_token.path
+  ];
   envExports = lib.concatStringsSep "\n" (
     lib.mapAttrsToList
       (
@@ -86,7 +90,8 @@ let
           let
             up = lib.toUpper env;
           in
-          lib.concatStringsSep "\n" [
+          lib.concatStringsSep "\n" ([ ]
+            ++ [
             "export ${up}_DOMAINS_FILE=${lib.escapeShellArg config.sops.secrets.${spec.domains.name}.path}"
             "export ${up}_AUTHENTIK_SECRET_KEY_FILE=${lib.escapeShellArg config.sops.secrets.${spec.secret_key.name}.path}"
             "export ${up}_AUTHENTIK_POSTGRES_PASSWORD_FILE=${lib.escapeShellArg config.sops.secrets.${spec.postgres_password.name}.path}"
@@ -94,9 +99,12 @@ let
             "export ${up}_AUTHENTIK_OIDC_CLIENT_SECRET_FILE=${lib.escapeShellArg config.sops.secrets.${spec.oidc_client_secret.name}.path}"
             "export ${up}_AUTHENTIK_API_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets.${spec.api_token.name}.path}"
           ]
+            ++ lib.optional (env == "testing") "export TESTING_PROVIDERS_FILE=${lib.escapeShellArg config.sops.secrets.testing_providers_file.path}"
+          )
       )
       envSecretSpecs
   );
+  meshIp = if config.networking.hostName == "s-k3s-sigma" then "100.64.0.22" else "100.64.0.21";
 
   waitForReadableFiles = label: paths: ''
     for path in ${lib.concatMapStringsSep " " lib.escapeShellArg paths}; do
@@ -193,6 +201,8 @@ let
               export MANIFEST_DIR="$manifest_dir"
               export AUTOPERSIST_STATE_DIR="$state_root/$env"
               export AUTOPERSIST_ENVIRONMENTS="$env"
+              export AUTOPERSIST_PROVISIONER_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_provisioner_token.path}
+              export AUTOPERSIST_PROVISIONER_URLS="http://100.64.0.21:8790 http://100.64.0.22:8790"
               ${envExports}
               ${pkgs.bash}/bin/bash "$init_script"
             }
@@ -246,6 +256,30 @@ in
       mode = "0400";
       path = deployKeyPath;
     };
+    autopersist_provisioner_token = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      key = "autopersist/provisioner_token";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      path = "/run/secrets/autopersist-provisioner-token";
+      restartUnits = [
+        "autopersist-provisioner.service"
+        "autopersist-sync.service"
+      ];
+    };
+    testing_providers_file = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-autopersist-providers-testing.json";
+      key = "";
+      format = "json";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      path = "/run/secrets/autopersist-providers-testing.json";
+      restartUnits = [
+        "autopersist-sync.service"
+      ];
+    };
     "web_domains" = {
       sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
       key = "domains/web";
@@ -261,6 +295,10 @@ in
     "d /persist/srv/autopersist 0755 root root -"
     "d ${sourceRoot} 0755 root root -"
     "d ${stateRoot} 0755 root root -"
+    "d /persist/srv/autopersist/runtime 0755 root root -"
+    "d /persist/srv/autopersist/provisioner-work 0700 root root -"
+    "d /persist/srv/autopersist/provisioner-work/tmp 0700 root root -"
+    "d /persist/srv/autopersist/provisioner-home 0700 root root -"
   ];
 
   # The old services.k3s.images symlink and the Nix-generated manifest symlinks
@@ -294,6 +332,55 @@ in
       TimeoutStartSec = "15min";
     };
     script = "${lib.getExe syncSource}";
+  };
+
+  systemd.services.autopersist-provisioner = {
+    description = "Autopersist hosting provisioner and SSH unlock service";
+    after = [
+      "network-online.target"
+      "sops-install-secrets.service"
+    ];
+    wants = [ "network-online.target" "sops-install-secrets.service" ];
+    wantedBy = [ "multi-user.target" ];
+    path = [
+      pkgs.python3
+      pkgs.openssh
+      pkgs.nixos-anywhere
+      pkgs.nix
+      pkgs.hcloud
+      pkgs.gitMinimal
+      pkgs.gnutar
+      pkgs.gzip
+      pkgs.coreutils
+      pkgs.bash
+      pkgs.cacert
+      pkgs.jq
+      pkgs.curl
+    ];
+    preStart = waitForReadableFiles "autopersist provisioner" [
+      config.sops.secrets.autopersist_provisioner_token.path
+    ];
+    unitConfig.ConditionPathExists = "/persist/srv/autopersist/runtime/provisioner.py";
+    environment = {
+      HOME = "/persist/srv/autopersist/provisioner-home";
+      TMPDIR = "/persist/srv/autopersist/provisioner-work/tmp";
+      SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      NIX_CONFIG = "experimental-features = nix-command flakes\n";
+      AUTOPERSIST_PROVISIONER_LISTEN_HOST = meshIp;
+      AUTOPERSIST_PROVISIONER_LISTEN_PORT = "8790";
+      AUTOPERSIST_PROVISIONER_TOKEN_FILE = config.sops.secrets.autopersist_provisioner_token.path;
+      AUTOPERSIST_PROVISIONER_WORK_DIR = "/persist/srv/autopersist/provisioner-work";
+    };
+    serviceConfig = {
+      Type = "simple";
+      ExecStart = "${pkgs.python3}/bin/python3 /persist/srv/autopersist/runtime/provisioner.py";
+      Restart = "always";
+      RestartSec = 5;
+      DynamicUser = false;
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = false;
+    };
   };
 
   systemd.timers.autopersist-sync = {
