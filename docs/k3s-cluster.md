@@ -3,8 +3,10 @@
 The cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
 `100.64.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.64.0.22`), with an
 external three-member etcd datastore. The third etcd member runs on `s-delta`
-(`100.64.0.20`) without a kubelet or workloads. Any one etcd member can be
-lost while the other two retain quorum.
+(`100.64.0.20`), which also joins as a tainted, ingress-only k3s agent
+(`ingress-node=true`, taint `ingress=true:NoSchedule`). No regular workloads
+schedule there; it only runs the `traefik-ingress` DaemonSet for the public
+edge. Any one etcd member can be lost while the other two retain quorum.
 
 ## Control-plane state
 
@@ -15,9 +17,14 @@ lost while the other two retain quorum.
   (`/persist-state/etcd`) live on each VM's local `/persist-state` disk
   (`state.qcow2` on the host, `/dev/vdb` in the guest) because overlayfs
   cannot run on the virtiofs share and etcd needs a local block filesystem.
-- Both k3s servers use
-  `--datastore-endpoint=https://100.64.0.20:2379,https://100.64.0.21:2379,https://100.64.0.22:2379`
-  with the mutual-TLS etcd certificates from `secrets/etcd-cluster.yaml`.
+- The etcd members are `https://100.64.0.20:2379` (`s-delta`),
+  `https://100.64.0.21:2379` (`s-k3s-tau`) and `https://100.64.0.22:2379`
+  (`s-k3s-sigma`), using the mutual-TLS certificates from
+  `secrets/etcd-cluster.yaml`. Each k3s server's datastore client list contains
+  only its own local member plus `s-delta`; the other k3s VM is deliberately
+  not in that client pool so its outage cannot stall the surviving API server.
+  The controller-manager and cloud-controller-manager leader leases use
+  60s/40s deadlines and node-monitor-grace-period is 30s.
 - Secrets at rest use the `k3s_encryption_config` key in
   `secrets/k3s-cluster.yaml`, installed at
   `/var/lib/rancher/k3s/server/cred/encryption-config.json`.
@@ -39,8 +46,9 @@ certificate.
   `topology.kubernetes.io/zone` label.
 - Longhorn's replica store is a 12 GiB ext4 loop image at
   `/persist-state/longhorn.img`, mounted at `/var/lib/longhorn` before k3s
-  starts and grown automatically from older 8 GiB images. The
-  `storage-over-provisioning-percentage` setting is 150 so the three
+  starts and grown automatically from older 8 GiB images. Longhorn setup is
+  server-only; the tainted `s-delta` ingress agent never mounts a replica
+  store. The `storage-over-provisioning-percentage` setting is 150 so the three
   environments' declared PVCs (about 10 GiB total, two replicas each) schedule
   across the two 12 GiB stores.
 - Longhorn invokes host tools through `nsenter` by bare name, so `iscsiadm`,
@@ -84,8 +92,15 @@ certificate.
   Each CSI controller Deployment runs two replicas with hard anti-affinity,
   one per node. The Helm release is kept deployed; a fresh boot runs the k3s
   HelmChart job and upgrades/applies the chart without interrupting a rollout.
-- Traefik runs as a DaemonSet on both servers; `s-delta`'s public edge uses
-  `s-k3s-tau` as primary and `s-k3s-sigma` as failover.
+- Traefik runs as the `traefik` DaemonSet on both control-plane servers
+  (hostPort 80/443). `s-delta` runs a separate `traefik-ingress` DaemonSet,
+  pinned to the `ingress-node=true` label and tolerating the ingress taint,
+  listening on 8080/8443. `s-delta`'s nginx remains the public TLS/ACME/cache
+  and mail stream edge and proxies HTTP only to the local ingress at
+  `127.0.0.1:8080`; `/healthz` is proxied to the real backend instead of being
+  answered locally by nginx. When `s-k3s-tau` is down, `s-k3s-sigma` keeps the
+  control plane and reschedules pods to itself; public requests fail fast while
+  endpoints move and recover without the edge dialling a dead node.
 
 ## Checking it
 

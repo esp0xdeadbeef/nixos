@@ -4,10 +4,11 @@ Mesh address `100.64.0.21`. Together with `s-k3s-sigma` (`100.64.0.22`) and the
 third etcd member on `s-delta` (`100.64.0.20`) this guest forms the
 three-member control plane. Both k3s guests are `server` nodes using the
 external etcd datastore; either VM can be lost while the remaining two etcd
-voters keep quorum. Traefik runs as a DaemonSet on both VMs and the public edge
-on `s-delta` forwards 80/443 with `s-k3s-sigma` as failover. The k3s API is
-dialled over the mesh only, at `https://100.64.0.21:6443` and
-`https://100.64.0.22:6443`.
+voters keep quorum. Traefik runs as a DaemonSet on both VMs, while a separate
+ingress-only `traefik-ingress` DaemonSet runs on the tainted `s-delta` k3s agent;
+`s-delta`'s nginx edge terminates public TLS/ACME and proxies only to that local
+ingress at `127.0.0.1:8080`. The k3s API is dialled over the mesh only, at
+`https://100.64.0.21:6443` and `https://100.64.0.22:6443`.
 
 ## Two files must exist on the host before the first boot
 

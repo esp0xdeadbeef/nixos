@@ -2,7 +2,11 @@
 
 A copy of `s-gamma`'s configuration, repurposed as an ingress-only VPS: it owns
 the public address and terminates TLS, then proxies to services that live on
-owned hardware over `nebula.mesh`.
+owned hardware over `nebula.mesh`. It is also a tainted, ingress-only k3s
+agent (`ingress-node=true`, taint `ingress=true:NoSchedule`) that runs the
+public-edge `traefik-ingress` DaemonSet on 8080/8443; nginx owns public 80/443
+and proxies HTTP only to that local ingress at `127.0.0.1:8080`, while the
+existing third etcd member continues to run on the host.
 
 ## What is imported, and what is copied but not
 
@@ -15,8 +19,8 @@ Not everything should run twice, though, and the reasons are not stylistic:
 | `base.nix`, `boot.nix`, `disko.nix`, `hardware.nix`, `packages.nix`, `ssh.nix`, `upgrade.nix` | yes | host boilerplate, no state |
 | `impermanence.nix` | yes | trimmed: `/persist` holds no mail/DNS/vmail |
 | `network.nix` | yes | rewritten for a Hetzner cloud NIC (no sops address env) |
-| `ingress.nix` | yes | the actual job: nginx -> mesh upstreams |
-| `mail.nix`, `dns.nix`, `meet.nix`, `cert.nix`, `health.nix`, `github-token.nix`, `web.nix` | no | they are s-gamma's *services*, not its ingress. Two MX, two authoritative DNS servers and two copies of `/var/vmail` are how you corrupt mail; the ingress host must hold no durable data at all |
+| `ingress.nix` | yes | the actual job: nginx TLS/ACME edge -> local k3s ingress |
+| `mail.nix`, `dns.nix`, `cert.nix`, `health.nix`, `github-token.nix`, `web.nix` | no | they are s-gamma's *services*, not its ingress. Two MX, two authoritative DNS servers and two copies of `/var/vmail` are how you corrupt mail; the ingress host must hold no durable data at all |
 
 Their presence is deliberate: turning one on later is an import line, not a
 rewrite. Their sops references still point at `secrets/s-gamma*.yaml`, so they
@@ -26,7 +30,9 @@ must be re-pointed before being imported here.
 
 The live data on `s-gamma` (`/persist`: `/var/vmail`, DKIM keys, knot zones,
 dovecot/postfix state, journals) is **not** migrated. This host starts with an
-empty `/persist` and only ever needs `/var/lib/acme`.
+empty `/persist`; its persistent state is `/var/lib/acme`, the knot and etcd
+state, and the k3s agent state under `/persist/var/lib/rancher` and
+`/persist/k3s`.
 
 ## Mesh identity: issuing and copying the keys
 

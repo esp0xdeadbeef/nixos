@@ -56,6 +56,9 @@ in
     # Both servers run the same runtime sync, so either surviving VM can render
     # manifests and has the admin-app image in its local containerd store.
     ../s-k3s-tau/autopersist.nix
+    # Keep the Traefik DaemonSet manifests owned by both servers rather than
+    # only the tau host image, so a sigma-only restart still reconciles them.
+    ../s-k3s-tau/ingress.nix
     # The agent reaches the control plane over the mesh, so the mesh profile has
     # to be imported here as well -- without it there is no nebula unit, no mesh
     # address and k3s can never connect.

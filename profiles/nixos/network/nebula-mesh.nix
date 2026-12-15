@@ -66,6 +66,29 @@ in
       lighthouse = {
         am_lighthouse = false;
         hosts = [ lighthouseAddress cobaltLighthouseAddress ];
+        # Do not advertise virtual/container interfaces as underlay endpoints.
+        # On k3s nodes flannel.1 and cni0 live in the pod network; a peer that
+        # tried to reach those as an underlay address would route the Nebula
+        # handshake through the very VXLAN tunnel it is trying to establish.
+        # Every interface rule is deny, so unmatched physical/VLAN interfaces
+        # remain advertised.
+        local_allow_list.interfaces = {
+          "lo" = false;
+          "flannel.*" = false;
+          "cni.*" = false;
+          "veth.*" = false;
+          "docker.*" = false;
+          "br-.*" = false;
+          "podman.*" = false;
+          "virbr.*" = false;
+          "lxcbr.*" = false;
+          "nebula.*" = false;
+        };
+        # Never treat the k3s pod network as an underlay endpoint either, even
+        # if a peer has a stale advertised address from before this filter.
+        remote_allow_list = {
+          "10.42.0.0/16" = false;
+        };
       };
       relay = {
         am_relay = false;

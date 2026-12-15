@@ -77,12 +77,67 @@ let
                   "--entrypoints.websecure.forwardedHeaders.insecure=true"
                   "--providers.kubernetesingress.ingressclass=traefik"
                   "--api.dashboard=false"
+                  # Never hang forever on a stale pod endpoint whose node just
+                  # died; fail fast so the client sees 502 while Kubernetes
+                  # reschedules the endpoint.
+                  "--serversTransport.forwardingTimeouts.dialTimeout=3s"
+                  "--serversTransport.forwardingTimeouts.responseHeaderTimeout=10s"
                 ];
                 ports = [
                   { name = "web"; containerPort = 80; hostPort = 80; protocol = "TCP"; }
                   { name = "websecure"; containerPort = 443; hostPort = 443; protocol = "TCP"; }
                   { name = "traefik"; containerPort = 8080; protocol = "TCP"; }
                 ];
+              }
+            ];
+          };
+        };
+      };
+    }
+    {
+      # The public edge on s-delta is itself an ingress-only k3s node (tainted
+      # NoSchedule). Its local Traefik listens on 8080/8443 so the host's nginx
+      # can keep owning public 80/443 and terminate TLS/ACME. This DaemonSet
+      # targets only that ingress node; the `traefik` DaemonSet above remains
+      # on the untainted control-plane servers.
+      apiVersion = "apps/v1";
+      kind = "DaemonSet";
+      metadata = { name = "traefik-ingress"; namespace = "kube-system"; labels.app = "traefik-ingress"; };
+      spec = {
+        selector.matchLabels.app = "traefik-ingress";
+        template = {
+          metadata.labels.app = "traefik-ingress";
+          spec = {
+            serviceAccountName = "traefik";
+            automountServiceAccountToken = true;
+            hostNetwork = true;
+            dnsPolicy = "ClusterFirstWithHostNet";
+            nodeSelector.ingress-node = "true";
+            tolerations = [
+              { key = "ingress"; operator = "Exists"; effect = "NoSchedule"; }
+            ];
+            containers = [
+              {
+                name = "traefik";
+                image = image;
+                args = [
+                  "--entrypoints.web.address=:8080"
+                  "--entrypoints.websecure.address=:8443"
+                  "--entrypoints.web.forwardedHeaders.insecure=true"
+                  "--entrypoints.websecure.forwardedHeaders.insecure=true"
+                  "--providers.kubernetesingress.ingressclass=traefik"
+                  "--api.dashboard=false"
+                  "--serversTransport.forwardingTimeouts.dialTimeout=3s"
+                  "--serversTransport.forwardingTimeouts.responseHeaderTimeout=10s"
+                ];
+                ports = [
+                  { name = "web"; containerPort = 8080; hostPort = 8080; protocol = "TCP"; }
+                  { name = "websecure"; containerPort = 8443; hostPort = 8443; protocol = "TCP"; }
+                ];
+                resources = {
+                  requests = { cpu = "50m"; memory = "64Mi"; };
+                  limits = { memory = "256Mi"; };
+                };
               }
             ];
           };

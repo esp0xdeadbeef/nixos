@@ -53,6 +53,20 @@
       sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
     });
 
+  # This guest rides VLAN 4 (the LAN behind the VPN gateway) instead of the
+  # base host-config's default VLAN 2. The host-config still creates the VLAN 2
+  # bridge/interface; only its L3 configuration is turned off.
+  systemd.network.networks."30-vlan2".networkConfig = {
+    DHCP = lib.mkForce "no";
+    IPv6AcceptRA = lib.mkForce "no";
+    LinkLocalAddressing = lib.mkForce "no";
+  };
+  systemd.network.networks."30-vlan4".networkConfig = {
+    DHCP = lib.mkForce "ipv4";
+    IPv6AcceptRA = lib.mkForce "yes";
+    LinkLocalAddressing = lib.mkForce "ipv6";
+  };
+
   local.k3s = {
     enable = true;
     role = "server";

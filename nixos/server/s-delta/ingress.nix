@@ -1,9 +1,9 @@
-# The public ingress: nginx here, services on owned hardware.
+# The public ingress: nginx TLS/ACME edge in front of the local k3s ingress node.
 #
-# This host is the only machine with a public address. It terminates the
-# connection and forwards to a mesh target, so the thing that scales with
-# traffic is a stateless proxy (certs + a vhost) rather than a machine that also
-# has to hold state.
+# This host is the only machine with a public address. It terminates TLS and
+# forwards to the local k3s Traefik ingress (this host is itself a tainted,
+# ingress-only k3s agent), so ingress routing and node failover are handled by
+# Kubernetes rather than by guessing which control-plane node is awake.
 #
 # Two properties are deliberate:
 #
@@ -11,9 +11,9 @@
 #    names to boot. Which host it serves is decided by the `Host` header, which
 #    is forwarded to the upstream unchanged -- and concrete domains are a SOPS
 #    value in this repo, not a `.nix` literal (see domain-onboarding.md).
-#  * **Failure moves to the next upstream.** `max_fails`/`fail_timeout` plus
-#    `proxy_next_upstream` is what makes "whichever node is on" true: the
-#    ingress does not need to know which R730 is awake today.
+#  * **Local ingress only.** The local Traefik DaemonSet instance on this host
+#    is the only HTTP upstream. It routes to pods through Kubernetes, so a
+#    remote node being off never causes nginx to dial a black-holed address.
 { config
 , lib
 , pkgs
@@ -29,15 +29,13 @@ in
 
     upstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      # k3s keeps servicelb enabled, so the Traefik LoadBalancer binds 80/443
-      # on the node through klipper-lb and the edge can dial the plain port.
-      # The second node is a backup target: nginx fails over on its own, which
-      # works on an L3 mesh where a VIP cannot float.
-      default = [ "100.64.0.21:80" "100.64.0.22:80" ];
+      # The local Traefik ingress node on this host listens on 8080 because
+      # nginx owns the public 80/443 listener and terminates TLS/ACME here.
+      default = [ "127.0.0.1:8080" ];
       example = [ "100.64.0.16:8080" ];
       description = ''
-        Mesh `host:port` targets, tried in order. These are services on owned
-        infrastructure, reached over `nebula.mesh` -- never a public address.
+        `host:port` targets, tried in order. Primaries are local or mesh
+        targets reached over `nebula.mesh` -- never a public address.
 
         A target that answers on its own port (not 80/443) keeps the ingress
         free of assumptions about how the service is deployed.
@@ -49,8 +47,9 @@ in
       default = [ ];
       description = ''
         Targets used only while every primary is failing, in declaration order.
-        This is where a laptop belongs: `l-envil` can serve the site when both
-        R730s are off, and is never preferred over them.
+        The local k3s ingress node is the only HTTP upstream; remote Traefik
+        nodes must not be fallbacks because a dead node would black-hole the
+        request again.
       '';
     };
 
@@ -184,6 +183,9 @@ in
         locations."= /status" = {
           proxyPass = "http://mesh/";
           extraConfig = ''
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 3;
+            proxy_connect_timeout 3s;
             proxy_cache site;
             proxy_cache_valid 200 5s;
             # nginx replaces inherited add_header directives as soon as a
@@ -222,9 +224,15 @@ in
         };
 
         locations."= /healthz" = {
-          # Proves the ingress itself, independently of any backend.
-          return = "200 'ok\n'";
+          # Reflect the real backend health instead of answering 200 from nginx
+          # regardless of whether the ingress route has a live pod. No cache:
+          # a health check must never be served stale.
+          proxyPass = "http://mesh/healthz";
           extraConfig = ''
+            proxy_next_upstream error timeout http_502 http_503 http_504;
+            proxy_next_upstream_tries 1;
+            proxy_connect_timeout 3s;
+            proxy_read_timeout 15s;
             # nginx replaces inherited add_header directives as soon as a
             # location declares one, so the security headers are repeated here.
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
@@ -232,7 +240,6 @@ in
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
             add_header Content-Security-Policy $ingress_csp always;
             add_header X-Frame-Options "DENY" always;
-            default_type text/plain;
             add_header Cache-Control "no-store" always;
           '';
         };

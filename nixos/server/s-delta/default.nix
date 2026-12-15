@@ -1,6 +1,7 @@
 { inputs
 , lib
 , name
+, config
 , relativeRepo
 , profiles
 , ...
@@ -23,7 +24,7 @@ in
     profiles.nixos.network.nebula-mesh
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
-    profiles.nixos.containers.etcd
+    profiles.nixos.containers.k3s
 
     ./base.nix
     ./impermanence.nix
@@ -57,12 +58,23 @@ in
   ]
     (_: {
       sopsFile = nebulaSopsFile;
-    });
+    })
+  // {
+    "s-delta-k3s-token" = {
+      sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+      key = "k3s-cluster-token";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      restartUnits = [ "k3s.service" ];
+    };
+  };
 
   local.ingress.enable = true;
 
-  # Third etcd voter, on its own always-on failure domain. It is an etcd
-  # process only: no kubelet and no Kubernetes workloads on this 1 GB VPS.
+  # Third etcd voter, on its own always-on failure domain, plus a tainted
+  # ingress-only k3s agent: no ordinary workloads run on this 1 GB VPS, only
+  # the k3s-managed Traefik ingress node that the local nginx edge dials.
   local.etcd = {
     enable = true;
     name = "s-delta";
@@ -70,16 +82,31 @@ in
     dataDir = "/var/lib/etcd";
   };
 
+  local.k3s = {
+    enable = true;
+    role = "agent";
+    # The agent discovers the remaining API servers from whichever one it
+    # joins; sigma is the always-preferred control-plane endpoint.
+    serverAddr = "https://100.64.0.22:6443";
+    tlsSans = [ "100.64.0.20" ];
+    stateRoot = "/persist";
+    tokenFile = config.sops.secrets."s-delta-k3s-token".path;
+  };
+
+  services.k3s.nodeLabel = [ "ingress-node=true" ];
+  services.k3s.nodeTaint = [ "ingress=true:NoSchedule" ];
+
   # The certificate still lives on this box (lego wrote it); the vhost terminates
-  # TLS here and proxies plain HTTP to the cluster ingress, so the private key
-  # never has to exist in the cluster yet.
+  # TLS here and proxies plain HTTP to the local k3s ingress node, so the private
+  # key never has to exist in the cluster yet.
   local.ingress.tls = {
     enable = true;
     certificate = "/var/lib/acme/ingress/fullchain.pem";
     certificateKey = "/var/lib/acme/ingress/key.pem";
   };
 
-  # No /persist state beyond the certificate cache: this host owns no mail, no
-  # DNS zones and no site content. See impermanence.nix.
+  # Besides the host's existing persisted ACME/knot/etcd state, /persist also
+  # carries the k3s agent state (containerd, node credential, rancher data).
+  # This host owns no mail, no DNS zones and no site content. See impermanence.nix.
   system.stateVersion = "26.05";
 }
