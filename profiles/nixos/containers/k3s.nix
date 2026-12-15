@@ -22,6 +22,8 @@ let
   # /persist-state btrfs disk where overlayfs works and snapshots are cheap.
   # The rest of /var/lib/rancher (server DB, local-path volumes) stays on the
   # backed-up virtiofs /persist share.
+  safeHostName = lib.replaceStrings [ "-" ] [ "_" ] config.networking.hostName;
+
   containerdStateDir = "/persist-state/k3s/containerd";
   containerdMountPoint = "/var/lib/rancher/k3s/agent/containerd";
   rancherEtcStateDir = "/persist-state/k3s/etc-rancher";
@@ -41,9 +43,15 @@ let
     if ! ${pkgs.util-linux}/bin/mountpoint -q /etc/rancher; then
       ${pkgs.util-linux}/bin/mount --bind ${rancherEtcStateDir} /etc/rancher
     fi
+    if [ -r ${config.sops.templates."k3s-encryption-config".path} ]; then
+      install -d -m 0700 /var/lib/rancher/k3s/server/cred
+      install -m 0600 ${config.sops.templates."k3s-encryption-config".path} /var/lib/rancher/k3s/server/cred/encryption-config.json
+    fi
   '';
 in
 {
+  imports = [ ./etcd.nix ];
+
   options.local.k3s = {
     enable = lib.mkEnableOption "k3s on this host";
 
@@ -106,6 +114,10 @@ in
         assertion = cfg.role != "agent" || cfg.serverAddr != null;
         message = "local.k3s: role = \"agent\" needs serverAddr (the control plane's nebula address).";
       }
+      {
+        assertion = cfg.role != "server" || cfg.tlsSans != [ ];
+        message = "local.k3s: a server needs tlsSans (its nebula address) for nodeIP and etcd.";
+      }
     ];
 
     # The VM root is rebuilt from the image on every start, so k3s state has to
@@ -123,6 +135,28 @@ in
       mode = "0400";
       restartUnits = [ "k3s.service" "k3s-agent.service" ];
     };
+
+    sops.secrets."k3s_encryption_config" = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      restartUnits = [ "k3s.service" ];
+    };
+
+    sops.templates."k3s-encryption-config" = {
+      content = config.sops.placeholder."k3s_encryption_config";
+      owner = "root";
+      group = "root";
+      mode = "0600";
+    };
+
+    # The etcd members are one per failure domain: s-delta + the two k3s
+    # server VMs. Every server uses the same external etcd datastore.
+    local.etcd.enable = lib.mkDefault (cfg.role == "server");
+    local.etcd.name = lib.mkDefault config.networking.hostName;
+    local.etcd.ip = lib.mkDefault (if cfg.tlsSans != [ ] then lib.head cfg.tlsSans else "");
+    local.etcd.dataDir = lib.mkDefault "/persist-state/etcd";
 
     systemd.tmpfiles.rules = [
       "d /persist/var/lib/rancher 0700 root root -"
@@ -188,6 +222,8 @@ in
       {
         enable = true;
         inherit (cfg) role;
+        nodeIP = lib.mkIf (cfg.tlsSans != [ ]) (lib.head cfg.tlsSans);
+        nodeExternalIP = lib.mkIf (cfg.tlsSans != [ ]) (lib.head cfg.tlsSans);
         # Keep image/container setup headroom for large first-time pulls and
         # unpacks on the external links; cancelling CreateContainer leaves
         # containerd name reservations behind and wedges the retries.
@@ -210,9 +246,12 @@ in
         ] ++ lib.optionals (cfg.role == "server") [
           "--disable=servicelb"
           "--disable=traefik"
-          # The ingress must be reachable over the mesh, not the VM's LAN NIC.
-        ] ++ lib.optional (cfg.tlsSans != [ ]) "--node-external-ip=${lib.head cfg.tlsSans}"
-        ++ map (san: "--tls-san=${san}") cfg.tlsSans;
+          "--datastore-endpoint=https://100.64.0.20:2379,https://100.64.0.21:2379,https://100.64.0.22:2379"
+          "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
+          "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"
+          "--datastore-keyfile=${config.sops.secrets."etcd_${safeHostName}_key".path}"
+          "--secrets-encryption"
+        ] ++ map (san: "--tls-san=${san}") cfg.tlsSans;
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is
         # being retired by the Kubernetes project, so this deliberately does not

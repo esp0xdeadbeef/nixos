@@ -36,7 +36,6 @@ in
     "nebula-host-key"
     "nebula-lighthouse-public-ip"
     "nebula-cobalt-lighthouse-public-ip"
-    "k3s-node-token"
   ]
     (_: {
       sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma.yaml";
@@ -44,10 +43,10 @@ in
 
   local.k3s = {
     enable = true;
-    role = "agent";
+    role = "server";
+    tlsSans = [ "100.64.0.22" ];
     # tokenFile comes from the k3s profile, which reads the shared cluster token
-    # (secrets/k3s-cluster.yaml). A host-local token would silently diverge.
-    serverAddr = "https://100.64.0.21:6443";
+    # (secrets/k3s-cluster.yaml).
   };
 
 

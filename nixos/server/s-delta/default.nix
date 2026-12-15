@@ -23,6 +23,7 @@ in
     profiles.nixos.network.nebula-mesh
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
+    profiles.nixos.containers.etcd
 
     ./base.nix
     ./impermanence.nix
@@ -59,6 +60,15 @@ in
     });
 
   local.ingress.enable = true;
+
+  # Third etcd voter, on its own always-on failure domain. It is an etcd
+  # process only: no kubelet and no Kubernetes workloads on this 1 GB VPS.
+  local.etcd = {
+    enable = true;
+    name = "s-delta";
+    ip = "100.64.0.20";
+    dataDir = "/persist/etcd";
+  };
 
   # The certificate still lives on this box (lego wrote it); the vhost terminates
   # TLS here and proxies plain HTTP to the cluster ingress, so the private key

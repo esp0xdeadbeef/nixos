@@ -291,6 +291,16 @@ creation_rules:
           - *l-esp-deadbeef
           - *s-delta
 
+  - path_regex: '^(secrets/)*etcd-cluster\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-delta
+          - *s-k3s-tau
+          - *s-k3s-sigma
+          - *l-esp-root
+          - *l-esp-deadbeef
+
   - path_regex: '^(secrets/)*s-k3s-tau\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
