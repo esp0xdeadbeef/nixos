@@ -257,6 +257,15 @@ in
       mode = "0400";
       path = deployKeyPath;
     };
+    artex_deploy_key = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      key = "artex/deploy_key";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      path = "/run/secrets/artex-deploy-key";
+      restartUnits = [ "autopersist-provisioner.service" ];
+    };
     autopersist_provisioner_token = {
       sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
       key = "autopersist/provisioner_token";
@@ -361,6 +370,7 @@ in
     ];
     preStart = waitForReadableFiles "autopersist provisioner" [
       config.sops.secrets.autopersist_provisioner_token.path
+      config.sops.secrets.artex_deploy_key.path
     ];
     unitConfig.ConditionPathExists = "/persist/srv/autopersist/runtime/provisioner.py";
     environment = {
@@ -372,6 +382,9 @@ in
       AUTOPERSIST_PROVISIONER_LISTEN_PORT = "8790";
       AUTOPERSIST_PROVISIONER_TOKEN_FILE = config.sops.secrets.autopersist_provisioner_token.path;
       AUTOPERSIST_PROVISIONER_WORK_DIR = "/persist/srv/autopersist/provisioner-work";
+      AUTOPERSIST_ARTEX_DEPLOY_KEY_FILE = config.sops.secrets.artex_deploy_key.path;
+      AUTOPERSIST_ARTEX_REPO_URL = "git@github.com:esp0xdeadbeef/ARTEX.git";
+      AUTOPERSIST_ARTEX_COMMIT = "e7cd9853cfc13092f7f2ce0f11830bb70baab6af";
     };
     serviceConfig = {
       Type = "simple";
