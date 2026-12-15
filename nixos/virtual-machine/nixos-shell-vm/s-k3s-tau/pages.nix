@@ -55,11 +55,11 @@ let
             tolerations:
               - { key: "node.kubernetes.io/not-ready", operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
               - { key: "node.kubernetes.io/unreachable", operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
-            topologySpreadConstraints:
-              - maxSkew: 1
-                topologyKey: kubernetes.io/hostname
-                whenUnsatisfiable: ScheduleAnyway
-                labelSelector: { matchLabels: { app: home-page } }
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: { matchLabels: { app: home-page } }
+                    topologyKey: kubernetes.io/hostname
             containers:
               - name: nginx
                 image: nginx:alpine

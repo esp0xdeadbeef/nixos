@@ -110,17 +110,9 @@ let
             serviceAccountName = "coredns";
             nodeSelector."kubernetes.io/os" = "linux";
             inherit tolerations;
-            topologySpreadConstraints = [
+            affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
               {
-                maxSkew = 1;
                 topologyKey = "kubernetes.io/hostname";
-                whenUnsatisfiable = "ScheduleAnyway";
-                labelSelector.matchLabels."k8s-app" = "kube-dns";
-              }
-              {
-                maxSkew = 1;
-                topologyKey = "topology.kubernetes.io/zone";
-                whenUnsatisfiable = "ScheduleAnyway";
                 labelSelector.matchLabels."k8s-app" = "kube-dns";
               }
             ];

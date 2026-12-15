@@ -41,6 +41,7 @@
       metadata = { name = "acme-dns"; namespace = "kube-system"; };
       spec = {
         replicas = 2;
+        strategy.type = "Recreate";
         selector.matchLabels.app = "acme-dns";
         template = {
           metadata.labels.app = "acme-dns";
@@ -49,13 +50,10 @@
               { key = "node.kubernetes.io/not-ready"; operator = "Exists"; effect = "NoExecute"; tolerationSeconds = 30; }
               { key = "node.kubernetes.io/unreachable"; operator = "Exists"; effect = "NoExecute"; tolerationSeconds = 30; }
             ];
-            affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution = [
+            affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
               {
-                weight = 100;
-                podAffinityTerm = {
-                  topologyKey = "kubernetes.io/hostname";
-                  labelSelector.matchLabels.app = "acme-dns";
-                };
+                topologyKey = "kubernetes.io/hostname";
+                labelSelector.matchLabels.app = "acme-dns";
               }
             ];
             containers = [{
