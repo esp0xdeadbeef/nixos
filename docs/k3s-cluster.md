@@ -25,9 +25,14 @@ edge. Any one etcd member can be lost while the other two retain quorum.
   not in that client pool so its outage cannot stall the surviving API server.
   The controller-manager and cloud-controller-manager leader leases use
   60s/40s deadlines and node-monitor-grace-period is 30s.
-- Secrets at rest use the `k3s_encryption_config` key in
-  `secrets/k3s-cluster.yaml`, installed at
-  `/var/lib/rancher/k3s/server/cred/encryption-config.json`.
+- Secrets at rest use the `k3s/encryption_config` key in the shared
+  `secrets/k3s-cluster.yaml` (alongside `k3s/token`, the web domain list and
+  the deploy key), installed at
+  `/var/lib/rancher/k3s/server/cred/encryption-config.json`. Each Authentik
+  environment has its own nested SOPS document
+  (`secrets/k3s-cluster-prod.yaml`, `secrets/k3s-cluster-staging.yaml`,
+  `secrets/k3s-cluster-testing.yaml`) with `authentik/*` and `domains` keys.
+  The SOPS files use two-space YAML indentation.
 - `k3s-etcd-snapshot.timer` on each server writes daily
   `etcd-<host>-<timestamp>.db` snapshots with `etcdctl snapshot save`, trying
   each member in turn and retaining 14 days.
@@ -55,13 +60,15 @@ certificate.
   `dmsetup`, `blkid`, `mkfs.ext4`, `mkfs.xfs`, `mount.nfs`, `cryptsetup`,
   `modprobe`, `fstrim`, `mount`, and `umount` are exposed under `/usr/bin` and
   `/usr/sbin` by tmpfiles; `dm_crypt` is loaded at boot.
-- The service runs three isolated environments: `prod` (SOPS `prod_domains`)
-  in namespaces `admin`/`authentik` (existing PVCs retained), `staging`
-  (SOPS `staging_domains`) in `staging-admin`/`staging-authentik`, and
-  `testing` (SOPS `testing_domains`) in
+- The service runs three isolated environments: `prod` (SOPS `domains` in
+  `secrets/k3s-cluster-prod.yaml`) in namespaces `admin`/`authentik` (existing
+  PVCs retained), `staging` (`secrets/k3s-cluster-staging.yaml`) in
+  `staging-admin`/`staging-authentik`, and `testing`
+  (`secrets/k3s-cluster-testing.yaml`) in
   `testing-admin`/`testing-authentik`. Each environment has its own Authentik
   DB/credentials, admin-app SQLite state, OIDC issuer, and Longhorn PVCs; only
-  the public static site is shared across all `web_domains`.
+  the public static site is shared across the `domains/web` list in
+  `secrets/k3s-cluster.yaml`.
 - The service PVCs in every environment (`admin-app-data`, `authentik-data`,
   `authentik-backup`, `data-authentik-postgresql-0`) are Longhorn volumes.
 - Mail runs as a single-replica k3s Deployment (`mail` namespace) on one

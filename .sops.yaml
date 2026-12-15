@@ -77,7 +77,7 @@ creation_rules:
           - *l-portal-root
           - *l-portal-deadbeef
 
-  - path_regex: '^(secrets/)*k3s-cluster\.(env|ya?ml)$'
+  - path_regex: '^(secrets/)*k3s-cluster(-(prod|staging|testing))?\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:

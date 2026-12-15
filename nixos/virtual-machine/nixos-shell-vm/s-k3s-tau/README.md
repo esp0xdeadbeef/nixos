@@ -49,9 +49,9 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
 - The k3s API datastore is an external three-member etcd cluster: one member on
   `s-delta` and one on each k3s VM, with mutual TLS and etcd data on
   `/persist-state/etcd` (the VMs) or `/var/lib/etcd` persisted under
-  `/persist/var/lib/etcd` (`s-delta`). Both k3s servers point at all three
-  endpoints and encrypt Secrets at rest with the SOPS-supplied
-  `k3s_encryption_config` installed to
+  `/persist/var/lib/etcd` (`s-delta`). Both k3s servers point at the external
+  etcd endpoints and encrypt Secrets at rest with the SOPS-supplied
+  `k3s/encryption_config` key from `secrets/k3s-cluster.yaml`, installed to
   `/var/lib/rancher/k3s/server/cred/encryption-config.json`.
 - `k3s-etcd-snapshot.timer` on each server writes a daily `etcdctl snapshot
   save` snapshot to `/var/lib/rancher/k3s/server/db/snapshots/etcd-<host>-*.db`,
@@ -73,10 +73,12 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
   Authentik `server`, `worker`, and PostgreSQL are co-located by required pod
   affinity because the shared media PVC is ReadWriteOnce.
 - The service runs three isolated environments in the cluster: `prod`
-  (SOPS `prod_domains`, namespaces `admin`/`authentik`), `staging` (SOPS
-  `staging_domains`, `staging-admin`/`staging-authentik`), and `testing`
-  (SOPS `testing_domains`, `testing-admin`/`testing-authentik`). Each has its
-  own Authentik instance,
+  (`secrets/k3s-cluster-prod.yaml`, namespaces `admin`/`authentik`), `staging`
+  (`secrets/k3s-cluster-staging.yaml`, `staging-admin`/`staging-authentik`),
+  and `testing` (`secrets/k3s-cluster-testing.yaml`,
+  `testing-admin`/`testing-authentik`). Each file has nested `authentik/*` and
+  `domains` keys with two-space YAML indentation. Each environment has its own
+  Authentik instance,
   PostgreSQL and admin-app PVCs on Longhorn, SOPS credentials, OIDC issuer,
   and ingress hostnames. Staging/testing PVCs are sized 256Mi/256Mi/512Mi/1Gi
   to fit within the 12 GiB Longhorn replica disks alongside prod's existing
@@ -117,10 +119,10 @@ environment branch to a commit already tested in the preceding environment;
 the sync checks out each branch separately under
 `/persist/srv/autopersist/checkouts/<environment>`, with image-build state at
 `/persist/srv/autopersist/state/<environment>`. The per-environment domain
-lists plus Authentik/admin-app secret paths (`prod_domains`, `staging_domains`,
-`testing_domains` and the matching `authentik_*` / `staging_authentik_*` /
-`testing_authentik_*` keys) are passed in by this host's SOPS declarations.
-Both k3s servers import this runtime-sync module and run the same sync service
+lists plus the per-environment `authentik/*` and `domains` keys are read from
+`secrets/k3s-cluster-{prod,staging,testing}.yaml` and passed in by this host's
+SOPS declarations. Both k3s servers import this runtime-sync module and run the
+same sync service
 and timer, so either surviving server can render manifests and has each
 environment's revision-tagged admin-app image locally.
 
@@ -136,9 +138,10 @@ environment (`prod`, `staging`, or `testing`):
 - uses separate namespaces (`admin`/`authentik` for prod, `staging-admin`/
   `staging-authentik`, `testing-admin`/`testing-authentik`) on the shared k3s
   cluster, with separate Authentik PostgreSQL and admin-app SQLite PVCs,
-  separate credentials, and separate hosts from
-  `prod_domains`/`staging_domains`/`testing_domains`. Only cluster compute,
-  control plane, and the public static site on `web_domains` are shared;
+  separate credentials, and separate hosts from each environment's `domains`
+  key in `secrets/k3s-cluster-{prod,staging,testing}.yaml`. Only cluster
+  compute, control plane, and the public static site on the shared
+  `domains/web` key are shared;
 - builds `admin-image` from that environment's checkout with Nix, imports it
   into this node's containerd with `k3s ctr images import`, tags it
   `docker.io/library/admin-app:<revision>`, and updates the Deployment's
@@ -205,11 +208,12 @@ admin-app data also use namespaced Longhorn PVCs and are not pinned to a host.
 A daily CronJob writes a compressed `pg_dump` to each environment's
 `authentik-backup` Longhorn PVC; `docs/backup.md` covers what is replicated,
 what is mirrored to the NAS, and the restore path.
-All Authentik/admin-app secrets for the three environments, the GitHub deploy
-key, and the documented Authentik operator account (`akadmin`, group
-`authentik Admins`; SOPS keys `authentik_admin_username` and
-`authentik_admin_group`) live in `secrets/k3s-cluster.yaml` and are handed to
-the runtime sync as files; they are never embedded in Nix expressions or
+The shared k3s token, encryption config, public site domain list, and GitHub
+deploy key live in `secrets/k3s-cluster.yaml`; each environment's Authentik
+secrets and domain live in `secrets/k3s-cluster-{prod,staging,testing}.yaml`.
+The Authentik operator account is fixed as username `admin` in group
+`authentik Admins` (not stored in SOPS). All of these are handed to the
+runtime sync as files; they are never embedded in Nix expressions or
 command-line arguments. Longhorn's `storage-over-provisioning-percentage` is 150 so the
 three environments' declared PVCs fit within the two 12 GiB replica stores
 while each volume keeps two replicas. After rollout, every environment

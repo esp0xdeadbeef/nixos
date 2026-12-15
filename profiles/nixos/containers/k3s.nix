@@ -242,6 +242,7 @@ in
     sops.secrets = lib.optionalAttrs (cfg.role == "server") {
       "k3s-cluster-token" = {
         sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+        key = "k3s/token";
         owner = "root";
         group = "root";
         mode = "0400";
@@ -250,6 +251,7 @@ in
 
       "k3s_encryption_config" = {
         sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+        key = "k3s/encryption_config";
         owner = "root";
         group = "root";
         mode = "0400";

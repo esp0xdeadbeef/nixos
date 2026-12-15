@@ -164,24 +164,25 @@ off-host application backup is required.
 host's `/persist/vm-persists/<guest>/root/.config/sops/age/keys.txt` (seed it
 from the host's sops-seeded identity before first boot, as in the s-k3s-tau
 README). Wiping that share without restoring the age key leaves a VM that boots
-healthy but cannot decrypt `secrets/k3s-cluster.yaml` or `secrets/s-k3s-tau.yaml`;
-provision a replacement public key in `.sops.yaml` and place the matching
-private key back at that path before starting the guest.
+healthy but cannot decrypt the `secrets/k3s-cluster*.yaml` documents or
+`secrets/s-k3s-tau.yaml`; provision a replacement public key in `.sops.yaml`
+and place the matching private key back at that path before starting the guest.
 
 **Wiping the whole persist directory also removes the guest's SOPS identity.**
 The age key lives inside that same share:
 `/persist/vm-persists/s-k3s-tau/root/.config/sops/age/keys.txt`. Without it
 sops-nix installs nothing on the guest: no nebula certificate, no
-`k3s-cluster-token`, no `web_domains`, no admin-app or authentik secrets — a VM
-that boots healthy but cannot join, render manifests or serve a host. Keep that
-file when wiping anything else, or provision a replacement: the repository's own
-admin identity can decrypt `secrets/k3s-cluster.yaml` and `secrets/s-k3s-tau.yaml`,
-so add the new public key to `.sops.yaml` recipients for those files, re-encrypt,
-and place the matching private key at the path above before the guest starts.
+`k3s-cluster-token`, no web-domain list, no admin-app or authentik secrets — a
+VM that boots healthy but cannot join, render manifests or serve a host. Keep
+that file when wiping anything else, or provision a replacement: the
+repository's own admin identity can decrypt the `secrets/k3s-cluster*.yaml`
+documents and `secrets/s-k3s-tau.yaml`, so add the new public key to `.sops.yaml`
+recipients for those files, re-encrypt, and place the matching private key at
+the path above before the guest starts.
 
 **With the age key intact and a fresh etcd cluster, the cluster rebuilds its
 declarative objects from the configuration**: k3s servers connect to the
-external etcd over mutual TLS, the fixed `k3s-cluster-token` in
+external etcd over mutual TLS, the fixed `k3s/token` key in
 `secrets/k3s-cluster.yaml` authenticates join, and the `autopersist-sync`
 timer/value renders the service manifests and images on boot.
 
