@@ -407,8 +407,12 @@ in
             };
             longhornUI.replicas = 1;
             # Keep the Longhorn controllers able to take over on the surviving
-            # node: one global-manager and one of each CSI controller on each
-            # node, rather than all replicas landing on one node.
+            # node: two replicas of each CSI controller with hard anti-affinity
+            # (one per node). The longhorn-global-manager Deployment is replaced
+            # by a DaemonSet below: a Deployment with required anti-affinity and
+            # two replicas deadlocks its own rolling update (maxSurge wants a
+            # third pod that cannot schedule), while a DaemonSet is always one
+            # per node and rolls node-by-node.
             csi = {
               podAntiAffinityPreset = "hard";
               attacherReplicaCount = 2;
@@ -416,35 +420,71 @@ in
               resizerReplicaCount = 2;
               snapshotterReplicaCount = 2;
             };
-            longhornGlobalManager = {
-              replicas = 2;
-              tolerations = [
-                {
-                  key = "node.kubernetes.io/not-ready";
-                  operator = "Exists";
-                  effect = "NoExecute";
-                  tolerationSeconds = 30;
-                }
-                {
-                  key = "node.kubernetes.io/unreachable";
-                  operator = "Exists";
-                  effect = "NoExecute";
-                  tolerationSeconds = 30;
-                }
-              ];
-              affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
-                {
-                  topologyKey = "kubernetes.io/hostname";
-                  labelSelector.matchExpressions = [
-                    {
-                      key = "app";
-                      operator = "In";
-                      values = [ "longhorn-global-manager" ];
-                    }
-                  ];
-                }
-              ];
-            };
+            longhornGlobalManager.replicas = 0;
+            extraObjects = [
+              {
+                apiVersion = "apps/v1";
+                kind = "DaemonSet";
+                metadata = {
+                  name = "longhorn-global-manager-ha";
+                  namespace = "longhorn-system";
+                  labels.app = "longhorn-global-manager";
+                };
+                spec = {
+                  selector.matchLabels.app = "longhorn-global-manager";
+                  updateStrategy = {
+                    type = "RollingUpdate";
+                    rollingUpdate.maxUnavailable = 1;
+                  };
+                  template = {
+                    metadata.labels.app = "longhorn-global-manager";
+                    spec = {
+                      serviceAccountName = "longhorn-service-account";
+                      priorityClassName = "longhorn-critical";
+                      tolerations = [
+                        {
+                          key = "node-role.kubernetes.io/control-plane";
+                          operator = "Exists";
+                          effect = "NoSchedule";
+                        }
+                      ];
+                      containers = [
+                        {
+                          name = "longhorn-global-manager";
+                          image = "docker.io/longhornio/longhorn-manager:v1.13.0";
+                          imagePullPolicy = "IfNotPresent";
+                          command = [ "longhorn-manager" "-d" "global" ];
+                          ports = [
+                            {
+                              containerPort = 9505;
+                              name = "healthz";
+                            }
+                          ];
+                          readinessProbe.httpGet = {
+                            path = "/v1/healthz";
+                            port = 9505;
+                          };
+                          livenessProbe.httpGet = {
+                            path = "/v1/healthz";
+                            port = 9505;
+                          };
+                          env = [
+                            {
+                              name = "POD_NAME";
+                              valueFrom.fieldRef.fieldPath = "metadata.name";
+                            }
+                            {
+                              name = "POD_NAMESPACE";
+                              valueFrom.fieldRef.fieldPath = "metadata.namespace";
+                            }
+                          ];
+                        }
+                      ];
+                    };
+                  };
+                };
+              }
+            ];
           };
         };
       };
