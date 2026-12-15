@@ -69,6 +69,17 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
   not-ready/unreachable tolerations so a lost VM is rescheduled to the survivor.
   Authentik `server`, `worker`, and PostgreSQL are co-located by required pod
   affinity because the shared media PVC is ReadWriteOnce.
+- CoreDNS is declared as `coredns-ha` with two replicas and required host
+  anti-affinity after disabling the built-in single-replica addon; the public
+  page and acme-dns also run two replicas spread one per VM (Recreate update
+  strategy where host ports/anti-affinity would otherwise deadlock rolling
+  updates). Both k3s servers run `autopersist-sync`, building and importing the
+  admin image into their own containerd store, so the surviving server can run
+  the admin-app image without an external registry.
+- Longhorn's `longhorn-global-manager` Deployment is scaled to zero and replaced
+  by the `longhorn-global-manager-ha` DaemonSet (one pod per node) so the
+  cluster-wide pod/deletion controller always has a warm standby; each CSI
+  controller Deployment runs two replicas with hard anti-affinity (one per VM).
 
 ## The admin area, the per-client areas, and Authentik
 

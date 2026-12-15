@@ -50,6 +50,19 @@ certificate.
   so a lost VM is rescheduled to the survivor. Authentik server, worker, and
   PostgreSQL are co-located on one node by required pod affinity because the
   shared media volume is ReadWriteOnce.
+- CoreDNS is deployed as `coredns-ha` with two replicas and required host
+  anti-affinity (the built-in single-replica addon is disabled, and its stale
+  `coredns.yaml` is removed before k3s starts). The static site and acme-dns
+  also run two replicas spread one per VM. Both k3s servers run
+  `autopersist-sync`, so each builds and imports the admin image locally and
+  renders the same manifests; the surviving VM therefore has the image in its
+  own containerd store.
+- Longhorn's `longhorn-global-manager` Deployment is scaled to zero and replaced
+  by the `longhorn-global-manager-ha` DaemonSet (one pod per node) so the
+  cluster-wide pod-deletion/PV controller has a warm standby on both nodes.
+  Each CSI controller Deployment runs two replicas with hard anti-affinity,
+  one per node. The Helm release is kept deployed; a fresh boot runs the k3s
+  HelmChart job and upgrades/applies the chart without interrupting a rollout.
 - Traefik runs as a DaemonSet on both servers; `s-delta`'s public edge uses
   `s-k3s-tau` as primary and `s-k3s-sigma` as failover.
 
