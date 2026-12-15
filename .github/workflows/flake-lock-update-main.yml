@@ -171,6 +171,11 @@ jobs:
           #
           #   s-router-neon-new     20.9 GiB
           #   s-router-cobalt-new   18.5 GiB
+          #   s-router-nixos        13.9 GiB   (full toplevel eval; OOM-killed on
+          #                                     the 16 GiB runner at the same
+          #                                     post-FS-800 point in the 2026-12-09,
+          #                                     2026-12-10 and 2026-12-15 nightly
+          #                                     runs)
           #   s-nodus               22.4 GiB   (plain 22.3 GiB; the host embeds the
           #                                     s-router-cobalt-prod guest image
           #                                     and its cobalt-router-new
@@ -185,13 +190,19 @@ jobs:
           # the 2026-12-10 nightly run 48561599454 died. s-router-cobalt was
           # retired in b13a0d2a and is no longer in the matrix.
           #
+          # s-router-nixos was measured 2026-12-15 with an uncached toplevel
+          # eval on this checkout: peak RSS 14 242 MiB, 529 s; under a memory
+          # cap it OOM-dies with exit 137 immediately after the FS-800 warning.
+          # The 16 GiB hosted runner has no headroom for that peak plus the
+          # runner/OS/Nix-daemon overhead, which is how those nightly runs died.
+          #
           # Skipping is explicit and visible rather than a red build that says
           # nothing about the lock bump under test. Check them where the RAM
           # exists:
           #   ssh s-sigma 'cd ~/github/nixos && for h in <hosts>; do
           #     nix derivation show ".#nixosConfigurations.$h.config.system.build.toplevel" >/dev/null; done'
           case "${host}" in
-            s-nodus | s-router-neon-new | s-router-cobalt-new)
+            s-nodus | s-router-neon-new | s-router-cobalt-new | s-router-nixos)
               echo "::notice::${host} needs more memory than the 16 GiB runner has (measured peaks in the step comment); skipping. Check it on s-sigma with the command in the comment."
               exit 0
               ;;
