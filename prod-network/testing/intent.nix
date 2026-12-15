@@ -531,11 +531,17 @@ in
         (tenantPrefix { name = "vlan3"; dnsDomain = "lan."; ipv4 = "192.168.3.0/24"; ipv6 = "fd42:dead:beef:3::/64"; routedSlot = 3; })
         (tenantPrefix { name = "vlan7"; dnsDomain = "lan."; ipv4 = "192.168.2.0/24"; ipv6 = "fd42:dead:beef:7::/64"; routedSlot = 7; })
         (tenantPrefix { name = "vlan8"; dnsDomain = "lan."; ipv4 = "192.168.8.0/24"; ipv6 = "fd42:dead:beef:8::/64"; routedSlot = 8; })
-        (tenantPrefix { name = "neon-mgmt"; dnsDomain = "mgmt.home.arpa."; ipv4 = "10.3.10.0/24"; ipv6 = "fd42:dead:beef:310::/64"; })
-        (tenantPrefix { name = "neon-svc"; dnsDomain = "svc.home.arpa."; ipv4 = "10.3.20.0/24"; ipv6 = "fd42:dead:beef:320::/64"; })
-        (tenantPrefix { name = "neon-clients"; dnsDomain = "clients.home.arpa."; ipv4 = "10.3.30.0/24"; ipv6 = "fd42:dead:beef:330::/64"; })
-        (tenantPrefix { name = "neon-iot"; dnsDomain = "iot.home.arpa."; ipv4 = "10.3.50.0/24"; ipv6 = "fd42:dead:beef:350::/64"; })
-        (tenantPrefix { name = "neon-iot-srv"; dnsDomain = "iot-srv.home.arpa."; ipv4 = "10.3.51.0/24"; ipv6 = "fd42:dead:beef:351::/64"; })
+        # Every neon tenant with an explicit WAN allow receives a /64 carved
+        # from the delegated /48 (FS-030/FS-040, ipv6.pd).  Without a routed
+        # prefix the CPM cannot derive an IPv6 default for the tenant, and the
+        # access RA correctly stays at AdvDefaultLifetime 0.  neon-dmz and
+        # neon-unlock have no wan allow and deliberately have no delegated
+        # prefix/default.
+        (tenantPrefix { name = "neon-mgmt"; dnsDomain = "mgmt.home.arpa."; ipv4 = "10.3.10.0/24"; ipv6 = "fd42:dead:beef:310::/64"; routedSlot = 10; })
+        (tenantPrefix { name = "neon-svc"; dnsDomain = "svc.home.arpa."; ipv4 = "10.3.20.0/24"; ipv6 = "fd42:dead:beef:320::/64"; routedSlot = 20; })
+        (tenantPrefix { name = "neon-clients"; dnsDomain = "clients.home.arpa."; ipv4 = "10.3.30.0/24"; ipv6 = "fd42:dead:beef:330::/64"; routedSlot = 30; })
+        (tenantPrefix { name = "neon-iot"; dnsDomain = "iot.home.arpa."; ipv4 = "10.3.50.0/24"; ipv6 = "fd42:dead:beef:350::/64"; routedSlot = 50; })
+        (tenantPrefix { name = "neon-iot-srv"; dnsDomain = "iot-srv.home.arpa."; ipv4 = "10.3.51.0/24"; ipv6 = "fd42:dead:beef:351::/64"; routedSlot = 51; })
         (tenantPrefix { name = "neon-dmz"; dnsDomain = "dmz.home.arpa."; ipv4 = "10.3.60.0/24"; ipv6 = "fd42:dead:beef:360::/64"; })
         (tenantPrefix { name = "neon-unlock"; dnsDomain = "unlock.home.arpa."; ipv4 = "10.3.90.0/24"; ipv6 = "fd42:dead:beef:390::/64"; })
       ];
