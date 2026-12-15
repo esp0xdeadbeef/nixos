@@ -18,7 +18,7 @@ a row here in the same commit.
 
 | package | file patched | symptom without it | fix |
 | --- | --- | --- | --- |
-| `pkgs.writers` (all `writeDash`/`writePython3`/`writePyPy3` users) | `pkgs/build-support/writers/scripts.nix` — `patches/nixpkgs-writers-build-platform-check.patch` | `pythoncheck.sh: .../dash-aarch64-unknown-linux-gnu-0.5.13.6/bin/dash: cannot execute binary file: Exec format error` (exit 126) | `makePythonWriter` builds its `check` with `buildPackages.dash` instead of the `writeDash` default, which reads `pkgs.dash` (the host set). |
+| `pkgs.writers` (all `writeDash`/`writePython3`/`writePyPy3` users) | `pkgs/build-support/writers/scripts.nix` — `patches/nixpkgs-writers-build-platform-check.patch` | `pythoncheck.sh: .../dash-aarch64-unknown-linux-gnu-0.5.13.6/bin/dash: cannot execute binary file: Exec format error` (exit 126) | `makePythonWriter` builds its `check` with `buildPackages.dash` instead of the `writeDash` default, which reads `pkgs.dash` (the host set). Only applied when the nixpkgs tree lacks the upstream fix (`buildPackages.writers.writeDash "pythoncheck.sh"`); 26.11 still needs it, nixpkgs-unstable already has it. |
 | `pkgs.writers` import | overlay re-imports the patched `writers` | — | via `prev.callPackages` (the file takes `callPackages` and reads `buildPackages`/`lib`/`pkgs`/`stdenv` from scope). |
 | `gh` (+ fish completions) | `Makefile` via `postPatch` | `aarch64-unknown-linux-gnu-gcc: error: unrecognized command-line option '-m64'` | gh's Makefile clears `GOOS`/`GOARCH` with make-variable *assignments*, which do not touch the environment, so its build-time helper `script/build.go` was cross-compiled. The patch builds it with `GOARCH=amd64` and `CC=<buildPackages.stdenv.cc>`. Verified: `.gh-wrapped` is `ELF 64-bit LSB executable, ARM aarch64`. |
 | `perlPackages.*` | `pkgs/development/perl-modules/generic/default.nix` — `patches/nixpkgs-perl-build-platform-nativeperl.patch` | `Can't load module IO, dynamic loading not available in this perl` | `nativeBuildInputs ++ [ perl.mini ]` is wrong under cross: `perl.mini` resolves to the *same* drv as `perl` (the aarch64 one). The patch uses `perl.__spliced.buildHost` (the build-platform perl, which `fullperl` in the same file already used). Installed via `perl5.passthru.pkgs.overrideScope`, because `perl-packages.nix` closes over its own `buildPerlPackage` — overriding `perlPackages.buildPerlPackage` does not reach the modules (verified: drvPath unchanged). |
@@ -83,7 +83,9 @@ nix build .#nixosConfigurations.l-portal-unstable-cross-x86_64.config.system.bui
 ```
 
 The overlay emits a `trace` warning naming the `writers` workaround while a
-cross build evaluates; the perl and `gh` workarounds are silent.
+cross build evaluates on a nixpkgs tree that still needs it (26.11); trees that
+already contain the upstream fix (nixpkgs-unstable) skip it. The perl and `gh`
+workarounds are silent.
 
 ## xlayoutdisplay (last remaining cross failure)
 

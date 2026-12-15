@@ -141,26 +141,40 @@ in
   # Only cross builds are affected, so only cross builds are patched: a native
   # build keeps the untouched `writers` and its binary cache hits.
   #
-  # Remove this when nixpkgs fixes it upstream; then delete
-  # patches/nixpkgs-writers-build-platform-check.patch too.
+  # nixpkgs-unstable already has the upstream fix (`buildPackages.writers.
+  # writeDash "pythoncheck.sh"`). Patches fail hard when a hunk no longer
+  # matches, so detect the fixed source and skip the workaround there; the
+  # 26.11 tree this flake also carries still needs it.
+  #
+  # Remove this once every nixpkgs tree this flake carries has the upstream
+  # fix; then delete patches/nixpkgs-writers-build-platform-check.patch too.
   writers =
+    let
+      upstreamFixed = prev.lib.hasInfix ''buildPackages.writers.writeDash "pythoncheck.sh"'' (
+        builtins.readFile "${prev.path}/pkgs/build-support/writers/scripts.nix"
+      );
+    in
     prev.writers
-    // prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) (
-      builtins.trace
-        "WARNING: local nixpkgs writers cross-build workaround overlay is active; it patches pkgs/build-support/writers/scripts.nix to take the check interpreter from buildPackages. Remove it once nixpkgs fixes the cross pythoncheck.sh 'Exec format error'."
-        (import
-          (prev.applyPatches {
-            name = "writers-scripts-cross-check";
-            src = "${prev.path}/pkgs/build-support/writers";
-            patches = [ ../patches/nixpkgs-writers-build-platform-check.patch ];
-          })
-          {
-            # The patched `default.nix` takes `callPackages` from scope; it is
-            # `prev.callPackages` that supplies it (and the `buildPackages`,
-            # `lib`, `pkgs` and `stdenv` the writers file expects).
-            inherit (prev) callPackages;
-          })
-    );
+    // prev.lib.optionalAttrs
+      (
+        prev.stdenv.buildPlatform != prev.stdenv.hostPlatform && !upstreamFixed
+      )
+      (
+        builtins.trace
+          "WARNING: local nixpkgs writers cross-build workaround overlay is active; it patches pkgs/build-support/writers/scripts.nix to take the check interpreter from buildPackages. Remove it once nixpkgs fixes the cross pythoncheck.sh 'Exec format error'."
+          (import
+            (prev.applyPatches {
+              name = "writers-scripts-cross-check";
+              src = "${prev.path}/pkgs/build-support/writers";
+              patches = [ ../patches/nixpkgs-writers-build-platform-check.patch ];
+            })
+            {
+              # The patched `default.nix` takes `callPackages` from scope; it is
+              # `prev.callPackages` that supplies it (and the `buildPackages`,
+              # `lib`, `pkgs` and `stdenv` the writers file expects).
+              inherit (prev) callPackages;
+            })
+      );
 
   # `gh`'s Makefile builds its own build-time helper (`script/build.go`) with
   #
