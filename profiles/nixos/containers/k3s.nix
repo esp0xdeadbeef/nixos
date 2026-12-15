@@ -406,6 +406,45 @@ in
               upgradeChecker = false;
             };
             longhornUI.replicas = 1;
+            # Keep the Longhorn controllers able to take over on the surviving
+            # node: one global-manager and one of each CSI controller on each
+            # node, rather than all replicas landing on one node.
+            csi = {
+              podAntiAffinityPreset = "hard";
+              attacherReplicaCount = 2;
+              provisionerReplicaCount = 2;
+              resizerReplicaCount = 2;
+              snapshotterReplicaCount = 2;
+            };
+            longhornGlobalManager = {
+              replicas = 2;
+              tolerations = [
+                {
+                  key = "node.kubernetes.io/not-ready";
+                  operator = "Exists";
+                  effect = "NoExecute";
+                  tolerationSeconds = 30;
+                }
+                {
+                  key = "node.kubernetes.io/unreachable";
+                  operator = "Exists";
+                  effect = "NoExecute";
+                  tolerationSeconds = 30;
+                }
+              ];
+              affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution = [
+                {
+                  topologyKey = "kubernetes.io/hostname";
+                  labelSelector.matchExpressions = [
+                    {
+                      key = "app";
+                      operator = "In";
+                      values = [ "longhorn-global-manager" ];
+                    }
+                  ];
+                }
+              ];
+            };
           };
         };
       };
