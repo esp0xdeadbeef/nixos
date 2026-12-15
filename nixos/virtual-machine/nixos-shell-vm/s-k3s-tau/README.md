@@ -98,18 +98,22 @@ input here: this guest has an `autopersist-sync` service/timer that clones or
 updates that repository at runtime with a SOPS-supplied read-only GitHub
 deploy key (the same runtime-sync pattern as `www` on `s-gamma`), then runs the
 checkout's own
-`deploy/sync-runtime.sh`. The checkout is kept at
-`/persist/srv/autopersist/source`, image-build state at
-`/persist/srv/autopersist/state`, and the per-environment domain lists plus
-Authentik/admin-app secret paths (`prod_domains`, `staging_domains`,
+`deploy/sync-runtime.sh`. Each environment tracks its own branch of that
+repository as configured in `autopersist.nix`: `prod` deploys `prod`, `staging`
+deploys `staging`, and `testing` deploys `main`. Promotion moves the target
+environment branch to a commit already tested in the preceding environment;
+the sync checks out each branch separately under
+`/persist/srv/autopersist/checkouts/<environment>`, with image-build state at
+`/persist/srv/autopersist/state/<environment>`. The per-environment domain
+lists plus Authentik/admin-app secret paths (`prod_domains`, `staging_domains`,
 `testing_domains` and the matching `authentik_*` / `staging_authentik_*` /
 `testing_authentik_*` keys) are passed in by this host's SOPS declarations.
 Both k3s servers import this runtime-sync module and run the same sync service
-and timer, so either surviving server can render manifests and has the
-admin-app image locally.
+and timer, so either surviving server can render manifests and has each
+environment's revision-tagged admin-app image locally.
 
-`deploy/sync-runtime.sh` owns the deployment logic for the three environments
-`prod`, `staging`, and `testing`:
+`deploy/sync-runtime.sh` owns the deployment logic for the selected
+environment (`prod`, `staging`, or `testing`):
 
 - renders each environment's Authentik workload, Secret, blueprint ConfigMap
   and canonical `auth.<environment-domain>` Ingress into
@@ -123,9 +127,11 @@ admin-app image locally.
   separate credentials, and separate hosts from
   `prod_domains`/`staging_domains`/`testing_domains`. Only cluster compute,
   control plane, and the public static site on `web_domains` are shared;
-- builds `admin-image` once from the checkout with Nix, imports it into this
-  node's containerd with `k3s ctr images import`, and updates each
-  Deployment's checkout-revision annotation so a new revision rolls the pods.
+- builds `admin-image` from that environment's checkout with Nix, imports it
+  into this node's containerd with `k3s ctr images import`, tags it
+  `docker.io/library/admin-app:<revision>`, and updates the Deployment's
+  image reference and checkout-revision annotation so a new revision rolls the
+  pods and a rollback uses its own immutable image tag.
 
 The admin area serves both surfaces of the autonomous-pentesting service:
 
@@ -183,10 +189,12 @@ admin-app data also use namespaced Longhorn PVCs and are not pinned to a host.
 A daily CronJob writes a compressed `pg_dump` to each environment's
 `authentik-backup` Longhorn PVC; `docs/backup.md` covers what is replicated,
 what is mirrored to the NAS, and the restore path.
-All Authentik/admin-app secrets for the three environments, plus the GitHub
-deploy key, live in `secrets/k3s-cluster.yaml` and are handed to the runtime
-sync as files; they are never embedded in Nix expressions or command-line
-arguments. Longhorn's `storage-over-provisioning-percentage` is 150 so the
+All Authentik/admin-app secrets for the three environments, the GitHub deploy
+key, and the documented Authentik operator account (`akadmin`, group
+`authentik Admins`; SOPS keys `authentik_admin_username` and
+`authentik_admin_group`) live in `secrets/k3s-cluster.yaml` and are handed to
+the runtime sync as files; they are never embedded in Nix expressions or
+command-line arguments. Longhorn's `storage-over-provisioning-percentage` is 150 so the
 three environments' declared PVCs fit within the two 12 GiB replica stores
 while each volume keeps two replicas. After rollout, every environment
 completed the full live password + TOTP OIDC login flow, and fresh internet.nl

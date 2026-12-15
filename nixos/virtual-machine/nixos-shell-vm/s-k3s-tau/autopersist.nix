@@ -3,17 +3,34 @@
 # The service repository is private, so it is not a Nix flake input: that would
 # make every host fetch it anonymously during evaluation. Like the www service
 # on s-gamma, this host clones/updates the repository at runtime with the
-# SOPS-supplied GitHub token, then runs the deployment logic owned by the
-# checkout (`deploy/sync-runtime.sh`). Authentik, its blueprint, the admin-app
-# image/manifests, and the runtime secrets stay in that repository.
+# SOPS-supplied read-only GitHub deploy key, then runs the deployment logic
+# owned by the checkout (`deploy/sync-runtime.sh`). Authentik, its blueprint,
+# the admin-app image/manifests, and the runtime secrets stay in that
+# repository.
 { config, lib, pkgs, relativeRepo, ... }:
 let
-  sourceDir = "/persist/srv/autopersist/source";
-  stateDir = "/persist/srv/autopersist/state";
+  sourceRoot = "/persist/srv/autopersist/checkouts";
+  stateRoot = "/persist/srv/autopersist/state";
   deployKeyPath = "/run/secrets/autopersist-deploy-key";
   repoUrl = "git@github.com:esp0xdeadbeef/autonomous-pentesting-service.git";
-  repoBranch = "main";
   manifestDir = "/var/lib/rancher/k3s/server/manifests";
+
+  # Each environment deploys from its own branch of the service repository.
+  # Promote a tested commit by moving the target branch forward.
+  envBranches = {
+    prod = "prod";
+    staging = "staging";
+    testing = "main";
+  };
+  envOrder = [
+    "prod"
+    "staging"
+    "testing"
+  ];
+  envBranchAssignments = lib.concatStringsSep "\n" (
+    map (env: "        [${env}]=${lib.escapeShellArg envBranches.${env}}") envOrder
+  );
+  envOrderString = lib.concatStringsSep " " envOrder;
 
   envSecretSpecs = {
     prod = {
@@ -86,77 +103,102 @@ let
       pkgs.openssh
     ];
     text = ''
-      set -euo pipefail
+            set -euo pipefail
 
-      repo_url=${lib.escapeShellArg repoUrl}
-      repo_branch=${lib.escapeShellArg repoBranch}
-      deploy_key=${lib.escapeShellArg deployKeyPath}
-      src=${lib.escapeShellArg sourceDir}
-      manifest_dir=${lib.escapeShellArg manifestDir}
-      known_hosts="/persist/srv/autopersist/known_hosts"
+            repo_url=${lib.escapeShellArg repoUrl}
+            deploy_key=${lib.escapeShellArg deployKeyPath}
+            source_root=${lib.escapeShellArg sourceRoot}
+            state_root=${lib.escapeShellArg stateRoot}
+            manifest_dir=${lib.escapeShellArg manifestDir}
+            known_hosts="/persist/srv/autopersist/known_hosts"
 
-      has_source_checkout() {
-        [ -d "$src/.git" ] \
-          && [ -f "$src/deploy/sync-runtime.sh" ] \
-          && git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1
-      }
+            declare -A env_branches=(
+      ${envBranchAssignments}
+            )
 
-      use_existing_checkout_or_fail() {
-        if has_source_checkout; then
-          echo "autopersist: remote update failed; using existing deploy-key-fetched checkout" >&2
-          return 0
-        fi
-        echo "autopersist: clone failed and no existing checkout is available" >&2
-        exit 1
-      }
+            has_source_checkout() {
+              local src="$1"
+              [ -d "$src/.git" ] \
+                && [ -f "$src/deploy/sync-runtime.sh" ] \
+                && git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1
+            }
 
-      if [ ! -s "$deploy_key" ]; then
-        echo "autopersist: missing GitHub deploy key: $deploy_key" >&2
-        exit 1
-      fi
+            update_checkout() {
+              local env="$1" branch="$2" src tmp
+              src="$source_root/$env"
+              install -d -m 0755 -o root -g root "$source_root"
+              if [ -d "$src/.git" ]; then
+                if git -C "$src" remote set-url origin "$repo_url" \
+                  && git -C "$src" fetch --depth=1 origin "refs/heads/$branch" \
+                  && git -C "$src" checkout -B "$branch" FETCH_HEAD \
+                  && git -C "$src" reset --hard FETCH_HEAD \
+                  && git -C "$src" clean -fdx; then
+                  return 0
+                fi
+              else
+                tmp="$(mktemp -d "$source_root/.checkout.XXXXXX")"
+                if git clone --depth=1 --branch "$branch" "$repo_url" "$tmp/repo"; then
+                  rm -rf "$src"
+                  mv "$tmp/repo" "$src"
+                  rm -rf "$tmp"
+                  return 0
+                fi
+                rm -rf "$tmp"
+              fi
+              if has_source_checkout "$src"; then
+                echo "autopersist: remote update failed for $env; using existing checkout for branch $branch" >&2
+                return 0
+              fi
+              echo "autopersist: clone failed for $env and no existing checkout is available" >&2
+              return 1
+            }
 
-      install -d -m 0755 -o root -g root "$(dirname "$src")"
-      touch "$known_hosts"
-      chmod 0600 "$known_hosts"
-      export GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$known_hosts"
-      export GIT_TERMINAL_PROMPT=0
+            deploy_environment() {
+              local env="$1" branch src init_script
+              branch="''${env_branches[$env]:-}"
+              if [ -z "$branch" ]; then
+                echo "autopersist: no branch configured for environment: $env" >&2
+                return 1
+              fi
+              update_checkout "$env" "$branch" || return 1
+              src="$source_root/$env"
+              if ! has_source_checkout "$src"; then
+                echo "autopersist: checkout for $env is not usable: $src" >&2
+                return 1
+              fi
+              init_script="$src/deploy/sync-runtime.sh"
+              if [ ! -x "$init_script" ]; then
+                echo "autopersist: deployment script is not executable: $init_script" >&2
+                return 1
+              fi
+              echo "autopersist: deploying $env from branch $branch at $(git -C "$src" rev-parse HEAD)" >&2
+              export HOME=/root
+              export MANIFEST_DIR="$manifest_dir"
+              export AUTOPERSIST_STATE_DIR="$state_root/$env"
+              export AUTOPERSIST_ENVIRONMENTS="$env"
+              ${envExports}
+              ${pkgs.bash}/bin/bash "$init_script"
+            }
 
-      if [ -d "$src/.git" ]; then
-        if git -C "$src" remote set-url origin "$repo_url" \
-          && git -C "$src" fetch --depth=1 origin "$repo_branch" \
-          && git -C "$src" checkout -B "$repo_branch" FETCH_HEAD \
-          && git -C "$src" reset --hard FETCH_HEAD \
-          && git -C "$src" clean -fdx; then
-          :
-        else
-          use_existing_checkout_or_fail
-        fi
-      else
-        tmp="$(mktemp -d "$(dirname "$src")/source.tmp.XXXXXX")"
-        trap 'rm -rf "$tmp"' EXIT
-        if git clone --depth=1 --branch "$repo_branch" "$repo_url" "$tmp/repo"; then
-          rm -rf "$src"
-          mv "$tmp/repo" "$src"
-          rmdir "$tmp"
-        else
-          use_existing_checkout_or_fail
-        fi
-      fi
+            if [ ! -s "$deploy_key" ]; then
+              echo "autopersist: missing GitHub deploy key: $deploy_key" >&2
+              exit 1
+            fi
 
-      has_source_checkout || use_existing_checkout_or_fail
-      init_script="$src/deploy/sync-runtime.sh"
-      if [ ! -x "$init_script" ]; then
-        echo "autopersist: deployment script is not executable: $init_script" >&2
-        exit 1
-      fi
+            install -d -m 0755 -o root -g root "$source_root" "$state_root"
+            touch "$known_hosts"
+            chmod 0600 "$known_hosts"
+            export GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$known_hosts"
+            export GIT_TERMINAL_PROMPT=0
 
-      export HOME=/root
-      export MANIFEST_DIR="$manifest_dir"
-      export AUTOPERSIST_STATE_DIR=${lib.escapeShellArg stateDir}
-      export AUTOPERSIST_ENVIRONMENTS=${lib.escapeShellArg (lib.concatStringsSep " " (builtins.attrNames envSecretSpecs))}
-      ${envExports}
-
-      ${pkgs.bash}/bin/bash "$init_script"
+            rc=0
+            for env in ${envOrderString}; do
+              if ! deploy_environment "$env"; then
+                echo "autopersist: deployment failed for $env" >&2
+                rc=1
+              fi
+            done
+            exit "$rc"
     '';
   };
 in
@@ -188,8 +230,8 @@ in
   systemd.tmpfiles.rules = [
     "d /persist/srv 0755 root root -"
     "d /persist/srv/autopersist 0755 root root -"
-    "d ${sourceDir} 0755 root root -"
-    "d ${stateDir} 0755 root root -"
+    "d ${sourceRoot} 0755 root root -"
+    "d ${stateRoot} 0755 root root -"
   ];
 
   # The old services.k3s.images symlink and the Nix-generated manifest symlinks

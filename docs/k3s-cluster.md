@@ -56,6 +56,13 @@ certificate.
   the public static site is shared across all `web_domains`.
 - The service PVCs in every environment (`admin-app-data`, `authentik-data`,
   `authentik-backup`, `data-authentik-postgresql-0`) are Longhorn volumes.
+- Each environment deploys from its own branch of the service repository:
+  `prod` -> `prod`, `staging` -> `staging`, `testing` -> `main`. The sync
+  checks out each branch under `/persist/srv/autopersist/checkouts/<env>` and
+  uses `/persist/srv/autopersist/state/<env>`; the admin-app image is tagged
+  `docker.io/library/admin-app:<revision>` and referenced by that immutable
+  tag, so promoting a tested commit moves the branch and a rollback returns to
+  the earlier revision tag.
 - Each environment was verified after rollout with the full live password +
   TOTP OIDC flow (admin login, client creation, client login with forced TOTP
   enrolment, surface binding, cleanup); fresh internet.nl website tests score
