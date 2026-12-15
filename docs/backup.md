@@ -19,25 +19,31 @@ So the backup has two halves:
 
 | Guest | Path | Why |
 | --- | --- | --- |
-| s-k3s-tau | `/var/lib/rancher` (bind of `/persist/var/lib/rancher`) | control-plane datastore, TLS material, rendered manifests, local-path volumes (including the Authentik PostgreSQL data and the `authentik-backup` dump PVC) |
+| s-k3s-tau | `/var/lib/rancher` (bind of `/persist/var/lib/rancher`) | control-plane TLS/credential material, rendered manifests, and daily etcd snapshots (`k3s/server/db/snapshots/etcd-*.db`) |
 | s-k3s-tau | `/var/vmail` (bind of `/persist/var/vmail`) | maildirs |
-| s-k3s-sigma | `/var/lib/rancher` (same pattern) | the agent's local-path volumes |
+| s-k3s-tau, s-k3s-sigma | `/persist-state` (state disk, host `state.qcow2`) | the etcd member data (`/persist-state/etcd`), the Longhorn replica store (`/persist-state/longhorn.img`), and the containerd image store |
+| s-k3s-sigma | `/var/lib/rancher` (share of host `/persist/vm-persists/s-k3s-sigma/var/lib/rancher`) | control-plane TLS/credential material, rendered manifests, and daily etcd snapshots |
+| s-delta | `/var/lib/etcd` (persisted under `/persist/var/lib/etcd`) | third external etcd member |
 
-The local-path volumes include the Authentik PostgreSQL state. Copying the
-live PostgreSQL files is not a consistent database backup, so the
-`authentik-postgresql-dump` CronJob also writes a compressed `pg_dump`
-(`authentik-<timestamp>.sql.gz`) to the `authentik-backup` PVC at 02:00 UTC
-daily and keeps 14 days. That dump is inside the copied `k3s-storage` tree.
+The cluster datastore is the external three-member etcd cluster (one member on
+`s-delta`, `s-k3s-tau`, and `s-k3s-sigma`). On each k3s server the
+`k3s-etcd-snapshot` timer writes a consistent `etcdctl snapshot save` file
+`/var/lib/rancher/k3s/server/db/snapshots/etcd-<host>-<timestamp>.db` daily and
+keeps two weeks; it tries each etcd member in turn. Those snapshots are inside
+the persisted `k3s/server` tree copied for `s-k3s-tau`, and remain on the guest
+for `s-k3s-sigma`.
 
-k3s uses the SQLite (kine) datastore, so it is not etcd:
-
-- `k3s etcd-snapshot save` answers `etcd datastore disabled`;
-- a plain rsync of a live `state.db` plus its `-wal` is not a consistent copy.
-
-The `k3s-db-snapshot` timer (k3s profile, server role) therefore writes
-`/var/lib/rancher/k3s/server/db/snapshots/state-<timestamp>.db` with SQLite's
-backup API, and keeps two weeks of them. The host snapshot excludes the live
-`state.db*` files and includes those snapshots.
+Application PVCs no longer use `local-path`: all of them
+(`admin-client`/admin-app data, Authentik PostgreSQL, media, and the
+`authentik-backup` dump PVC) use Longhorn, whose two replicas live in
+`/persist-state/longhorn.img` on the two k3s VMs. That provides two live copies
+across the VMs, not a host-side NAS copy: `/persist-state/state.qcow2` is a
+running block device in the guest and is not rsynced live. The daily
+`authentik-postgresql-dump` CronJob writes compressed `pg_dump` files
+(`authentik-*.sql.gz`) to the `authentik-backup` Longhorn PVC (replicated across
+both VMs); it is not in the NAS mirror unless a Longhorn backup target is
+configured. The old optional `k3s-storage` NAS sources are legacy local-path
+paths and are empty after the Longhorn migration.
 
 ## What is copied and where
 
@@ -45,10 +51,9 @@ On `s-tau` and `s-sigma`, `nas-backup.timer` runs the `nas-backup.service` unit
 at 03:20 (plus a random delay, `Persistent=true`):
 
 ```
-/mnt/nas/private/backups/k3s/s-k3s-tau/k3s-server     <- server/ (minus live state.db*)
-/mnt/nas/private/backups/k3s/s-k3s-tau/k3s-storage    <- local-path volumes
+/mnt/nas/private/backups/k3s/s-k3s-tau/k3s-server     <- server/ including db/snapshots/etcd-*.db
 /mnt/nas/private/backups/k3s/s-k3s-tau/mail           <- /var/vmail
-/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage  <- local-path volumes
+/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage  <- legacy optional source, empty after Longhorn migration
 ```
 
 Behaviour worth knowing:
@@ -78,18 +83,25 @@ A run is successful when the journal ends with `snapshot finished:
 
 ## Restoring
 
-The cluster is declarative: Deployments, Services, Ingresses and ConfigMaps are
-rendered from `nixos/virtual-machine/nixos-shell-vm/s-k3s-tau/{pages,ingress}.nix`
-at boot. A restore is therefore:
+The cluster is declarative: Deployments, Services, Ingresses, ServiceAccounts
+and ConfigMaps come from the repository; k3s applies the persisted manifests
+under `/var/lib/rancher/k3s/server/manifests` (in turn rendered/refreshed by the
+`autopersist-sync` timer from the private service repository). A restore is
+therefore:
 
-1. rebuild the guest from the repository (it comes back as an empty cluster with
-   the declared objects);
-2. stop the guest;
-3. copy the persisted directories back into the host's
-   `/persist/vm-persists/s-k3s-tau/` (mail, storage, and `k3s-server` if the
-   dynamic objects matter — the SQLite snapshot to restore from is
-   `k3s-server/db/snapshots/state-<timestamp>.db`, restored *as* `db/state.db`);
-4. start the guest and check `k3s kubectl get nodes,pods -A`.
+1. rebuild the guest(s) from the repository;
+2. stop the relevant guest(s) and restore the persisted directories under
+   `/persist/` on their hosts (mail, `k3s-server`, and the VM
+   `/persist-state`/`state.qcow2` if the etcd member or Longhorn replica state
+   must be preserved — the per-VM `state.qcow2` is not in the NAS copy);
+3. restart the k3s guests and check `k3s kubectl get nodes,pods -A` and
+   `k3s kubectl -n longhorn-system get volumes.longhorn.io`.
+
+The external etcd datastore can be restored from an `etcd-<host>-<timestamp>.db`
+snapshot under `k3s-server/db/snapshots` with `etcdctl snapshot restore` before
+the k3s server starts, keeping the member names/initial-cluster configuration
+consistent across the surviving members. The daily PostgreSQL dump remains a
+logical restore path for Authentik's schema.
 
 ## First deployment of the mail move
 
@@ -110,9 +122,8 @@ To restore the Authentik database after restoring the volume tree:
 
 1. start the cluster without depending on Authentik's application schema being
    current (the server runs migrations on start);
-2. find the newest dump under
-   `/var/lib/rancher/k3s/storage/pvc-*_authentik_authentik-backup_*/authentik-*.sql.gz`
-   in the restored guest;
+2. mount the Longhorn `authentik-backup` PVC (or restore its Longhorn volume)
+   and find the newest dump at `/backup/authentik-*.sql.gz`;
 3. stop or scale down `authentik-server`/`authentik-worker`, load the dump with
    `gunzip -c <dump> | kubectl -n authentik exec -i deploy/authentik-postgresql -- psql -U authentik -d authentik`,
    then scale the pods back up. Restore the database before accepting logins so
@@ -131,21 +142,31 @@ To restore the Authentik database after restoring the volume tree:
   point for Authentik's database; the raw PVC copy alone is crash-consistent
   filesystem state, not a logical database backup.
 
-## Can the cluster start without the s-tau host, or after wiping `/persist`?
+## Can the cluster start without one host, or after wiping `/persist`?
 
-**Without s-tau: no, not without moving the VM.** The control-plane guest
-`s-k3s-tau` is started by s-tau only (`nixos/server/s-tau/nixos-shell-servers/servers.nix`
-lists it in `startOnBootInstances`) and its single persistent directory is on
-s-tau (`/persist/vm-persists/s-k3s-tau`). The agent `s-k3s-sigma` starts on
-s-sigma, but it dials the control plane at `https://100.64.0.21:6443` — the mesh
-address of the s-k3s-tau guest — so with s-tau down there is neither a server to
-join nor a route to that address. Removing `/persist` does not change that; it
-only empties the datastore on a machine that is running the VM.
+**Without one k3s VM host: yes, with degraded capacity.** Both k3s guests are
+control-plane servers and etcd members; the third member is on the always-on
+`s-delta`. Losing `s-tau` (and therefore `s-k3s-tau`) leaves quorum on
+`s-k3s-sigma` + `s-delta`, and the workloads using Longhorn volumes reschedule
+to `s-k3s-sigma` from its local replica. Losing `s-sigma` leaves `s-k3s-tau` +
+`s-delta` in quorum and workloads reschedule to `s-k3s-tau`. `s-delta` is the
+public edge: losing it leaves the cluster control plane with two etcd voters
+(tau + sigma) but removes public ingress until the edge returns.
 
-To bring the control plane up on a host that *is* running, add `s-k3s-tau` to
-that host's `startOnBootInstances` and provide its state directory there. The
-guest keeps its mesh address because the nebula identity comes from its SOPS
-document, not from the host.
+The VMs' `/persist-state` disks (`state.qcow2` under the host's
+`/persist/vm-persists/<guest>/`) are host-local and not in the NAS mirror; the
+two Longhorn replicas provide survival across one VM loss, and the external
+etcd quorum survives one voter loss. A complete loss of both VM state disks
+would still lose application data; configure a Longhorn backup target if an
+off-host application backup is required.
+
+**What is still host-local.** Each guest's SOPS age identity lives inside its
+host's `/persist/vm-persists/<guest>/root/.config/sops/age/keys.txt` (seed it
+from the host's sops-seeded identity before first boot, as in the s-k3s-tau
+README). Wiping that share without restoring the age key leaves a VM that boots
+healthy but cannot decrypt `secrets/k3s-cluster.yaml` or `secrets/s-k3s-tau.yaml`;
+provision a replacement public key in `.sops.yaml` and place the matching
+private key back at that path before starting the guest.
 
 **Wiping the whole persist directory also removes the guest's SOPS identity.**
 The age key lives inside that same share:
@@ -158,24 +179,23 @@ admin identity can decrypt `secrets/s-k3s-tau.yaml`, so add the new public key t
 `.sops.yaml` recipients for that file, re-encrypt, and place the matching private
 key at the path above before the guest starts.
 
-**With the age key intact and an empty datastore, the cluster does rebuild
-itself from the configuration**: k3s bootstraps a fresh SQLite datastore, the
-fixed `k3s-cluster-token` in `secrets/k3s-cluster.yaml` lets the agent rejoin,
-and every workload is declared (`services.k3s.manifests.*`, plus the
-systemd-rendered Ingress and Secret manifests and the imported images), so it is
-re-applied on boot.
+**With the age key intact and a fresh etcd cluster, the cluster rebuilds its
+declarative objects from the configuration**: k3s servers connect to the
+external etcd over mutual TLS, the fixed `k3s-cluster-token` in
+`secrets/k3s-cluster.yaml` authenticates join, and the `autopersist-sync`
+timer/value renders the service manifests and images on boot.
 
 What is **not** rebuilt and has to come back from the NAS copy (or is lost):
 
-| path under the guest's `/persist` | what it is | consequence |
+| path under the guest's `/persist` or `/persist-state` | what it is | consequence |
 | --- | --- | --- |
-| `var/lib/rancher/k3s/server/db` | kine SQLite datastore | rebuilt empty; current manifests re-apply, runtime history is gone |
-| `var/lib/rancher/k3s/storage` | local-path volumes | admin-app client/session/audit SQLite is gone |
+| `var/lib/rancher/k3s/server/db/snapshots` | periodic etcd snapshots | the etcd datastore lives in external etcd (and on the VM state disk); snapshots are the logical restore point |
+| `/persist-state/longhorn.img` | Longhorn replicas for app PVCs | admin-app client/session/audit SQLite, Authentik PostgreSQL and media are lost if both Longhorn replicas are lost |
 | `var/vmail` | maildirs | mail that was not copied to the NAS is gone |
 | `var/lib/mail/tls` | self-signed mail certificate | **regenerated ⇒ new SPKI ⇒ the DANE TLSA pin breaks until DNS is updated** |
 
 The NAS copies are under `/mnt/nas/private/backups/k3s/<guest>/…` (formatting
-above); restoring the `k3s-server` and `k3s-storage` directories before boot
-brings the cluster back with its state. The mail certificate is the one item
-whose loss is visible from outside: the TLSA record in `config/dns-records.txt`
-of the website repository pins that leaf's SPKI.
+above); restoring `k3s-server` and mail before boot brings those items back.
+The mail certificate is the one item whose loss is visible from outside: the
+TLSA record in `config/dns-records.txt` of the website repository pins that
+leaf's SPKI.

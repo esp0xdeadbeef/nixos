@@ -125,9 +125,8 @@ in
       {
         name = "s-k3s-tau/k3s-server";
         path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/server";
-        # The live datastore and its WAL are not safe to copy; the timer in the
-        # k3s profile writes a consistent `db/snapshots/state-*.db` instead.
-        exclude = [ "db/state.db" "db/state.db-wal" "db/state.db-shm" ];
+        # The datastore is external etcd; the k3s-etcd-snapshot timer writes
+        # consistent etcd snapshots under db/snapshots/, which stay included.
       }
       {
         name = "s-k3s-tau/k3s-storage";

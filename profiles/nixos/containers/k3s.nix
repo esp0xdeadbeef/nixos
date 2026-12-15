@@ -20,8 +20,9 @@ let
 
   # containerd's image/snapshot store is reproducible, so it lives on the local
   # /persist-state btrfs disk where overlayfs works and snapshots are cheap.
-  # The rest of /var/lib/rancher (server DB, local-path volumes) stays on the
-  # backed-up virtiofs /persist share.
+  # /var/lib/rancher (TLS material, rendered manifests, etcd snapshots) stays on
+  # the backed-up virtiofs /persist share. External etcd data and the Longhorn
+  # replica image live on /persist-state as well.
   safeHostName = lib.replaceStrings [ "-" ] [ "_" ] config.networking.hostName;
 
   containerdStateDir = "/persist-state/k3s/containerd";

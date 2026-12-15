@@ -1,7 +1,13 @@
-# s-k3s-tau — k3s control plane (guest of s-tau)
+# s-k3s-tau — k3s control-plane node (guest of s-tau)
 
-Mesh address `100.64.0.21`; the public ingress on `s-delta` forwards 80/443 here.
-API is dialled over the mesh only, at `https://100.64.0.21:6443`.
+Mesh address `100.64.0.21`. Together with `s-k3s-sigma` (`100.64.0.22`) and the
+third etcd member on `s-delta` (`100.64.0.20`) this guest forms the
+three-member control plane. Both k3s guests are `server` nodes using the
+external etcd datastore; either VM can be lost while the remaining two etcd
+voters keep quorum. Traefik runs as a DaemonSet on both VMs and the public edge
+on `s-delta` forwards 80/443 with `s-k3s-sigma` as failover. The k3s API is
+dialled over the mesh only, at `https://100.64.0.21:6443` and
+`https://100.64.0.22:6443`.
 
 ## Two files must exist on the host before the first boot
 
@@ -36,6 +42,33 @@ timeout 5 curl -k https://100.64.0.21:6443/version     # 401 Unauthorized == ali
 vm-list | grep s-k3s-tau
 sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
 ```
+
+## High availability and storage
+
+- The k3s API datastore is an external three-member etcd cluster: one member on
+  `s-delta` and one on each k3s VM, with mutual TLS and etcd data on
+  `/persist-state/etcd` (the VMs) or `/var/lib/etcd` persisted under
+  `/persist/var/lib/etcd` (`s-delta`). Both k3s servers point at all three
+  endpoints and encrypt Secrets at rest with the SOPS-supplied
+  `k3s_encryption_config` installed to
+  `/var/lib/rancher/k3s/server/cred/encryption-config.json`.
+- `k3s-etcd-snapshot.timer` on each server writes a daily `etcdctl snapshot
+  save` snapshot to `/var/lib/rancher/k3s/server/db/snapshots/etcd-<host>-*.db`,
+  trying each etcd member in turn and keeping 14 days.
+- Longhorn 1.13 is deployed with the `longhorn` StorageClass as the default and
+  `local-path` storage disabled. Each k3s VM mounts a 12 GiB ext4 loop image at
+  `/persist-state/longhorn.img` on `/var/lib/longhorn`; defaults are two
+  replicas with strict node anti-affinity (zone anti-affinity stays soft
+  because the nodes have no `topology.kubernetes.io/zone` label). Longhorn
+  host-namespace tools (`iscsiadm`, `dmsetup`, `blkid`, `mkfs.*`, `mount.nfs`,
+  `cryptsetup`, `mount`, `umount`, …) are linked into `/usr/bin` and `/usr/sbin`
+  by tmpfiles because nsenter invokes them by bare name.
+- All service PersistentVolumeClaims use `longhorn`: `admin-app-data`,
+  `authentik-data`, `authentik-backup`, and `data-authentik-postgresql-0`.
+  Workloads have no fixed node selector; app pods carry 30-second
+  not-ready/unreachable tolerations so a lost VM is rescheduled to the survivor.
+  Authentik `server`, `worker`, and PostgreSQL are co-located by required pod
+  affinity because the shared media PVC is ReadWriteOnce.
 
 ## The admin area, the per-client areas, and Authentik
 
@@ -110,13 +143,15 @@ The Authentik blueprint in the service repository's
   `authentik Admins`; `<client-id>.<domain>` requires username equal to the
   host's client id and group `autopersist-clients`.
 
-The Authentik database is PostgreSQL 16 on a local-path PVC, with server and
-worker pinned to `s-k3s-tau`. A daily CronJob writes a compressed `pg_dump` to
-the `authentik-backup` PVC; `docs/backup.md` covers the persisted copy and
-restore path. All Authentik/admin-app secrets live in
-`secrets/k3s-cluster.yaml` (and the GitHub deploy key in
-`secrets/s-k3s-tau.yaml`) and are handed to the runtime sync as files; they are
-never embedded in Nix expressions or command-line arguments.
+The Authentik database is PostgreSQL 16 on the Longhorn-replicated
+`data-authentik-postgresql-0` PVC; the server, worker, and admin-app data also
+use Longhorn PVCs and are not pinned to a host. A daily CronJob writes a
+compressed `pg_dump` to the `authentik-backup` Longhorn PVC; `docs/backup.md`
+covers what is replicated, what is mirrored to the NAS, and the restore path.
+All Authentik/admin-app secrets live in `secrets/k3s-cluster.yaml` (and the
+GitHub deploy key in `secrets/s-k3s-tau.yaml`) and are handed to the runtime
+sync as files; they are never embedded in Nix expressions or command-line
+arguments.
 
 The Authentik Ingress carries `traefik.ingress.kubernetes.io/router.priority:
 "100"` while the admin-app wildcard carries `"10"`, so the exact
@@ -141,4 +176,13 @@ sudo kubectl -n authentik logs deploy/authentik-worker | tail -50
 curl -sSI https://admin.<domain>/
 curl -sSI https://<32-hex-id>.<domain>/
 curl -sS  https://admin.<domain>/healthz   # 200 ok
+
+# High availability / replication state
+sudo kubectl get nodes,storageclass
+sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
+sudo systemctl list-timers | grep k3s-etcd-snapshot
+sudo ETCDCTL_API=3 etcdctl --endpoints=https://100.64.0.20:2379 \
+  --cacert=/run/secrets/etcd_ca_crt \
+  --cert=/run/secrets/etcd_s_k3s_tau_crt \
+  --key=/run/secrets/etcd_s_k3s_tau_key endpoint health
 ```

@@ -171,9 +171,9 @@ in
     enable = true;
   };
 
-  # This host runs the k3s agent, so what cannot be rebuilt is the
-  # local-path storage the scheduler put here; the node's own state is
-  # re-created by joining the cluster again.
+  # This host runs the s-k3s-sigma control-plane VM. Its Longhorn replica
+  # image and etcd member data live on the VM state disk; the persisted k3s
+  # server tree (TLS material, manifests, snapshots) is backed up here.
   local.backup.nasMirror = {
     enable = true;
     sources = [

@@ -1,0 +1,68 @@
+# k3s cluster: state, storage, and high availability
+
+The cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
+`100.64.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.64.0.22`), with an
+external three-member etcd datastore. The third etcd member runs on `s-delta`
+(`100.64.0.20`) without a kubelet or workloads. Any one etcd member can be
+lost while the other two retain quorum.
+
+## Control-plane state
+
+- `/var/lib/rancher` stays on the persisted virtiofs share (`/persist`). It
+  holds the rendered manifests, k3s TLS/credential material, and etcd
+  snapshots.
+- Containerd's image/snapshot store and the etcd member data
+  (`/persist-state/etcd`) live on each VM's local `/persist-state` disk
+  (`state.qcow2` on the host, `/dev/vdb` in the guest) because overlayfs
+  cannot run on the virtiofs share and etcd needs a local block filesystem.
+- Both k3s servers use
+  `--datastore-endpoint=https://100.64.0.20:2379,https://100.64.0.21:2379,https://100.64.0.22:2379`
+  with the mutual-TLS etcd certificates from `secrets/etcd-cluster.yaml`.
+- Secrets at rest use the `k3s_encryption_config` key in
+  `secrets/k3s-cluster.yaml`, installed at
+  `/var/lib/rancher/k3s/server/cred/encryption-config.json`.
+- `k3s-etcd-snapshot.timer` on each server writes daily
+  `etcd-<host>-<timestamp>.db` snapshots with `etcdctl snapshot save`, trying
+  each member in turn and retaining 14 days.
+
+The earlier s-k3s-sigma agent-join blocker is gone: sigma is now a server
+using the same external etcd datastore and certificate set as tau. Its SOPS age
+recipient is included in the etcd secret rule so it can read its etcd client
+certificate.
+
+## Storage and availability
+
+- `local-path` storage is disabled (`--disable=local-storage`). Longhorn 1.13
+  is the only StorageClass (`longhorn`, default), with two replicas per volume
+  and strict node anti-affinity. Zone anti-affinity remains soft
+  (`replica-zone-soft-anti-affinity=true`) because the nodes have no
+  `topology.kubernetes.io/zone` label.
+- Longhorn's replica store is a 12 GiB ext4 loop image at
+  `/persist-state/longhorn.img`, mounted at `/var/lib/longhorn` before k3s
+  starts and grown automatically from older 8 GiB images.
+- Longhorn invokes host tools through `nsenter` by bare name, so `iscsiadm`,
+  `dmsetup`, `blkid`, `mkfs.ext4`, `mkfs.xfs`, `mount.nfs`, `cryptsetup`,
+  `modprobe`, `fstrim`, `mount`, and `umount` are exposed under `/usr/bin` and
+  `/usr/sbin` by tmpfiles; `dm_crypt` is loaded at boot.
+- The service PVCs (`admin-app-data`, `authentik-data`, `authentik-backup`,
+  `data-authentik-postgresql-0`) are Longhorn volumes. Service pods have no
+  fixed node selector and tolerate not-ready/unreachable nodes for 30 seconds
+  so a lost VM is rescheduled to the survivor. Authentik server, worker, and
+  PostgreSQL are co-located on one node by required pod affinity because the
+  shared media volume is ReadWriteOnce.
+- Traefik runs as a DaemonSet on both servers; `s-delta`'s public edge uses
+  `s-k3s-tau` as primary and `s-k3s-sigma` as failover.
+
+## Checking it
+
+```bash
+sudo kubectl get nodes -o wide
+sudo kubectl get storageclass
+sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
+sudo systemctl list-timers | grep k3s-etcd-snapshot
+sudo etcdctl --endpoints=https://100.64.0.20:2379 \
+  --cacert=/run/secrets/etcd_ca_crt \
+  --cert=/run/secrets/etcd_s_k3s_tau_crt \
+  --key=/run/secrets/etcd_s_k3s_tau_key \
+  endpoint health -w table
+```
