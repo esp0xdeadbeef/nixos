@@ -2,7 +2,14 @@
 
 let
   cfg = config.local.desktop.legcord;
+  legcordSeedPython = pkgs.python3.withPackages (ps: [ ps.plyvel ]);
+  legcordSeed = pkgs.writeShellScriptBin "legcord-seed-settings" ''
+    exec ${legcordSeedPython}/bin/python3 ${./legcord-seed.py}
+  '';
   legcordPersistent = pkgs.writeShellScriptBin "legcord-persistent" ''
+    if ! ${pkgs.procps}/bin/pgrep -u "$USER" -f "share/lib/[l]egcord/resources/app.asar" >/dev/null 2>&1; then
+      ${legcordSeed}/bin/legcord-seed-settings || true
+    fi
     exec ${pkgs.legcord}/bin/legcord \
       --password-store=basic \
       --user-data-dir="$HOME/.config/legcord" \
