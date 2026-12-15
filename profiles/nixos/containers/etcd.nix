@@ -99,6 +99,9 @@ in
     systemd.services.etcd = {
       after = [ "nebula-mesh.service" "sops-install-secrets.service" ];
       wants = [ "nebula-mesh.service" "sops-install-secrets.service" ];
+      preStart = ''
+        install -d -m 0700 -o etcd -g etcd ${lib.escapeShellArg cfg.dataDir}
+      '';
       serviceConfig = {
         MemoryHigh = "192M";
         MemoryMax = "256M";

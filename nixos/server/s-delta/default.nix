@@ -67,7 +67,7 @@ in
     enable = true;
     name = "s-delta";
     ip = "100.64.0.20";
-    dataDir = "/persist/etcd";
+    dataDir = "/var/lib/etcd";
   };
 
   # The certificate still lives on this box (lego wrote it); the vhost terminates
