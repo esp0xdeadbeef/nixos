@@ -175,9 +175,9 @@ sops-nix installs nothing on the guest: no nebula certificate, no
 `k3s-cluster-token`, no `web_domains`, no admin-app or authentik secrets — a VM
 that boots healthy but cannot join, render manifests or serve a host. Keep that
 file when wiping anything else, or provision a replacement: the repository's own
-admin identity can decrypt `secrets/s-k3s-tau.yaml`, so add the new public key to
-`.sops.yaml` recipients for that file, re-encrypt, and place the matching private
-key at the path above before the guest starts.
+admin identity can decrypt `secrets/k3s-cluster.yaml` and `secrets/s-k3s-tau.yaml`,
+so add the new public key to `.sops.yaml` recipients for those files, re-encrypt,
+and place the matching private key at the path above before the guest starts.
 
 **With the age key intact and a fresh etcd cluster, the cluster rebuilds its
 declarative objects from the configuration**: k3s servers connect to the

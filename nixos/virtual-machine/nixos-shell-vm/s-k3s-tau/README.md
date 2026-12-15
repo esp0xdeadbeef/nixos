@@ -118,10 +118,11 @@ admin-app image locally.
 - renders each environment's admin-app Deployment, Service, PVC, Secret and
   wildcard `*.<environment-domain>` Ingress;
 - uses separate namespaces (`admin`/`authentik` for prod, `staging-admin`/
-  `staging-authentik`, `testing-admin`/`testing-authentik`), separate
-  Authentik PostgreSQL and admin-app SQLite PVCs, separate credentials, and
-  separate hosts from `prod_domains`/`staging_domains`/`testing_domains`.
-  The public static site stays on `web_domains` for all three apex domains;
+  `staging-authentik`, `testing-admin`/`testing-authentik`) on the shared k3s
+  cluster, with separate Authentik PostgreSQL and admin-app SQLite PVCs,
+  separate credentials, and separate hosts from
+  `prod_domains`/`staging_domains`/`testing_domains`. Only cluster compute,
+  control plane, and the public static site on `web_domains` are shared;
 - builds `admin-image` once from the checkout with Nix, imports it into this
   node's containerd with `k3s ctr images import`, and updates each
   Deployment's checkout-revision annotation so a new revision rolls the pods.
@@ -182,10 +183,14 @@ admin-app data also use namespaced Longhorn PVCs and are not pinned to a host.
 A daily CronJob writes a compressed `pg_dump` to each environment's
 `authentik-backup` Longhorn PVC; `docs/backup.md` covers what is replicated,
 what is mirrored to the NAS, and the restore path.
-All Authentik/admin-app secrets live in `secrets/k3s-cluster.yaml` (and the
-GitHub deploy key in `secrets/s-k3s-tau.yaml`) and are handed to the runtime
+All Authentik/admin-app secrets for the three environments, plus the GitHub
+deploy key, live in `secrets/k3s-cluster.yaml` and are handed to the runtime
 sync as files; they are never embedded in Nix expressions or command-line
-arguments.
+arguments. Longhorn's `storage-over-provisioning-percentage` is 150 so the
+three environments' declared PVCs fit within the two 12 GiB replica stores
+while each volume keeps two replicas. After rollout, every environment
+completed the full live password + TOTP OIDC login flow, and fresh internet.nl
+website tests reported 100% for all three domains.
 
 The Authentik Ingress carries `traefik.ingress.kubernetes.io/router.priority:
 "100"` while the admin-app wildcard carries `"10"`, so the exact

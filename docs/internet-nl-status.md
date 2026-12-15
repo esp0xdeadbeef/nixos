@@ -2,9 +2,11 @@
 
 Status: the website test scores **100%** for all three web domains, with
 "DNSSEC existence" and "DNSSEC validity" both passing. Verified with internet.nl
-against fresh permalinks after the delegation fix, and cross-checked with a
-validating resolver (`dig +dnssec SOA <zone> @1.1.1.1` returns the `ad` flag for
-every zone).
+against fresh permalinks after the delegation fix, re-verified after the
+three-environment rollout (100% for all three, no failed subtests;
+`scripts/check-dns-records.sh` reported the eleven-row shape on every
+nameserver), and cross-checked with a validating resolver (`dig +dnssec SOA
+<zone> @1.1.1.1` returns the `ad` flag for every zone).
 
 Passing: IPv6 reachability of the nameservers and the website, identical
 IPv4/IPv6 responses, DNSSEC, the whole HTTPS block (available, redirect, HSTS

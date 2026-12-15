@@ -39,7 +39,10 @@ certificate.
   `topology.kubernetes.io/zone` label.
 - Longhorn's replica store is a 12 GiB ext4 loop image at
   `/persist-state/longhorn.img`, mounted at `/var/lib/longhorn` before k3s
-  starts and grown automatically from older 8 GiB images.
+  starts and grown automatically from older 8 GiB images. The
+  `storage-over-provisioning-percentage` setting is 150 so the three
+  environments' declared PVCs (about 10 GiB total, two replicas each) schedule
+  across the two 12 GiB stores.
 - Longhorn invokes host tools through `nsenter` by bare name, so `iscsiadm`,
   `dmsetup`, `blkid`, `mkfs.ext4`, `mkfs.xfs`, `mount.nfs`, `cryptsetup`,
   `modprobe`, `fstrim`, `mount`, and `umount` are exposed under `/usr/bin` and
@@ -53,6 +56,10 @@ certificate.
   the public static site is shared across all `web_domains`.
 - The service PVCs in every environment (`admin-app-data`, `authentik-data`,
   `authentik-backup`, `data-authentik-postgresql-0`) are Longhorn volumes.
+- Each environment was verified after rollout with the full live password +
+  TOTP OIDC flow (admin login, client creation, client login with forced TOTP
+  enrolment, surface binding, cleanup); fresh internet.nl website tests score
+  100% for all three domains with DNSSEC existence and validity passing.
   Service pods have no fixed node selector and tolerate not-ready/unreachable nodes for 30 seconds
   so a lost VM is rescheduled to the survivor. Authentik server, worker, and
   PostgreSQL are co-located on one node by required pod affinity because the
