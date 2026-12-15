@@ -271,6 +271,18 @@ and the SSH tunnel command for ARTEX's loopback WebUI
 (`ssh -N -L 8787:127.0.0.1:8787 root@<address>`, then
 `http://127.0.0.1:8787`); the WebUI is not exposed publicly.
 
+ARTEX itself is a native NixOS service built from the pinned
+`e7cd9853cfc13092f7f2ce0f11830bb70baab6af` ARTEX revision (read-only deploy
+key in `secrets/k3s-cluster.yaml` under `artex/deploy_key`). PostgreSQL
+(`/mnt/artex/postgres`), ARTEX data (`/mnt/artex/data`) and keys
+(`/mnt/artex/keys`) live on the encrypted `/mnt` disk. `postgresql.service`
+requires `/mnt` to be a mount point and `artex.service` additionally requires
+`/mnt/artex/.ready`; the unlock flow creates and chowns those directories,
+touches the marker and starts PostgreSQL then ARTEX, waiting for the HTTP
+health check. Stop stops ARTEX and PostgreSQL before unmounting and powering
+off. On first use the ARTEX setup token is printed in the service journal
+(`journalctl -u artex`).
+
 ### Checking it
 
 ```bash
