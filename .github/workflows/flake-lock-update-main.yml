@@ -29,6 +29,16 @@ jobs:
       - name: Update flake.lock
         run: nix flake update
 
+      # `nix flake update` must never move the production closure. The snapshot
+      # covers every node reachable from a `*prod*` input and flake.nix itself;
+      # a bump that touches production must be reviewed and approved by hand,
+      # never arrive through this unattended job.
+      - name: Protected production pins unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/check-prod-pins.sh
+
       # `nix flake update` writes whatever the resolving machine can see. On this
       # runner that is the declared github inputs, but the same command locally
       # turns every input into `path:<checkout>` -- the artifact that made this
@@ -75,6 +85,14 @@ jobs:
           nix eval --raw '.#nixosConfigurations' \
             --apply 'attrs: builtins.toJSON (builtins.attrNames attrs)' >/dev/null
           echo "pruned lock evaluates"
+
+      # Pruning must also leave the production closure untouched (the script
+      # itself skips prod-reachable repo groups; this re-checks the result).
+      - name: Protected production pins unchanged after prune
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/check-prod-pins.sh
 
       - name: Derive the host matrix
         id: hosts
@@ -365,6 +383,12 @@ jobs:
         run: |
           set -euo pipefail
           scripts/check-flake-lock-paths.sh
+
+      - name: Protected production pins unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/check-prod-pins.sh
 
       - name: Commit and push
         run: |

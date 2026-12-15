@@ -142,6 +142,16 @@ jobs:
           # input at once). Cheap, so it runs before anything evaluates the flake.
           scripts/check-flake-lock-paths.sh
 
+      - name: Protected production pins unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `nix flake update` may move the non-prod inputs, but the protected
+          # prod pins and their full transitive closure may not move without an
+          # approved snapshot diff. Runs on every push/PR so a bypassed local
+          # hook still fails here.
+          scripts/check-prod-pins.sh
+
       - uses: DeterminateSystems/determinate-nix-action@v3
 
       - name: Host discovery and module registries evaluate
