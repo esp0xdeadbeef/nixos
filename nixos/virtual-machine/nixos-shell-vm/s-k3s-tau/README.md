@@ -266,10 +266,14 @@ leave GRUB without a config.
 Hetzner's routed IPv6 `/64` is turned into a static `::1/64` address and
 `fe80::1` default route in the generated target `ipv6.nix`, so both IPv4
 and IPv6 are stored and shown in the admin/client UI. When the sandbox is
-running and unlocked, both UI surfaces show the IPv4/IPv6 SSH endpoints
-and the SSH tunnel command for ARTEX's loopback WebUI
-(`ssh -N -L 8787:127.0.0.1:8787 root@<address>`, then
-`http://127.0.0.1:8787`); the WebUI is not exposed publicly.
+running and unlocked, both UI surfaces show the IPv4/IPv6 SSH endpoints. The
+ARTEX WebUI stays bound to loopback inside the sandbox and is reached through
+the portal's authenticated proxy at `https://artex-<client-id>.<domain>/`:
+the admin page exposes an operator link and a per-client checkbox that allows
+or denies the client's link. The portal shares its signed-in session cookie
+across the environment's `.<domain>` subdomains, proxies to ARTEX over a
+short-lived SSH tunnel, and injects a portal-derived ARTEX session token into
+the HTML so clients and operators never see a second ARTEX login screen.
 
 ARTEX itself is a native NixOS service built from the pinned
 `e7cd9853cfc13092f7f2ce0f11830bb70baab6af` ARTEX revision (read-only deploy
@@ -280,8 +284,11 @@ requires `/mnt` to be a mount point and `artex.service` additionally requires
 `/mnt/artex/.ready`; the unlock flow creates and chowns those directories,
 touches the marker and starts PostgreSQL then ARTEX, waiting for the HTTP
 health check. Stop stops ARTEX and PostgreSQL before unmounting and powering
-off. On first use the ARTEX setup token is printed in the service journal
-(`journalctl -u artex`).
+off. On first unlock with no ARTEX password set, the provisioner reads the
+one-time setup token from the ARTEX service journal (without logging it) and
+initializes ARTEX with the portal-derived password; later unlocks verify that
+password still logs in. The setup token and password are never stored or
+logged.
 
 ### Checking it
 
