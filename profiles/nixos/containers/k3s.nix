@@ -166,13 +166,20 @@ in
         set -euo pipefail
         img=/persist-state/longhorn.img
         mnt=/var/lib/longhorn
+        want=$((12 * 1024 * 1024 * 1024))
         if [ ! -f "$img" ]; then
-          truncate -s 8G "$img"
+          truncate -s 12G "$img"
           mkfs.ext4 -F -L longhorn "$img"
         fi
         mkdir -p "$mnt"
         if ! mountpoint -q "$mnt"; then
           mount -o loop "$img" "$mnt"
+        fi
+        if [ "$(stat -c %s "$img")" -lt "$want" ]; then
+          truncate -s 12G "$img"
+          dev=$(findmnt -no SOURCE "$mnt")
+          losetup -c "$dev"
+          resize2fs "$dev"
         fi
         mount --make-shared "$mnt"
         mount --make-shared /dev 2>/dev/null || true
@@ -386,7 +393,10 @@ in
               nodeDownPodDeletionPolicy = "delete-both-statefulset-and-deployment-pod";
               autoDeletePodWhenVolumeDetachedUnexpectedly = true;
               replicaSoftAntiAffinity = false;
-              replicaZoneSoftAntiAffinity = false;
+              # The nodes have no topology.kubernetes.io/zone label, so
+              # Longhorn treats them as one zone; strict zone anti-affinity
+              # would forbid the second replica. Keep node anti-affinity strict.
+              replicaZoneSoftAntiAffinity = true;
               upgradeChecker = false;
             };
             longhornUI.replicas = 1;
