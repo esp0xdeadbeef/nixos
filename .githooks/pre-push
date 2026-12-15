@@ -532,7 +532,9 @@ def scan_blob(
 ) -> set[tuple[str, int, str]]:
     findings: set[tuple[str, int, str]] = set()
     if expected_sops:
-        if not (b"ENC[AES256_GCM" in data and b"sops:" in data):
+        # YAML/dotenv SOPS files carry `sops:`; JSON files carry `"sops":`.
+        if not (b"ENC[AES256_GCM" in data and (
+                b"sops:" in data or b'"sops":' in data)):
             findings.add((location, 1, "unencrypted SOPS data"))
         return findings
 
