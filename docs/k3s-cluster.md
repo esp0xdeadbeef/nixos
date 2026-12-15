@@ -44,9 +44,16 @@ certificate.
   `dmsetup`, `blkid`, `mkfs.ext4`, `mkfs.xfs`, `mount.nfs`, `cryptsetup`,
   `modprobe`, `fstrim`, `mount`, and `umount` are exposed under `/usr/bin` and
   `/usr/sbin` by tmpfiles; `dm_crypt` is loaded at boot.
-- The service PVCs (`admin-app-data`, `authentik-data`, `authentik-backup`,
-  `data-authentik-postgresql-0`) are Longhorn volumes. Service pods have no
-  fixed node selector and tolerate not-ready/unreachable nodes for 30 seconds
+- The service runs three isolated environments: `prod` (SOPS `prod_domains`)
+  in namespaces `admin`/`authentik` (existing PVCs retained), `staging`
+  (SOPS `staging_domains`) in `staging-admin`/`staging-authentik`, and
+  `testing` (SOPS `testing_domains`) in
+  `testing-admin`/`testing-authentik`. Each environment has its own Authentik
+  DB/credentials, admin-app SQLite state, OIDC issuer, and Longhorn PVCs; only
+  the public static site is shared across all `web_domains`.
+- The service PVCs in every environment (`admin-app-data`, `authentik-data`,
+  `authentik-backup`, `data-authentik-postgresql-0`) are Longhorn volumes.
+  Service pods have no fixed node selector and tolerate not-ready/unreachable nodes for 30 seconds
   so a lost VM is rescheduled to the survivor. Authentik server, worker, and
   PostgreSQL are co-located on one node by required pod affinity because the
   shared media volume is ReadWriteOnce.

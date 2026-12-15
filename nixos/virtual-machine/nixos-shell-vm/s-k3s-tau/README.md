@@ -69,6 +69,15 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
   not-ready/unreachable tolerations so a lost VM is rescheduled to the survivor.
   Authentik `server`, `worker`, and PostgreSQL are co-located by required pod
   affinity because the shared media PVC is ReadWriteOnce.
+- The service runs three isolated environments in the cluster: `prod`
+  (SOPS `prod_domains`, namespaces `admin`/`authentik`), `staging` (SOPS
+  `staging_domains`, `staging-admin`/`staging-authentik`), and `testing`
+  (SOPS `testing_domains`, `testing-admin`/`testing-authentik`). Each has its
+  own Authentik instance,
+  PostgreSQL and admin-app PVCs on Longhorn, SOPS credentials, OIDC issuer,
+  and ingress hostnames. Staging/testing PVCs are sized 256Mi/256Mi/512Mi/1Gi
+  to fit within the 12 GiB Longhorn replica disks alongside prod's existing
+  volumes.
 - CoreDNS is declared as `coredns-ha` with two replicas and required host
   anti-affinity after disabling the built-in single-replica addon; the public
   page and acme-dns also run two replicas spread one per VM (Recreate update
@@ -91,18 +100,31 @@ deploy key (the same runtime-sync pattern as `www` on `s-gamma`), then runs the
 checkout's own
 `deploy/sync-runtime.sh`. The checkout is kept at
 `/persist/srv/autopersist/source`, image-build state at
-`/persist/srv/autopersist/state`, and `web_domains` plus the Authentik/admin-app
-secret paths are passed in by this host's SOPS declarations.
+`/persist/srv/autopersist/state`, and the per-environment domain lists plus
+Authentik/admin-app secret paths (`prod_domains`, `staging_domains`,
+`testing_domains` and the matching `authentik_*` / `staging_authentik_*` /
+`testing_authentik_*` keys) are passed in by this host's SOPS declarations.
+Both k3s servers import this runtime-sync module and run the same sync service
+and timer, so either surviving server can render manifests and has the
+admin-app image locally.
 
-`deploy/sync-runtime.sh` owns the deployment logic:
+`deploy/sync-runtime.sh` owns the deployment logic for the three environments
+`prod`, `staging`, and `testing`:
 
-- renders the Authentik workload, Secret, blueprint ConfigMap and canonical
-  `auth.<domain>` Ingress into `/var/lib/rancher/k3s/server/manifests/`;
-- renders the admin-app Deployment, Service, PVC, Secret and wildcard
-  `<domain>` Ingress;
-- builds `admin-image` from the checkout with Nix, imports it into this node's
-  containerd with `k3s ctr images import`, and updates the Deployment's
-  checkout-revision annotation so a new revision rolls the pod.
+- renders each environment's Authentik workload, Secret, blueprint ConfigMap
+  and canonical `auth.<environment-domain>` Ingress into
+  `/var/lib/rancher/k3s/server/manifests/` (files are environment-prefixed for
+  staging/testing; prod keeps the existing addon filenames);
+- renders each environment's admin-app Deployment, Service, PVC, Secret and
+  wildcard `*.<environment-domain>` Ingress;
+- uses separate namespaces (`admin`/`authentik` for prod, `staging-admin`/
+  `staging-authentik`, `testing-admin`/`testing-authentik`), separate
+  Authentik PostgreSQL and admin-app SQLite PVCs, separate credentials, and
+  separate hosts from `prod_domains`/`staging_domains`/`testing_domains`.
+  The public static site stays on `web_domains` for all three apex domains;
+- builds `admin-image` once from the checkout with Nix, imports it into this
+  node's containerd with `k3s ctr images import`, and updates each
+  Deployment's checkout-revision annotation so a new revision rolls the pods.
 
 The admin area serves both surfaces of the autonomous-pentesting service:
 
@@ -154,11 +176,12 @@ The Authentik blueprint in the service repository's
   `authentik Admins`; `<client-id>.<domain>` requires username equal to the
   host's client id and group `autopersist-clients`.
 
-The Authentik database is PostgreSQL 16 on the Longhorn-replicated
-`data-authentik-postgresql-0` PVC; the server, worker, and admin-app data also
-use Longhorn PVCs and are not pinned to a host. A daily CronJob writes a
-compressed `pg_dump` to the `authentik-backup` Longhorn PVC; `docs/backup.md`
-covers what is replicated, what is mirrored to the NAS, and the restore path.
+Each environment's Authentik database is PostgreSQL 16 on its own
+Longhorn-replicated `data-authentik-postgresql-0` PVC; its server, worker, and
+admin-app data also use namespaced Longhorn PVCs and are not pinned to a host.
+A daily CronJob writes a compressed `pg_dump` to each environment's
+`authentik-backup` Longhorn PVC; `docs/backup.md` covers what is replicated,
+what is mirrored to the NAS, and the restore path.
 All Authentik/admin-app secrets live in `secrets/k3s-cluster.yaml` (and the
 GitHub deploy key in `secrets/s-k3s-tau.yaml`) and are handed to the runtime
 sync as files; they are never embedded in Nix expressions or command-line

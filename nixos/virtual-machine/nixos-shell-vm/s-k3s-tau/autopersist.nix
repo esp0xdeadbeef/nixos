@@ -15,16 +15,54 @@ let
   repoBranch = "main";
   manifestDir = "/var/lib/rancher/k3s/server/manifests";
 
-  webDomainsPath = config.sops.secrets."web_domains".path;
-  secretPaths = {
-    web_domains = webDomainsPath;
-    authentik_secret_key = config.sops.secrets."authentik_secret_key".path;
-    authentik_postgres_password = config.sops.secrets."authentik_postgres_password".path;
-    authentik_bootstrap_password_hash = config.sops.secrets."authentik_bootstrap_password_hash".path;
-    authentik_admin_app_oidc_client_secret =
-      config.sops.secrets."authentik_admin_app_oidc_client_secret".path;
-    authentik_admin_app_api_token = config.sops.secrets."authentik_admin_app_api_token".path;
+  envSecretSpecs = {
+    prod = {
+      domains = "prod_domains";
+      secret_key = "authentik_secret_key";
+      postgres_password = "authentik_postgres_password";
+      bootstrap_hash = "authentik_bootstrap_password_hash";
+      oidc_client_secret = "authentik_admin_app_oidc_client_secret";
+      api_token = "authentik_admin_app_api_token";
+    };
+    staging = {
+      domains = "staging_domains";
+      secret_key = "staging_authentik_secret_key";
+      postgres_password = "staging_authentik_postgres_password";
+      bootstrap_hash = "staging_authentik_bootstrap_password_hash";
+      oidc_client_secret = "staging_authentik_admin_app_oidc_client_secret";
+      api_token = "staging_authentik_admin_app_api_token";
+    };
+    testing = {
+      domains = "testing_domains";
+      secret_key = "testing_authentik_secret_key";
+      postgres_password = "testing_authentik_postgres_password";
+      bootstrap_hash = "testing_authentik_bootstrap_password_hash";
+      oidc_client_secret = "testing_authentik_admin_app_oidc_client_secret";
+      api_token = "testing_authentik_admin_app_api_token";
+    };
   };
+  envSecretKeys = lib.unique (
+    lib.concatMap (spec: builtins.attrValues spec) (builtins.attrValues envSecretSpecs)
+  );
+  envSecretFiles = map (name: config.sops.secrets.${name}.path) envSecretKeys;
+  envExports = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList
+      (
+        env: spec:
+          let
+            up = lib.toUpper env;
+          in
+          lib.concatStringsSep "\n" [
+            "export ${up}_DOMAINS_FILE=${lib.escapeShellArg config.sops.secrets.${spec.domains}.path}"
+            "export ${up}_AUTHENTIK_SECRET_KEY_FILE=${lib.escapeShellArg config.sops.secrets.${spec.secret_key}.path}"
+            "export ${up}_AUTHENTIK_POSTGRES_PASSWORD_FILE=${lib.escapeShellArg config.sops.secrets.${spec.postgres_password}.path}"
+            "export ${up}_AUTHENTIK_BOOTSTRAP_HASH_FILE=${lib.escapeShellArg config.sops.secrets.${spec.bootstrap_hash}.path}"
+            "export ${up}_AUTHENTIK_OIDC_CLIENT_SECRET_FILE=${lib.escapeShellArg config.sops.secrets.${spec.oidc_client_secret}.path}"
+            "export ${up}_AUTHENTIK_API_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets.${spec.api_token}.path}"
+          ]
+      )
+      envSecretSpecs
+  );
 
   waitForReadableFiles = label: paths: ''
     for path in ${lib.concatMapStringsSep " " lib.escapeShellArg paths}; do
@@ -115,71 +153,36 @@ let
       export HOME=/root
       export MANIFEST_DIR="$manifest_dir"
       export AUTOPERSIST_STATE_DIR=${lib.escapeShellArg stateDir}
-      export WEB_DOMAINS_FILE=${lib.escapeShellArg secretPaths.web_domains}
-      export AUTHENTIK_DOMAINS_FILE=${lib.escapeShellArg secretPaths.web_domains}
-      export AUTHENTIK_SECRET_KEY_FILE=${lib.escapeShellArg secretPaths.authentik_secret_key}
-      export AUTHENTIK_POSTGRES_PASSWORD_FILE=${lib.escapeShellArg secretPaths.authentik_postgres_password}
-      export AUTHENTIK_BOOTSTRAP_HASH_FILE=${lib.escapeShellArg secretPaths.authentik_bootstrap_password_hash}
-      export AUTHENTIK_OIDC_CLIENT_SECRET_FILE=${lib.escapeShellArg secretPaths.authentik_admin_app_oidc_client_secret}
-      export AUTHENTIK_API_TOKEN_FILE=${lib.escapeShellArg secretPaths.authentik_admin_app_api_token}
-      export OIDC_CLIENT_SECRET_FILE=${lib.escapeShellArg secretPaths.authentik_admin_app_oidc_client_secret}
-      export API_TOKEN_FILE=${lib.escapeShellArg secretPaths.authentik_admin_app_api_token}
+      export AUTOPERSIST_ENVIRONMENTS=${lib.escapeShellArg (lib.concatStringsSep " " (builtins.attrNames envSecretSpecs))}
+      ${envExports}
 
       ${pkgs.bash}/bin/bash "$init_script"
     '';
   };
 in
 {
-  sops.secrets.autopersist_deploy_key = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    path = deployKeyPath;
-  };
-
-  sops.secrets."web_domains" = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    restartUnits = [
-      "public-site-ingress.service"
-      "autopersist-sync.service"
-    ];
-  };
-
-  sops.secrets.authentik_secret_key = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "autopersist-sync.service" ];
-  };
-  sops.secrets.authentik_postgres_password = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "autopersist-sync.service" ];
-  };
-  sops.secrets.authentik_bootstrap_password_hash = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "autopersist-sync.service" ];
-  };
-  sops.secrets.authentik_admin_app_oidc_client_secret = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "autopersist-sync.service" ];
-  };
-  sops.secrets.authentik_admin_app_api_token = {
-    sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "autopersist-sync.service" ];
+  sops.secrets = lib.genAttrs envSecretKeys
+    (_: {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      restartUnits = [ "autopersist-sync.service" ];
+    }) // {
+    autopersist_deploy_key = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      path = deployKeyPath;
+    };
+    "web_domains" = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      restartUnits = [
+        "public-site-ingress.service"
+        "autopersist-sync.service"
+      ];
+    };
   };
 
   systemd.tmpfiles.rules = [
@@ -213,7 +216,7 @@ in
     wants = [ "network-online.target" "sops-install-secrets.service" ];
     wantedBy = [ "multi-user.target" ];
     preStart = waitForReadableFiles "autopersist sync" (
-      [ deployKeyPath ] ++ builtins.attrValues secretPaths
+      [ deployKeyPath ] ++ envSecretFiles
     );
     serviceConfig = {
       Type = "oneshot";

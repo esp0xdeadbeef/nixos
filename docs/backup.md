@@ -33,9 +33,9 @@ keeps two weeks; it tries each etcd member in turn. Those snapshots are inside
 the persisted `k3s/server` tree copied for `s-k3s-tau`, and remain on the guest
 for `s-k3s-sigma`.
 
-Application PVCs no longer use `local-path`: all of them
-(`admin-client`/admin-app data, Authentik PostgreSQL, media, and the
-`authentik-backup` dump PVC) use Longhorn, whose two replicas live in
+Application PVCs no longer use `local-path`: every environment's
+(`prod`, `staging`, `testing`) admin-app data, Authentik PostgreSQL, media,
+and `authentik-backup` dump PVCs use Longhorn, whose two replicas live in
 `/persist-state/longhorn.img` on the two k3s VMs. That provides two live copies
 across the VMs, not a host-side NAS copy: `/persist-state/state.qcow2` is a
 running block device in the guest and is not rsynced live. The daily
