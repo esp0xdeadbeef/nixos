@@ -131,6 +131,7 @@ in
           default "default-src 'self'; frame-ancestors 'none'";
           "~^auth\." "";
           "~^admin\." "";
+          "~^client\." "";
           "~^[0-9a-f]{32}\." "";
           "~^artex-[0-9a-f]{32}\." "";
           "~^pentagi-[0-9a-f]{32}\." "";
