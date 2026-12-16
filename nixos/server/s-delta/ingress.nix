@@ -124,13 +124,16 @@ in
 
         # The public site is static and keeps the catch-all CSP. Authentik's
         # login UI needs inline scripts/styles and data: images for the user
-        # avatar and TOTP QR code, and admin-app sends its own stricter CSP, so
-        # neither of those hosts may inherit the catch-all policy.
+        # avatar and TOTP QR code; admin-app sends its own stricter CSP; and the
+        # proxied application UIs (ARTEX Next.js inline bootstrap, PentAGI) own
+        # their response policy. None of those hosts may inherit the catch-all.
         map $host $ingress_csp {
           default "default-src 'self'; frame-ancestors 'none'";
           "~^auth\." "";
           "~^admin\." "";
           "~^[0-9a-f]{32}\." "";
+          "~^artex-[0-9a-f]{32}\." "";
+          "~^pentagi-[0-9a-f]{32}\." "";
         }
 
         include /run/s-delta/security-txt-map.conf;
