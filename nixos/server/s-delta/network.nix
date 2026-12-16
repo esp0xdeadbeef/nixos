@@ -83,6 +83,25 @@
       143
     ];
     allowedUDPPorts = [ 53 ];
+    # Per-client Nebula lighthouses (41000-41999/udp) and generic TCP/UDP
+    # port forwarding rules (42000-49999/tcp+udp) are bound on this edge by
+    # k3s ServiceLB hostPort pods. The admin-app allocates unique ports.
+    allowedTCPPortRanges = [
+      {
+        from = 42000;
+        to = 49999;
+      }
+    ];
+    allowedUDPPortRanges = [
+      {
+        from = 41000;
+        to = 41999;
+      }
+      {
+        from = 42000;
+        to = 49999;
+      }
+    ];
     filterForward = false;
     # The mesh is not a trusted zone: every upstream is a specific 100.64.0.x
     # address, so opening the port to the world buys nothing.
