@@ -285,7 +285,7 @@ in
     let
       # The patched builder, with a `cc`/`ar` on PATH for XS probes.
       #
-      # Two separate cross problems meet here:
+      # Two separate cross problems occur here:
       #
       # 1. `nativeBuildInputs ++ [ perl.mini ]` in
       #    `pkgs/development/perl-modules/generic/default.nix` installs the
@@ -1025,6 +1025,51 @@ in
             EOF
           ''
       );
+
+  # nixos-26.11's neovim wrapper hardcodes the pre-0.13 desktop filename
+  # (`share/applications/nvim.desktop`), while nixpkgs-unstable's neovim 0.13
+  # installs `share/applications/org.neovim.nvim.desktop`. The editor profile
+  # wraps the unstable unwrapped binary with the stable `programs.neovim`
+  # wrapper, so the wrapper's postBuild fails on `rm .../nvim.desktop` before
+  # the wrapper can even build. Discover the desktop file the unwrapped package
+  # actually ships instead of naming one in either nixpkgs tree.
+  wrapNeovimUnstable =
+    neovim-unwrapped: attrs:
+    let
+      wrapped = prev.wrapNeovimUnstable neovim-unwrapped attrs;
+      oldDesktopBlock = ''
+        rm $out/share/applications/nvim.desktop
+        substitute ${neovim-unwrapped}/share/applications/nvim.desktop $out/share/applications/nvim.desktop \
+          --replace-warn 'Name=Neovim' 'Name=Neovim wrapper'
+      '';
+      newDesktopBlock = ''
+        for desktop in ${neovim-unwrapped}/share/applications/*.desktop; do
+          name="$(basename "$desktop")"
+          rm "$out/share/applications/$name"
+          substitute "$desktop" "$out/share/applications/$name" \
+            --replace-warn 'Name=Neovim' 'Name=Neovim wrapper'
+        done
+      '';
+    in
+    wrapped.overrideAttrs (old: {
+      postBuild =
+        let
+          oldPostBuild = old.postBuild or "";
+          strip = builtins.unsafeDiscardStringContext;
+        in
+        if prev.lib.hasInfix (strip oldDesktopBlock) (strip oldPostBuild) then
+          prev.lib.replaceStrings [ oldDesktopBlock ] [ newDesktopBlock ] oldPostBuild
+        else
+          oldPostBuild;
+    });
+
+  neovimUtils = prev.neovimUtils.override {
+    wrapNeovimUnstable = final.wrapNeovimUnstable;
+  };
+
+  wrapNeovim =
+    neovim-unwrapped:
+    final.lib.makeOverridable (final.neovimUtils.legacyWrapper neovim-unwrapped);
 
   # qemu is in every host's closure through `nixos-shell-vm-manager`, and its
   # GUI support drags in gtk3 and sdl3 -> ibus. ibus does not cross-compile: its
