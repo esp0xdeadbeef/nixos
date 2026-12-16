@@ -279,16 +279,34 @@ ARTEX itself is a native NixOS service built from the pinned
 `e7cd9853cfc13092f7f2ce0f11830bb70baab6af` ARTEX revision (read-only deploy
 key in `secrets/k3s-cluster.yaml` under `artex/deploy_key`). PostgreSQL
 (`/mnt/artex/postgres`), ARTEX data (`/mnt/artex/data`) and keys
-(`/mnt/artex/keys`) live on the encrypted `/mnt` disk. `postgresql.service`
-requires `/mnt` to be a mount point and `artex.service` additionally requires
-`/mnt/artex/.ready`; the unlock flow creates and chowns those directories,
-touches the marker and starts PostgreSQL then ARTEX, waiting for the HTTP
-health check. Stop stops ARTEX and PostgreSQL before unmounting and powering
-off. On first unlock with no ARTEX password set, the provisioner reads the
-one-time setup token from the ARTEX service journal (without logging it) and
-initializes ARTEX with the portal-derived password; later unlocks verify that
-password still logs in. The setup token and password are never stored or
-logged.
+(`/mnt/artex/keys`) live on the encrypted `/mnt` disk. `postgresql.service`,
+`postgresql-setup.service`, `postgresql.target` and `artex.service` require
+`/mnt` to be mounted; ARTEX additionally requires `/mnt/artex/.ready`. The
+unlock flow creates and chowns those directories, touches the marker and starts
+PostgreSQL then ARTEX, waiting for the HTTP health check. Stop stops ARTEX and
+PostgreSQL before unmounting and powering off. On first unlock with no ARTEX
+password set, the provisioner reads the one-time setup token from the ARTEX
+service journal (without logging it) and initializes ARTEX with the
+portal-derived password; later unlocks verify that password still logs in. The
+setup token and password are never stored or logged.
+
+PentAGI is added as a pinned OCI-containers stack (`pentagi`, `pgvector`,
+`scraper`) generated from `deploy/provisioner/target/pentagi-compose.yml` with
+compose2nix 0.3.5. Its images are pinned by digest; Docker's data-root and all
+container state (`/mnt/pentagi/docker`, `data`, `ssl`, `ollama`, `postgres`,
+`scraper-ssl`) live on the encrypted `/mnt` disk. Docker, the PentAGI root
+target, every container unit and the pgvector readiness waiter require `/mnt`
+and `/mnt/pentagi/.ready`; unlock starts Docker then
+`docker-compose-pentagi-root.target`, and stop tears the stack down and stops
+Docker before unmounting `/mnt`. Runtime env files are generated on first
+unlock from the control key and client id, and the PentAGI admin password is
+set to the portal-derived value. The portal proxies
+`https://pentagi-<client-id>.<domain>/` and
+`https://artex-<client-id>.<domain>/`, with a separate per-client checkbox for
+each WebUI; the PentAGI session cookie is kept server-side in the portal proxy
+and injected upstream so the browser never receives the large cookie. The first
+unlock pulls the pinned images (~6 GB) into the encrypted Docker data-root and
+can take a few minutes.
 
 ### Checking it
 
