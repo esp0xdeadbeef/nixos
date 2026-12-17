@@ -16,11 +16,15 @@ let
     targets = [ "x86_64-unknown-none" ];
   };
 
+  # dcr000/nvdriver gp100-int15: the GP100 (Tesla P100) signed runtime and
+  # opt-in cold POST path. Upstream master stops before CUDA context creation
+  # on a P100 in a VM (GPFIFO_SCHEDULE timeout) and rejects a cold card's zero
+  # CSTATUS before DEVINIT.
   nvdriverSource = pkgs.fetchFromGitHub {
-    owner = "nvdriver";
+    owner = "dcr000";
     repo = "nvdriver";
-    rev = "297b1eeaac9d2ad39a59b4c6315a3a4c2221cfd9";
-    hash = "sha256-eMc2XJ0T7bliYBiA57TY7e8TRFhjiUEOajFqF1r/HsE=";
+    rev = "819b8a0b039b12b569c4544ab0e4ce06d8cc2741";
+    hash = "sha256-kDOrZ+OOvs3OrrLwQcwNqGKt5Oo9mJ4PB0w5Khpwet8=";
   };
 
   # The pre-GSP GPU firmware packs are copied byte-for-byte out of NVIDIA's
@@ -65,6 +69,12 @@ let
       runHook preInstall
       install -d "$out/lib/firmware"
       cp -r firmware/nvidia-rs "$out/lib/firmware/"
+      # gp100-int15 also needs linux-firmware's nvidia/gp100 GR/ACR set and
+      # its nvidia/gm200 FECS/GPCCS bootloader targets; include only those
+      # two directories instead of the full multi-GB linux-firmware tree.
+      install -d "$out/lib/firmware/nvidia"
+      cp -rL ${pkgs.linux-firmware}/lib/firmware/nvidia/gp100 "$out/lib/firmware/nvidia/gp100"
+      cp -rL ${pkgs.linux-firmware}/lib/firmware/nvidia/gm200 "$out/lib/firmware/nvidia/gm200"
       runHook postInstall
     '';
   };
@@ -125,7 +135,7 @@ in
   ];
 
   boot.extraModprobeConfig = lib.mkForce ''
-    options nvidia_rs runtime_engines=1 pci_target=* uvm_sysfs_compat=1
+    options nvidia_rs runtime_engines=1 pci_target=* uvm_sysfs_compat=1 gp100_cold_post=1 gp100_vram_reserve=3 gp100_pmu_rtos=2
     install nvidia /bin/false
     install nvidia_uvm /bin/false
     install nvidia_modeset /bin/false
@@ -178,4 +188,13 @@ in
 
   systemd.services.ollama-gpu-ready.after = [ "nvdriver-devnodes.service" ];
   systemd.services.nvidia-persistenced.after = [ "nvdriver-devnodes.service" ];
+
+  # ollama.service runs with DevicePolicy=closed and names the stock NVIDIA
+  # char devices; nvidia_rs exposes the GPU/UVM through /dev/nvidia0 and the
+  # bound /dev/nvidia-uvm alias, so allow those paths explicitly or CUDA init
+  # in the sandbox fails with error 999.
+  systemd.services.ollama.serviceConfig.DeviceAllow = [
+    "/dev/nvidia0 rwm"
+    "/dev/nvidia-uvm rwm"
+  ];
 }

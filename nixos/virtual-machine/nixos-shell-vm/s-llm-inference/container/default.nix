@@ -43,6 +43,9 @@ in
         "char-nvidia-frontend"
         "char-nvidia-uvm"
         "char-nvidiactl"
+        # nvidia_rs's standard major-195 GPU node and bound UVM alias
+        "/dev/nvidia0"
+        "/dev/nvidia-uvm"
       ];
 
     bindMounts =
@@ -99,6 +102,13 @@ in
         ollamaPackage
         nvidiaPackage.bin
         pkgs.curl
+      ];
+
+      # The container's ollama service has the same closed DevicePolicy as the
+      # host unit; allow the nvidia_rs GPU node and bound UVM alias.
+      systemd.services.ollama.serviceConfig.DeviceAllow = [
+        "/dev/nvidia0 rwm"
+        "/dev/nvidia-uvm rwm"
       ];
     };
   };
