@@ -932,11 +932,26 @@ in
   # gnome-session needs meson's build-machine tooling (see mesonBuildTools):
   #   Compiler for language c for the build machine not found.
   #   gnome-session/meson.build:64:14: ERROR: Program 'gdbus-codegen' not found
-  gnome-session = prev.gnome-session.overrideAttrs (old: {
-    preConfigure =
-      (old.preConfigure or "")
-      + mesonBuildTools;
-  });
+  gnome-session = prev.gnome-session.overrideAttrs (old:
+    {
+      preConfigure =
+        (old.preConfigure or "")
+        + mesonBuildTools;
+    }
+    // prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+      # The cross setup does not feed buildInputs' gsettings schema dirs into
+      # GSETTINGS_SCHEMAS_PATH (the glib env hook is registered for the
+      # target-target offset instead of host-target), so the wrapper only
+      # added gnome-session's own schemas. gnome-session then aborted with
+      # "Settings schema 'org.gnome.system.locale' is not installed", GDM's
+      # greeter never started and the screen stayed black. Add the two schema
+      # dirs the native wrapper gets from its buildInputs.
+      preFixup = (old.preFixup or "") + ''
+        gappsWrapperArgs+=(
+          --prefix XDG_DATA_DIRS : "${final.gsettings-desktop-schemas}/share/gsettings-schemas/${final.gsettings-desktop-schemas.name}:${final.gnome-settings-daemon}/share/gsettings-schemas/${final.gnome-settings-daemon.name}"
+        )
+      '';
+    });
 
   # lua-language-server's build scripts invoke bare `gcc`, which the cross
   # stdenv does not provide (only the prefixed name):
