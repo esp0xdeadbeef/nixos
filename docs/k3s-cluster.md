@@ -71,6 +71,14 @@ certificate.
   `secrets/k3s-cluster.yaml`.
 - The service PVCs in every environment (`admin-app-data`, `authentik-data`,
   `authentik-backup`, `data-authentik-postgresql-0`) are Longhorn volumes.
+  On feature-flag changes the admin-app republishes the per-tenant target flake
+  and calls the hosted provisioner `/apply-features` endpoint or the self-hosted
+  portal SSH ingress; the target runs `nixos-upgrade.service` and the shared
+  `target_apps.py` setup helper starts the enabled applications when `/mnt` is
+  unlocked. The runtime sync copies `app_packml.py`, `target_apps.py`, the
+  provisioner and the target tree into `/persist/srv/autopersist/runtime`, so
+  this cluster documentation tracks the service checkout consumed by both
+  k3s servers.
 - Mail runs as a single-replica k3s Deployment (`mail` namespace) on one
   `mail-data` Longhorn PVC (1 GiB, mounted at `/var/vmail`, `/var/lib/postfix`,
   `/var/lib/dovecot` and `/var/lib/mail`). The image is built from the same
