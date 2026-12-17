@@ -188,6 +188,12 @@ Conventional commits: `type(scope): description`
   - Prefer `lib.mkOption` / `lib.mkEnableOption` for new options.
   - Overlays with external dependencies (inputs, relativeRepo) use a context wrapper: `{ inputs }: final: prev: { ... }`.
   - Plain overlays (no deps) are bare `final: prev: { ... }`.
+  - **Never use `lib.mkForce` in `-new` router fixtures/prefixes**
+    (`*-new`, `-new/`, `cobalt-router-new`, `s-router-neon-new`, etc.).
+    Resolve conflicting option values in the owning module/binding or by
+    fixing the base declaration; a `-new` fixture must reflect real rendered
+    behavior, not mask a conflict with `mkForce`. Existing `mkForce` in a
+    `-new` prefix is a defect to remove when touching that fixture.
 
 ## Secrets
 
