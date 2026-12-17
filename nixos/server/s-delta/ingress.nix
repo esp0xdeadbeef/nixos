@@ -135,6 +135,9 @@ in
           "~^[0-9a-f]{32}\." "";
           "~^artex-[0-9a-f]{32}\." "";
           "~^pentagi-[0-9a-f]{32}\." "";
+          "~^openwebui-[0-9a-f]{32}\." "";
+          "~^shell-[0-9a-f]{32}\." "";
+          "~^git\." "";
         }
 
         include /run/s-delta/security-txt-map.conf;
