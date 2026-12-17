@@ -88,7 +88,6 @@ in
     let
       stable = with pkgs; [
         chromium
-        discord
         obsidian
         google-chrome
         flameshot
@@ -102,6 +101,7 @@ in
 
       unstable = with unstablePkgs; [
         # firefox
+        discord
         gh
         signal-desktop
       ];

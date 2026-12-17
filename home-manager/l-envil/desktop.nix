@@ -17,7 +17,6 @@ in
       stable = with pkgs; [
         black
         chromium
-        discord
         google-chrome
         htop
         lmstudio
@@ -26,6 +25,7 @@ in
         tmuxp
       ];
       unstable = with unstablePkgs; [
+        discord
         gh
       ];
     in
