@@ -1,0 +1,68 @@
+diff --git a/src/nvidia/src/gpu/gp100_ladder.rs b/src/nvidia/src/gpu/gp100_ladder.rs
+index eaa6bf6..c68fcd0 100644
+--- a/src/nvidia/src/gpu/gp100_ladder.rs
++++ b/src/nvidia/src/gpu/gp100_ladder.rs
+@@ -94,6 +94,7 @@ pub fn ladder(domain: u16, bus: u8, device: u8, function: u8) -> Option<&'static
+     match (domain, bus, device, function) {
+         (0, 0x0a, 0, 0) => Some(&LADDER_0A),
+         (0, 0x09, 0, 0) => Some(&LADDER_09),
++        (0, 0x01, 0, 0) => Some(&LADDER_01),
+         _ => None,
+     }
+ }
+@@ -323,6 +324,7 @@ pub fn outer_limit_uv(domain: u16, bus: u8, device: u8, function: u8) -> Option<
+     match (domain, bus, device, function) {
+         (0, 0x0a, 0, 0) => Some(800_000),
+         (0, 0x09, 0, 0) => Some(850_000),
++        (0, 0x01, 0, 0) => Some(850_000),
+         _ => None,
+     }
+ }
+@@ -383,6 +385,7 @@ pub fn evaluated_range(
+     match (domain, bus, device, function) {
+         (0, 0x0a, 0, 0) => Some([[675_972, 678_628], [681_505, 684_161]]),
+         (0, 0x09, 0, 0) => Some([[706_922, 710_605], [711_654, 715_337]]),
++        (0, 0x01, 0, 0) => Some([[689_658, 689_658], [694_838, 694_838]]),
+         _ => None,
+     }
+ }
+@@ -973,6 +976,19 @@ pub const LADDER_09: [Rung; 47] = [
+     rung([2_657_000, 2_607_000, 2_556_000, 2_379_000], [831_250, 831_250], [831_250, 831_250], 6),
+ ];
+ 
++/// Card 01 (PCI 0000:01:00.0), this host's Tesla P100 PCIe 16 GB: the points
++/// stock 580.196.07 sent on it during a load (CLK/VOLT requests captured from
++/// its PMU surface: 693.75/700 mV at the first point, 743.75 mV at 1189 MHz,
++/// 800 mV at 1316/1328 MHz). Only the three plan stops are listed: rung 0,
++/// stage 1 (1265.5 MHz) and stage 2 (1328.5 MHz); stage 1 uses the top
++/// point's voltage (800 mV, also the stock maximum on this card).
++#[rustfmt::skip]
++pub const LADDER_01: [Rung; 3] = [
++    rung([810_000, 1_544_000, 1_544_000, 1_670_000], [693_750, 700_000], [693_750, 700_000], 1),
++    rung([2_531_000, 2_505_000, 2_455_000, 2_252_000], [800_000, 800_000], [800_000, 800_000], 1),
++    rung([2_657_000, 2_607_000, 2_556_000, 2_379_000], [800_000, 800_000], [800_000, 800_000], 1),
++];
++
+ /// Controllers-on test mode (`gp100_pmu_ctrl`): the highest voltage on either regulator of
+ /// either card, µV. NVIDIA's own maximum under load: both regulators of both cards climbed to
+ /// 850 mV and stayed there during llama-bench under NVIDIA's driver (09 18.1 s, 0a 11.6 s of
+diff --git a/src/nvidia/src/gpu/gp100_operating_point.rs b/src/nvidia/src/gpu/gp100_operating_point.rs
+index 92286b0..1af968f 100644
+--- a/src/nvidia/src/gpu/gp100_operating_point.rs
++++ b/src/nvidia/src/gpu/gp100_operating_point.rs
+@@ -101,6 +101,7 @@ pub fn first_point_uv(domain: u16, bus: u8, device: u8, function: u8) -> [u32; R
+     match (domain, bus, device, function) {
+         (0, 0x0a, 0, 0) => [675_000, 681_250],
+         (0, 0x09, 0, 0) => [712_500, 718_750],
++        (0, 0x01, 0, 0) => [693_750, 700_000],
+         _ => [712_500, 718_750],
+     }
+ }
+@@ -117,6 +118,7 @@ pub fn second_point_uv(domain: u16, bus: u8, device: u8, function: u8) -> [u32;
+     match (domain, bus, device, function) {
+         (0, 0x0a, 0, 0) => [681_250, 681_250],
+         (0, 0x09, 0, 0) => [712_500, 718_750],
++        (0, 0x01, 0, 0) => [800_000, 800_000],
+         _ => [712_500, 718_750],
+     }
+ }

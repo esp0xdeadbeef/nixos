@@ -75,6 +75,9 @@ let
       install -d "$out/lib/firmware/nvidia"
       cp -rL ${pkgs.linux-firmware}/lib/firmware/nvidia/gp100 "$out/lib/firmware/nvidia/gp100"
       cp -rL ${pkgs.linux-firmware}/lib/firmware/nvidia/gm200 "$out/lib/firmware/nvidia/gm200"
+      # Our card's stock 580.196.07 PMU surface members and request bodies,
+      # cut into the branch's v1 replay image (bus 01, first 23 records).
+      install -m 0644 ${./gp100-replay-01.bin} "$out/lib/firmware/nvidia-rs/gp100-replay-01.bin"
       runHook postInstall
     '';
   };
@@ -94,6 +97,7 @@ let
     pname = "nvdriver";
     version = "0.3.2-${kernel.version}";
     src = nvdriverSource;
+    patches = [ ../../../../patches/nvdriver-gp100-bus01-ladder.patch ];
 
     nativeBuildInputs = kernel.moduleBuildDependencies ++ [
       pkgs.kmod
@@ -135,7 +139,7 @@ in
   ];
 
   boot.extraModprobeConfig = lib.mkForce ''
-    options nvidia_rs runtime_engines=1 pci_target=* uvm_sysfs_compat=1 gp100_cold_post=1 gp100_vram_reserve=3 gp100_pmu_rtos=2
+    options nvidia_rs runtime_engines=1 pci_target=* uvm_sysfs_compat=1 gp100_cold_post=1 gp100_vram_reserve=3 gp100_pmu_rtos=4 gp100_pmu_step=15 gp100_pmu_perf=1 gp100_pmu_hub=1 p100_hbm_ndiv=62
     install nvidia /bin/false
     install nvidia_uvm /bin/false
     install nvidia_modeset /bin/false
