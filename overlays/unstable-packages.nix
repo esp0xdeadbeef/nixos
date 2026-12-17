@@ -38,29 +38,6 @@ let
       ];
   };
 
-  # Hosts with old GPUs (e.g. P100 / Pascal cc 6.0) need custom CUDA
-  # architectures that miss the binary cache.  When a host opts in via
-  # nixpkgs.config.ollamaPinToStable, ollama is pinned to stable nixpkgs
-  # to reduce rebuild churn; every other host tracks the latest unstable
-  # release.
-  #
-  # A second reason to pin, learned 2026-11-29: `unstable.ollama-cuda` is
-  # BLOCKED for any host that sets `cudaCapabilities`. Such a host gets a
-  # unique derivation, so it can never substitute -- it always builds locally,
-  # and therefore cannot ride out a package that does not compile. The
-  # CUDA-13 build in nixpkgs-unstable currently fails at
-  #
-  #   ggml/src/ggml-cuda/ggml-cuda.cu:102: fatal error: nvml.h: No such file
-  #
-  # in `ollama-llama-server-cuda_v13`, which fails the host's whole
-  # `nixos-upgrade` (that is what took l-envil down on 2026-11-29, and it is
-  # upstream's package, not a patch of ours). A host without `cudaCapabilities`
-  # substitutes a normal ollama and never notices.
-  #
-  # So: a host that sets `cudaCapabilities` should also set
-  # `ollamaPinToStable = true` until that upstream build works again.
-  pinOllama = prev.config.ollamaPinToStable or false;
-
   # CUDA 13 dropped Pascal (compute capability 6.x): its backendStdenv asserts
   # that every requested capability is still supported, so a host asking for
   # "6.0" fails to evaluate at all on 26.11 --
@@ -96,20 +73,18 @@ in
       allowUnfree = true;
       android_sdk.accept_license = true;
       cudaCapabilities = prev.config.cudaCapabilities or [ ];
-    } // prev.lib.optionalAttrs pinOllama
-      {
-        # CUDA 13.x dropped offline compilation for Pascal (cc 6.0).
-        # Pin the CUDA toolkit major version so ollama-cuda continues
-        # to build with P100 support on hosts that have one.
-        cudaVersion = "12";
-      };
+    };
     overlays = [
       pynfsclientMetadataVersion
-    ];
+    ] ++ prev.lib.optional needsLegacyCuda (finalUnstable: unstablePrev: {
+      # CUDA 13.x dropped offline compilation for pre-Volta GPUs (e.g. Pascal
+      # cc 6.0).  Keep the latest nixpkgs-unstable packages (including
+      # ollama-cuda), but give legacy-capability hosts the CUDA 12 package set
+      # in that tree as well; setting the old `cudaVersion` config knob does
+      # nothing on 26.11.
+      cudaPackages = unstablePrev.cudaPackages_12;
+    });
   };
 
-  ollamaForHost =
-    if pinOllama
-    then prev.ollama-cuda
-    else final.unstable.ollama-cuda;
+  ollamaForHost = final.unstable.ollama-cuda;
 }
