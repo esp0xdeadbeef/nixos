@@ -1,10 +1,23 @@
-{ lib
+{ config
+, lib
 , pkgs
 , profiles
 , relativeRepo
 , ...
 }:
 {
+  # The classifier requires its exact model to be present on the s-llm-inference
+  # Ollama endpoint (`/api/tags` probe before classifying). That host's
+  # ollama-model-loader runs with syncModels, so a model removed from the heavy
+  # set is deleted from the shared store and the classifier stops working.
+  # Fail at evaluation time instead of discovering it on the next timer tick.
+  assertions = [
+    {
+      assertion = lib.elem config.profiles.mail.classifier.ollama.model profiles.nixos.llm.model-sets.heavy;
+      message = "The mail classifier's Ollama model must be part of profiles.nixos.llm.model-sets.heavy (served by s-llm-inference); syncModels removes anything undeclared.";
+    }
+  ];
+
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.mail.mailbox-sets
