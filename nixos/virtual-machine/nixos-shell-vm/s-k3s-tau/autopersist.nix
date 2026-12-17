@@ -82,6 +82,8 @@ let
     ++ [
     config.sops.secrets.testing_providers_file.path
     config.sops.secrets.autopersist_provisioner_token.path
+    config.sops.secrets.autopersist_registry_service_password.path
+    config.sops.secrets.autopersist_registry_service_htpasswd.path
   ];
   envExports = lib.concatStringsSep "\n" (
     lib.mapAttrsToList
@@ -126,6 +128,7 @@ let
       pkgs.k3s
       pkgs.nix
       pkgs.openssh
+      pkgs.skopeo
       pkgs.systemd
     ];
     text = ''
@@ -204,6 +207,9 @@ let
               export AUTOPERSIST_ENVIRONMENTS="$env"
               export AUTOPERSIST_PROVISIONER_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_provisioner_token.path}
               export AUTOPERSIST_PROVISIONER_URLS="http://100.64.0.21:8790 http://100.64.0.22:8790"
+              export AUTOPERSIST_REGISTRY_SERVICE_USER="service"
+              export AUTOPERSIST_REGISTRY_SERVICE_PASSWORD_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_registry_service_password.path}
+              export AUTOPERSIST_REGISTRY_SERVICE_HTPASSWD_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_registry_service_htpasswd.path}
               ${envExports}
               ${pkgs.bash}/bin/bash "$init_script"
             }
@@ -277,6 +283,24 @@ in
         "autopersist-provisioner.service"
         "autopersist-sync.service"
       ];
+    };
+    autopersist_registry_service_password = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      key = "autopersist/registry_service_password";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      path = "/run/secrets/autopersist-registry-service-password";
+      restartUnits = [ "autopersist-sync.service" ];
+    };
+    autopersist_registry_service_htpasswd = {
+      sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      key = "autopersist/registry_service_htpasswd";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      path = "/run/secrets/autopersist-registry-service-htpasswd";
+      restartUnits = [ "autopersist-sync.service" ];
     };
     testing_providers_file = {
       sopsFile = relativeRepo.sourcePath "secrets/k3s-autopersist-providers-testing.json";
