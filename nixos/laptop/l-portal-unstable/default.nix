@@ -217,6 +217,13 @@ in
   # test (read the same sheet of paper several times) exercises.
   hardware.x13s.patches.camera.enable = true;
 
+  # Automatic upgrades evaluate `l-portal-unstable-cross-x86_64`, not the native
+  # aarch64 graph: its derivations carry `system = x86_64-linux`, so the x86_64
+  # builders (s-sigma/s-tau) compile them natively instead of running qemu-user
+  # on s-sigma. The built system is still aarch64 and boots as before. Manual
+  # native rebuilds remain available through the `l-portal-unstable` attribute.
+  local.nix.autoUpgrade.crossBuild = true;
+
   local.nix.remoteBuilderServer = {
     enable = true;
     # l-portal is the fleet's native aarch64 builder (ThinkPad X13s, Snapdragon

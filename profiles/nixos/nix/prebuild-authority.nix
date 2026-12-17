@@ -211,10 +211,12 @@ in
         #
         # `lib.hosts` is the host REGISTRY, not `nixosConfigurations`: the
         # latter also carries the `-cross-<arch>` build variants of the aarch64
-        # hosts, which are alternative evaluations of the same machine. Warming
-        # those would pull a whole cross-built closure into the store (no
-        # cache.nixos.org substitution for it) and never serve the native
-        # rebuild it was meant to speed up.
+        # hosts, which are alternative evaluations of the same machine. A host
+        # whose automatic upgrade opts into `local.nix.autoUpgrade.crossBuild`
+        # deploys the cross closure, so that is the closure to warm for it; the
+        # native closure would be a different set of store paths that nobody
+        # asks for (and would need qemu-user on this x86_64 builder). All other
+        # hosts keep the native closure.
         hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#lib.hosts" \
           --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
 
@@ -263,12 +265,26 @@ in
         built=0
         failed=""
         for host in $hosts; do
-          if toplevel="$(${pkgs.nix}/bin/nix eval --json \
-              "${cfg.flakeRef}#nixosConfigurations.$host.config.system.build.toplevel" \
-              --apply 'p: { drv = p.drvPath; out = p.outPath; }' 2>/dev/null)"; then
+          attr="$host"
+          if probe="$(${pkgs.nix}/bin/nix eval --json \
+              "${cfg.flakeRef}#nixosConfigurations.$host.config" \
+              --apply 'c: { cross = c.local.nix.autoUpgrade.crossBuild or false; toplevel = { drv = c.system.build.toplevel.drvPath; out = c.system.build.toplevel.outPath; }; }' 2>/dev/null)"; then
+            if [ "$(printf '%s' "$probe" | ${pkgs.jq}/bin/jq -r .cross)" = true ]; then
+              attr="$host-cross-x86_64"
+              toplevel="$(${pkgs.nix}/bin/nix eval --json \
+                  "${cfg.flakeRef}#nixosConfigurations.$attr.config.system.build.toplevel" \
+                  --apply 'p: { drv = p.drvPath; out = p.outPath; }' 2>/dev/null || true)"
+            else
+              toplevel="$(printf '%s' "$probe" | ${pkgs.jq}/bin/jq -c .toplevel)"
+            fi
+          else
+            toplevel=""
+          fi
+
+          if [ -n "$toplevel" ]; then
             drv="$(printf '%s' "$toplevel" | ${pkgs.jq}/bin/jq -r .drv)"
             out="$(printf '%s' "$toplevel" | ${pkgs.jq}/bin/jq -r .out)"
-            echo "fleet-prebuild: warming $host"
+            echo "fleet-prebuild: warming $attr"
             if realise "$drv" "$out"; then
               built=$((built + 1))
             else

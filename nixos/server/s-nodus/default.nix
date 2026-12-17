@@ -340,15 +340,23 @@ in
   # only offered to the remote builders -- which are reached over nebula, which
   # needs the secrets from the very rebuild being blocked.
   #
-  # Leaving buildPlatform equal to hostPlatform means a rebuild on the board
-  # builds natively, which is what actually has to work.  Building the card on
-  # an x86_64 machine does not need this option to change: the flake derives
-  # `s-nodus-cross-x86_64` from `./system.nix`, an evaluation of this same
-  # configuration with buildPlatform = x86_64-linux, and mk-sd-image.sh selects
-  # it by host architecture.  See the cross-variant comment in flake.nix for why
-  # the choice cannot be made by the builder.
+  # Leaving buildPlatform equal to hostPlatform means a manual rebuild on the
+  # board can still build natively (the bootstrap path that does not depend on a
+  # reachable x86_64 builder).  Building the card on an x86_64 machine does not
+  # need this option to change: the flake derives `s-nodus-cross-x86_64` from
+  # `./system.nix`, an evaluation of this same configuration with
+  # buildPlatform = x86_64-linux, and mk-sd-image.sh selects it by host
+  # architecture.  See the cross-variant comment in flake.nix for why the choice
+  # cannot be made by the builder.
   nixpkgs.hostPlatform = "aarch64-linux";
   nixpkgs.buildPlatform = lib.mkDefault "aarch64-linux";
+
+  # Automatic upgrades evaluate `s-nodus-cross-x86_64` instead of the native
+  # aarch64 graph: its derivations carry `system = x86_64-linux`, so the x86_64
+  # builders compile them natively instead of running qemu-user on s-sigma.
+  # The built system is still aarch64. The native `s-nodus` attribute stays the
+  # manual/bootstrap path; the cross graph cannot be built on the board itself.
+  local.nix.autoUpgrade.crossBuild = true;
 
   # Enable flakes/nix-command: profiles.nixos.base.system sets
   # accept-flake-config=true, whose generated nix.conf fails validation
