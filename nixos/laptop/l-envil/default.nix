@@ -34,6 +34,7 @@ in
     profiles.nixos.users.sudo-nopasswd
     profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
+    profiles.nixos.nix.cache-server
 
     inputs.disko.nixosModules.disko
     inputs.nixos-hardware.nixosModules.common-cpu-intel
@@ -77,6 +78,16 @@ in
   local.nix.remoteBuilderClient = {
     self = "l-envil-builder";
     class = "laptop";
+  };
+
+  # Signed Nix binary cache used by Autopersist sandbox targets over Nebula.
+  # The per-client gateway forwards 100.65.1.1:5001 to this host; harmonia
+  # serves signed paths from the live l-envil store using the persisted key.
+  local.nix.cacheServer = {
+    enable = true;
+    bindAddress = "100.64.0.13";
+    port = 5001;
+    secretKeyFile = "/var/lib/autopersist/nix-cache-key.sec";
   };
 
   # The two provider keys this host runs agents with. Both are the same values
