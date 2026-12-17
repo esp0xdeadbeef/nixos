@@ -1130,4 +1130,17 @@ in
           sdlSupport = false;
           gtkSupport = false;
         });
+
+  # legcord loads Venmic's prebuilt `venmic-x64.node` only when a Discord
+  # screen share requests audio. That ELF begins its first (executable) LOAD
+  # segment at vaddr 0, with `.init` at 0x2cc and `.plt` at 0x2f0. patchelf
+  # 0.15.2 grows the program-header table into that address range when adding
+  # the RUNPATH, relocates `.init`/`.plt` to the end of the file and leaves
+  # DT_INIT pointing at the old 0x2cc. `dlopen` therefore jumps into the
+  # program headers and the main Electron process segfaults (`_init
+  # (venmic-x64.node + 0x2cc)` in the coredump). patchelf 0.19.2 keeps the code
+  # in place by moving the program-header table to the end instead.
+  legcord = prev.legcord.overrideAttrs (old: {
+    nativeBuildInputs = [ prev.patchelfUnstable ] ++ old.nativeBuildInputs;
+  });
 }
