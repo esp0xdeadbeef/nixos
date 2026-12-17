@@ -72,8 +72,16 @@ let
   # what stops the test path leaking an anchor unit (and the containers it
   # names) into prod. See the `ap-plane-anchors` definition for the failure this
   # caused: a prod boot that started and failed router containers.
-  anchoredContainers = builtins.filter (name: config.containers ? ${name})
-    (map (v: lib.head (lib.splitString ":" v)) (lib.attrValues cfg.planeAnchors));
+  anchorContainers = map (v: lib.head (lib.splitString ":" v)) (lib.attrValues cfg.planeAnchors);
+  # Enable the anchor/container-shaped mode only when EVERY plane anchor's
+  # access container exists.  Checking only "some exists" could turn a host
+  # with one unrelated fixture container named access-clients into the
+  # container-shaped mode (and skip the host VLAN children) while the other
+  # plane gateways are absent.
+  anchoredContainers =
+    if builtins.all (name: config.containers ? ${name}) anchorContainers
+    then anchorContainers
+    else [ ];
 in
 {
   options.local.sNodusWifi = {
@@ -121,9 +129,10 @@ in
 
     planeAnchors = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
-      # The three client-facing planes, and the tenant whose container serves
-      # each. ap-unlock is deliberately absent: it is already anchored by the
-      # tang container's own veth (`vb-tang`), so it never had this fault.
+      # The four client-facing planes, and the tenant whose container serves
+      # each.  ap-unlock must be anchored by access-unlock too: the Tang
+      # container on that bridge is a workload, not the gateway, so relying on
+      # its veth left the unlock SSID with no DHCP/router path.
       #
       # `cobalt-clients` uses clientsBridge rather than a literal, so a host
       # that renames the clients plane keeps a working anchor.
@@ -131,6 +140,13 @@ in
         ${cfg.clientsBridge} = "access-clients:${cfg.clientsBridge}";
         ap-clients-vpn = "access-clients-vpn:clients-vpn";
         ap-mgmt = "access-mgmt:mgmt";
+        # The unlock plane is anchored by the access-unlock tenant veth, the
+        # same way the other access planes are.  The Tang container also sits
+        # on ap-unlock, but it is a service inside the tenant, not the tenant
+        # gateway: without access-unlock's veth on the AP bridge a Wi-Fi client
+        # on cobalt-unlock associates and has no DHCP/default route, and the
+        # wired unlock bridge is left without its gateway.
+        ap-unlock = "access-unlock:unlock";
       };
       example = { ap-mgmt = "access-mgmt:mgmt"; };
       description = ''
@@ -160,8 +176,9 @@ in
         input, not a guess -- `access-clients` serves `clients`, which is not
         named after the container.
 
-        Leave a plane out when its anchor is supplied elsewhere (ap-unlock is
-        already anchored by the tang container's own veth).
+        Every client-facing AP plane needs its access container's tenant veth
+        here; a service container on the same bridge (Tang) does not supply the
+        tenant gateway.
       '';
     };
   };
@@ -314,6 +331,7 @@ in
       script = ''
         set -euo pipefail
         trunk=${cfg.trunkBridge}
+        renderer_owned_bridges=${if anchoredContainers != [ ] then "1" else "0"}
 
         # Bounded wait for the trunk bridge networkd creates.  ~60s is well
         # inside the boot budget and far longer than networkd needs to create
@@ -328,6 +346,20 @@ in
           echo "ap-planes: trunk bridge $trunk never appeared" >&2
           exit 1
         fi
+
+        if [ "$renderer_owned_bridges" = 1 ]; then
+          # Container-shaped router specialization: the renderer already owns
+          # the tenant bridges and their trunk VLAN children.  Creating a
+          # second VLAN child on the trunk would put the same VLAN on two
+          # bridges; ap-plane-anchors then connects those bridges into one L2,
+          # which would form a physical loop through the trunk.  Create only
+          # the AP access-medium bridges here; ap-plane-anchors joins them to
+          # the renderer's tenant bridges.
+          for br in ap-mgmt ap-clients-vpn ap-unlock; do
+            ip link show "$br" >/dev/null 2>&1 || ip link add name "$br" type bridge
+            ip link set "$br" up
+          done
+        else
         # (vlan child, vlan id, plane bridge) triples, matching the plane set
         # in wifi-ssids.nix.  The clients plane is NOT here: it bridges onto
         # the host's own vlan30 (see clientsBridge).
@@ -375,6 +407,7 @@ in
         for br in ap-mgmt ap-clients-vpn ap-unlock; do
           ip link set "$br" up
         done
+        fi
       '';
     };
 
@@ -476,23 +509,25 @@ in
 
         # The host-side name of a container's *tenant* veth.
         #
-        # A veth pair is identified by (host iflink) == (peer ifindex inside
-        # the container netns). This is used rather than the container's netns
-        # pid because `container@<name>.service`'s MainPID is the *parent*, not
-        # the container init: `nsenter -t <MainPID> -n` silently shows the HOST
-        # netns, which makes every interface look like a candidate and picks
-        # the wrong one. `nixos-container run` enters the netns correctly.
+        # A veth pair is identified by the peer's **host** ifindex, which is
+        # the `@ifN` suffix `ip -o link show` prints inside the container
+        # (N is the ifindex of the host-side veth in the host netns).  Matching
+        # host /sys/class/net/*/iflink against the container's local ifindex is
+        # NOT the same fact: every container netns restarts ifindex at 1, so
+        # many host veths have the same iflink and the old lookup picked
+        # whichever came first in glob order.  Measured: it moved the test
+        # tenant-client veth to ap-clients-vpn and treated Tang's veth as the
+        # unlock gateway, leaving access-unlock unanchored.
         #
-        # The interface NAME is not a usable discriminator: an access container
-        # holds at least two -- its upward uplink and its tenant veth -- and the
-        # names do not follow one pattern (`clie`, `clients-vpn`, `mgmt`,
-        # `access-mgmt`, ...). A first cut matched /^(cli|acc)/ and silently
-        # found nothing for `access-mgmt`, whose tenant interface is `mgmt@if88`.
+        # The interface NAME is not a usable discriminator either: an access
+        # container holds at least two -- its upward uplink and its tenant veth
+        # -- and the names do not follow one pattern (`clie`, `clients-vpn`,
+        # `mgmt`, `access-mgmt`, ...).
         #
-        # So print the host veth for EVERY interface in the container and let
-        # the caller pick by bridge membership, which is a host fact.
+        # So read every interface's host peer ifindex from the container and
+        # match the unique host veth whose own ifindex is that value.
         host_veths_for() {
-          local ct="$1" idx cand
+          local ct="$1" host_idx cand
           local out
           # Do not swallow the error here. An empty result has two very
           # different causes -- the container has no such peer, or the command
@@ -504,11 +539,11 @@ in
             return 1
           fi
           printf '%s\n' "$out" \
-            | sed -n 's/^\([0-9]\{1,\}\): .*/\1/p' \
-            | while read -r idx; do
+            | sed -n 's/^[0-9]\{1,\}: [^@]*@if\([0-9]\{1,\}\):.*/\1/p' \
+            | while read -r host_idx; do
                 for cand in /sys/class/net/*; do
-                  [ -r "$cand/iflink" ] || continue
-                  [ "$(cat "$cand/iflink" 2>/dev/null)" = "$idx" ] || continue
+                  [ -r "$cand/ifindex" ] || continue
+                  [ "$(cat "$cand/ifindex" 2>/dev/null)" = "$host_idx" ] || continue
                   basename "$cand"
                 done
               done
@@ -565,27 +600,66 @@ in
         # Input lines are `<ap bridge>=<container>:<tenant bridge>`, because the
         # AP bridge and the tenant bridge are different names for the same
         # plane (`vlan30` vs `clients`, `ap-mgmt` vs `mgmt`).
+        # Connect two Linux bridges with a veth pair when the tenant bridge and
+        # the AP bridge are different devices.  Moved to a helper so the unit is
+        # idempotent across restarts and so the same bridge is never linked to
+        # itself.  The link is L2-only: both ends stay up and enslaved, no
+        # addresses are configured on them.
+        link_bridges() {
+          local tenant_br="$1" ap_br="$2" idx="$3"
+          local l0="apb''${idx}" l1="apb''${idx}p" cur0 cur1
+          if ! ip link show "$l0" >/dev/null 2>&1; then
+            ip link add "$l0" type veth peer name "$l1"
+          fi
+          if ! ip link show "$l1" >/dev/null 2>&1; then
+            ip link show "$l0" >/dev/null 2>&1 && ip link del "$l0" || true
+            ip link add "$l0" type veth peer name "$l1"
+          fi
+          cur0=$(ip -d link show "$l0" | sed -n 's/.* master \([^ ]*\) .*/\1/p' | head -1)
+          cur1=$(ip -d link show "$l1" | sed -n 's/.* master \([^ ]*\) .*/\1/p' | head -1)
+          [ "$cur0" = "$ap_br" ] || ip link set "$l0" master "$ap_br"
+          [ "$cur1" = "$tenant_br" ] || ip link set "$l1" master "$tenant_br"
+          ip link set "$l0" up
+          ip link set "$l1" up
+          echo "ap-plane-anchors: linked $tenant_br <-> $ap_br ($l0/$l1)"
+        }
+
         missing=0
+        idx=0
         while IFS= read -r line; do
           [ -n "$line" ] || continue
+          idx=$((idx + 1))
           br=''${line%%=*}
           rest=''${line#*=}
           ct=''${rest%%:*}
           tenant_br=''${rest#*:}
           ip link show "$br" >/dev/null 2>&1 \
             || { echo "ap-plane-anchors: $br does not exist" >&2; missing=1; continue; }
-          if ! veth=$(tenant_veth "$ct" "$tenant_br" "$br"); then
-            echo "ap-plane-anchors: $br: no veth of $ct found on $tenant_br" >&2
-            missing=1
-            continue
+          ip link show "$tenant_br" >/dev/null 2>&1 \
+            || { echo "ap-plane-anchors: $br: tenant bridge $tenant_br does not exist" >&2; missing=1; continue; }
+
+          if [ "$tenant_br" = "$br" ]; then
+            # Same Linux bridge: the renderer attached the tenant veth to it;
+            # keep that attachment and only verify it is still the anchor.
+            if ! veth=$(tenant_veth "$ct" "$tenant_br" "$br"); then
+              echo "ap-plane-anchors: $br: no veth of $ct found on $tenant_br" >&2
+              missing=1
+              continue
+            fi
+            if ip -d link show "$veth" | grep -q " master $br "; then
+              echo "ap-plane-anchors: $br already anchored by $veth"
+              continue
+            fi
+            unmanage_networkd "$veth"
+            ip link set "$veth" master "$br"
+            echo "ap-plane-anchors: $veth -> $br"
+          else
+            # Different devices: join them with a veth pair instead of moving
+            # the tenant veth.  Moving the tenant veth off its renderer bridge
+            # disconnected every wired client on that bridge while fixing only
+            # Wi-Fi; a bridge-to-bridge link keeps both media on one L2 domain.
+            link_bridges "$tenant_br" "$br" "$idx"
           fi
-          unmanage_networkd "$veth"
-          if ip -d link show "$veth" | grep -q " master $br "; then
-            echo "ap-plane-anchors: $br already anchored by $veth"
-            continue
-          fi
-          ip link set "$veth" master "$br"
-          echo "ap-plane-anchors: $veth -> $br"
         done <<< ${lib.escapeShellArg (
              lib.concatStringsSep "\n"
                (lib.mapAttrsToList (br: v: "${br}=${v}") cfg.planeAnchors))}

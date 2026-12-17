@@ -248,15 +248,17 @@ in
     # polls because the tap only appears once qemu opened the netdev. It is
     # inert while a VM still uses `-nic bridge`, since nothing matches.
 
-    carrierControls.wan-router-vms = {
-      interface = "wan-carrier";
-      requiredInterfaces = [
-        "br-cobalt-lan"
-        "br-cobalt-wan"
-      ];
-      instances = [ vmName ];
-      pollIntervalSeconds = 5;
-      description = "Start or stop the cobalt router VM from the WAN transceiver state";
+    carrierControls = lib.optionalAttrs config.local.sNodusCarrierControls.enable {
+      wan-router-vms = {
+        interface = "wan-carrier";
+        requiredInterfaces = [
+          "br-cobalt-lan"
+          "br-cobalt-wan"
+        ];
+        instances = [ vmName ];
+        pollIntervalSeconds = 5;
+        description = "Start or stop the cobalt router VM from the WAN transceiver state";
+      };
     };
   };
 

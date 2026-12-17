@@ -567,9 +567,9 @@ in
   # Emulated cobalt-new SAT with a Wi-Fi client. Production/current surfaces
   # stay untouched; fake SOPS material and the fake ISP are test-only.
   systemd.services.router-cobalt-new-sat = {
-    description = "Dispatch emulated cobalt-new SAT agent";
-    after = [ "network-online.target" "router-tmux-server.service" ];
-    wants = [ "network-online.target" "router-tmux-server.service" ];
+    description = "Run deterministic emulated cobalt-new SAT and report verdict";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
     serviceConfig = {
       Type = "oneshot";
@@ -579,12 +579,16 @@ in
       Environment = [
         "HOME=/home/deadbeef"
         "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "ROUTER_ROOT=/persist/home/deadbeef/router-bot"
+        "NIXOS_REPO=/home/deadbeef/github/nixos"
+        "SITE_REPO=/home/deadbeef/github/network-site-esp"
+        "NETWORK_REPO_DIR=/home/deadbeef/github"
       ];
       StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
+      KillMode = "control-group";
+      TimeoutStartSec = "2400";
       Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-cobalt-new-sat-dispatch.sh";
+      ExecStart = "${pkgs.bash}/bin/bash /home/deadbeef/github/nixos/prod-network/testing/run-cobalt-sat.sh";
     };
   };
 

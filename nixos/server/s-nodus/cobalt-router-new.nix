@@ -230,6 +230,16 @@ let
   '';
 in
 {
+  options.local.sNodusCarrierControls.enable = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = ''
+      Emit the host carrier-control units that start the production router VM
+      from the WAN transceiver state. The cobalt-router-new container trial
+      disables them because it replaces the VM and must not race it.
+    '';
+  };
+
   options.local.cobaltRouterNew = {
     windowSeconds = lib.mkOption {
       type = lib.types.int;
@@ -371,12 +381,10 @@ in
         # watcher stopped nothing starts them -- which is exactly what this trial
         # wants, and it leaves the manager itself intact and inspectable.
         #
-        # `services.nixosShellVmManager.enable = lib.mkForce false` also worked,
-        # but it was a blunt substitute: it tore down the manager to stop one
-        # unit, and the whole module had to be disabled to satisfy its own
-        # assertions (a carrier control must reference at least one instance).
-        # Masking the single WAN service expresses the actual requirement.
-        systemd.services.nixos-shell-wan-router-vms.enable = lib.mkForce false;
+        # Disable the carrier controls in the owning vm-host module rather
+        # than masking the generated unit; the container trial replaces the VM
+        # and must not race it, while the rest of the manager stays intact.
+        local.sNodusCarrierControls.enable = false;
 
         # The rendered container configuration bind-mounts /run/secrets/devices
         # into every container. sops-nix only creates the directories it has
@@ -638,7 +646,7 @@ in
         # It used to need three, one after another, and each was a symptom of the
         # same thing: the host and the renderer disagreed on the bridge NAME.
         #
-        #   systemd.network.networks."10-eth1".networkConfig.Bridge = mkForce "br-wan";
+        #   systemd.network.networks."10-eth1".networkConfig.Bridge = "br-wan";
         #     -> eth1 moved to the renderer's bridge, but 10-eth1 kept matching
         #        eth1 and shadowing the rendered 20-eth1, so the rendered
         #        `VLAN=eth1.300` was discarded (AGENTS.md defect #2) and eth1.300
@@ -651,64 +659,15 @@ in
         #        boot e7f5b9d6. Removing the rename without fixing the shadowing
         #        just moved the symptom.
         #
-        #   systemd.network.networks."10-eth1".enable = mkForce false;
-        #     -> suppressed the host unit, but that was a workaround for the name
-        #        mismatch, not a fix for it.
+        # Disabling the conflicting production port unit via the owning
+        # option below resolves the name collision without a priority override.
         #
-        # The actual cause was a hardcoded string in
-        # nixos/virtual-machine/nixos-shell-vm/s-router-cobalt-new/renderers.nix:
-        #
-        #   interfaceBridges = { wan = "br-wan"; ... }
-        #
-        # That map is the only source of the rendered WAN bridge, and nothing
-        # above it derives the name -- so with `br-wan` there, the host's
-        # br-cobalt-wan could never be the same L2 domain. It now says
-        # `br-cobalt-wan`, matching the platform binding, and every rendered
-        # member lands on the bridge the host actually provides:
-        #
-        #   eth1        -> br-cobalt-wan  (10-eth1, raw L2, unaddressed)
-        #   eth1.300    -> br-cobalt-wan  (21-eth1.300, the provider tag)
-        #   cor-wan-eca -> br-cobalt-wan  (local.sNodusWanAnchor, see above --
-        #                                  the rendered 40-cor-wan-eca unit was
-        #                                  NOT installed on the 2026-12-01 boot)
-        #
-        # One bridge, one L2 domain. No br-wan anywhere.
-        #
-        # ONE override is still required, and it is not a workaround for naming:
-        # `10-eth1` and the rendered `20-eth1` both match eth1 and want
-        # INCOMPATIBLE things -- 10-eth1 wants the port enslaved to a bridge as
-        # raw L2, 20-eth1 wants it left unbridged so `VLAN=eth1.300` can be
-        # created off it. A NIC cannot be both, and networkd applies only the
-        # first match, so 10-eth1 would win and the tag would never exist
-        # (AGENTS.md defect #2; eth1.300 absent in every trial boot measured so
-        # far). In the VM shape the guest owns this port and 10-eth1 is right; in
-        # the container shape the renderer owns it and 20-eth1 is right. So the
-        # host unit is disabled here, and only here -- production keeps 10-eth1
-        # exactly as today, which is the one thing that must not change.
-        systemd.network.networks."10-eth1".enable = lib.mkForce false;
-
-        # The LAN trunk has the SAME collision as eth1, on `mxl_lan0`, and it must
-        # be resolved the same way -- the renderer owns the physical trunk in the
-        # container shape.
-        #
-        # `cobalt-bridges.nix` emits `10-mxl_lan0.network` (Bridge=br-cobalt-lan)
-        # for the production shape, where the router's LAN side is a VM tap on
-        # br-cobalt-lan. The renderer emits `20-mxl_lan0.network`
-        # (Bridge=br-lan-trunk) because the inventory's `uplinks.trunk.bridge` is
-        # br-lan-trunk once the router runs as containers on this host. Both
-        # match `mxl_lan0`, networkd applies only the FIRST match in lexical
-        # order, so 10-mxl_lan0 won and the physical trunk was enslaved to
-        # br-cobalt-lan -- leaving the renderer's br-lan-trunk with NO member at
-        # all while `30-br-lan-trunk.network` still created all eight of its VLAN
-        # children (br-lan-trunk.{10,20,30,31,50,51,60,90}) off an empty bridge.
-        # Every tenant behind the LAN side is then NO-CARRIER. This is AGENTS.md
-        # defect #2, unchanged since boot 1f23524a -- the earlier note here that
-        # the LAN side was "untouched" stopped being true the moment the renderer
-        # began emitting 20-mxl_lan0.
-        #
-        # Disabling the host unit is what makes the renderer's binding the one
-        # that applies, exactly as for 10-eth1. Production keeps it.
-        systemd.network.networks."10-mxl_lan0".enable = lib.mkForce false;
+        # The renderer owns the physical WAN/trunk ports in the container
+        # shape (20-eth1, 20-mxl_lan0).  The host-side production rules
+        # (10-eth1, 10-mxl_lan0) match the same interfaces first and would
+        # shadow them, so the owning cobalt-bridges option turns those host
+        # rules off for this shape while production keeps them.
+        local.sNodusCobaltBridges.managePhysicalPorts = false;
 
         # `vlan30` is now the renderer's transit bridge for cobalt-clients
         # (inventory `transitBridges.clients.name = "vlan30"` and the tenant
@@ -717,7 +676,7 @@ in
         # shape; two netdev files with the same Name collide in networkd.
         # Keep the host's `20-vlan30.network` (DHCP for the host's own
         # management address), and let the renderer's netdev create the bridge.
-        local.sNodusCobaltBridges.ownVlan30Netdev = lib.mkForce false;
+        local.sNodusCobaltBridges.ownVlan30Netdev = false;
 
         # Wi-Fi must follow the trunk, not a hardcoded bridge.
         #
@@ -754,7 +713,7 @@ in
         # inventory/renderer realization (`transitBridges.*.parentUplink`), not
         # host policy.  This override stays as it is; the structural change is
         # filed against network-renderer-nixos.
-        local.sNodusWifi.trunkBridge = lib.mkForce "br-lan-trunk";
+        local.sNodusWifi.trunkBridge = "br-lan-trunk";
 
         # Host management stays on vlan30. It is the host's own underlay
         # address (10.2.30.100) and the path nebula/ssh use, and vlan30 is fed by

@@ -1591,4 +1591,57 @@ in
       };
     };
   };
+
+  # Test-only SAT fixture facts. The network compiler/model ignores this
+  # block; prod-network/testing/cobalt-sat-fixture.nix consumes it to build the
+  # emulated Wi-Fi AP/client path and the fake ISP world around the REAL
+  # rendered cobalt router. Keeping these facts here (rather than in the
+  # fixture) means the SAT inventory names the same tenant subnets, bridges,
+  # and provider endpoints the model renders.
+  testFixtures = {
+    cobaltSat = {
+      wifi = {
+        trunkBridge = "br-lan-trunk";
+        clientsBridge = "vlan30";
+        planeAnchors = {
+          vlan30 = "access-clients:vlan30";
+          ap-clients-vpn = "access-clients-vpn:clients-vpn";
+          ap-mgmt = "access-mgmt:mgmt";
+          ap-unlock = "access-unlock:unlock";
+        };
+        clientBridge = "vlan30";
+        vpnClientBridge = "clients-vpn";
+        unlockPlaneBridge = "ap-unlock";
+        clientTenant = "cobalt-clients";
+        clientVpnTenant = "cobalt-clients-vpn";
+        clientGateway4 = "10.2.30.1";
+        clientGateway6 = "fd42:dead:beef:230::1";
+        clientSubnet4 = "10.2.30.0/24";
+        clientSubnet6 = "fd42:dead:beef:230::/64";
+        vpnGateway4 = "10.2.31.1";
+        vpnGateway6 = "fd42:dead:beef:231::1";
+        vpnSubnet4 = "10.2.31.0/24";
+        vpnSubnet6 = "fd42:dead:beef:231::/64";
+      };
+      world = {
+        ispBridge = "isp0";
+        publicAddress4 = "203.0.113.80";
+        publicAddress6 = "2001:db8:c0ba::80";
+        publicSubnet4 = "203.0.113.0/24";
+        publicSubnet6 = "2001:db8:c0ba::/64";
+        resolver = "203.0.113.80";
+        httpsName = "ifconfig.me";
+        wgEndpoints = {
+          onyx = "203.0.113.80:1637";
+          opal = "203.0.113.81:1637";
+          onyxOverlay4 = "10.1.1.2";
+          onyxOverlay6 = "fd42:dead:feed:c1e::2";
+          opalOverlay4 = "10.1.1.13";
+          opalOverlay6 = "fd42:dead:feed:c1f::2";
+          opalAddress4 = "203.0.113.81";
+          opalAddress6 = "2001:db8:c0ba::81";
+        };
+      };
+    };
+  };
 }
