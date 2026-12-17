@@ -545,6 +545,21 @@ in
                 format = "yaml";
                 path = "/run/secrets/cobalt-wan-mac";
               };
+
+              # The testing inventory's core resolver names
+              # `/run/secrets/isp-dns` (`prod-network/testing/inventory-cobalt.nix`),
+              # the runtime provider-DNS file the HAT writes and the prod VM
+              # supplies from SOPS. The container specialization never declared
+              # or mounted it, so `dns-provider-forwarders.service` failed in
+              # core with ENOENT and every resolver query returned SERVFAIL
+              # (measured 2026-12-17). Bind the existing registered-upstreams
+              # secret at the path the model names.
+              "cobalt-dns-upstreams" = {
+                sopsFile = relativeRepo.sourcePath "secrets/s-router-cobalt-dns-upstreams.yaml";
+                key = "upstreams";
+                format = "yaml";
+                path = "/run/secrets/cobalt-dns-upstreams";
+              };
             }
           );
 
@@ -565,6 +580,10 @@ in
           {
             core.bindMounts."/run/secrets/cobalt-wan-mac" = {
               hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-wan-mac".path;
+              isReadOnly = true;
+            };
+            core.bindMounts."/run/secrets/isp-dns" = {
+              hostPath = config.specialisation.cobalt-router-new.configuration.sops.secrets."cobalt-dns-upstreams".path;
               isReadOnly = true;
             };
           }
@@ -690,6 +709,15 @@ in
         # Disabling the host unit is what makes the renderer's binding the one
         # that applies, exactly as for 10-eth1. Production keeps it.
         systemd.network.networks."10-mxl_lan0".enable = lib.mkForce false;
+
+        # `vlan30` is now the renderer's transit bridge for cobalt-clients
+        # (inventory `transitBridges.clients.name = "vlan30"` and the tenant
+        # port bridge = "vlan30"), so the renderer emits `40-vlan30.netdev`.
+        # `cobalt-bridges.nix` still emits `vlan30.netdev` for the production
+        # shape; two netdev files with the same Name collide in networkd.
+        # Keep the host's `20-vlan30.network` (DHCP for the host's own
+        # management address), and let the renderer's netdev create the bridge.
+        local.sNodusCobaltBridges.ownVlan30Netdev = lib.mkForce false;
 
         # Wi-Fi must follow the trunk, not a hardcoded bridge.
         #

@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 # Cobalt host-side platform binding for the s-router-cobalt-new VM
 # (Banana Pi BPI-R4 Pro 4E).
@@ -94,153 +94,170 @@ let
   lanNetworks = lib.listToAttrs (map mkPortNetwork managedPorts);
 in
 {
-  # networkd owns the cobalt ports and the bridges; the scripted/dhcpcd client
-  # would fight it for the same interfaces.
-  systemd.network.enable = true;
-  networking.useNetworkd = true;
-  networking.useDHCP = lib.mkForce false;
+  options.local.sNodusCobaltBridges.ownVlan30Netdev = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = ''
+      Create the host-side `vlan30.netdev`. The container shape (cobalt-router-new)
+      sets this false because the renderer's transit bridge for cobalt-clients is
+      already `vlan30` and emits `40-vlan30.netdev`; two .netdev files with the same
+      Name collide in systemd-networkd. The host's `20-vlan30.network` remains and
+      still supplies DHCP.
+    '';
+  };
 
-  systemd.network.netdevs = {
-    "10-br-cobalt-lan" = {
-      netdevConfig = {
-        Name = "br-cobalt-lan";
-        Kind = "bridge";
-      };
-    };
+  config = {
+    # networkd owns the cobalt ports and the bridges; the scripted/dhcpcd client
+    # would fight it for the same interfaces.
+    systemd.network.enable = true;
+    networking.useNetworkd = true;
+    networking.useDHCP = lib.mkForce false;
 
-    "10-br-cobalt-wan" = {
-      netdevConfig = {
-        Name = "br-cobalt-wan";
-        Kind = "bridge";
-      };
-    };
-  }
-  # One VLAN child per access VLAN, derived from the LAN trunk.  Names must be
-  # <= 15 bytes (IFNAMSIZ); "br-cobalt-lan.30" would be 16 and is rejected.
-  // lib.listToAttrs (map
-    (vlan: {
-      name = "20-cobalt-lan.${toString vlan}";
-      value = {
+    systemd.network.netdevs = {
+      "10-br-cobalt-lan" = {
         netdevConfig = {
-          Name = "cobalt-lan.${toString vlan}";
-          Kind = "vlan";
+          Name = "br-cobalt-lan";
+          Kind = "bridge";
         };
-        vlanConfig.Id = vlan;
       };
-    })
-    accessVlans)
-  # Untagged segment the access ports of each VLAN join.
-  // lib.listToAttrs (map
-    (vlan: {
-      name = accessBridge vlan;
-      value.netdevConfig = {
-        Name = accessBridge vlan;
-        Kind = "bridge";
-      };
-    })
-    accessVlans);
 
-  systemd.network.networks = lanNetworks // {
-    "10-br-cobalt-lan" = {
-      matchConfig.Name = "br-cobalt-lan";
-      linkConfig.RequiredForOnline = "no";
-      # Feed every access VLAN the host terminates off the trunk.
-      # Terminate EVERY access VLAN the host carries off the trunk, not just
-      # the host-addressed clients VLAN.  Tagging only VLAN 30 left the bench
-      # (vlan50 / mxl_lan2) with no path to the cobalt router: the jack
-      # enslaved to vlan50 and the bridge came up, but its frames had no
-      # tagged child on the trunk to cross, so the port was silently dead.
-      networkConfig.VLAN = map (vlan: "cobalt-lan.${toString vlan}") accessVlans;
-    };
-
-    "10-br-cobalt-wan" = {
-      matchConfig.Name = "br-cobalt-wan";
-      linkConfig.RequiredForOnline = "no";
-      networkConfig = { };
-    };
-
-    # The SFP+ WAN MAC (eth1) is the bridge member the cobalt VM's WAN NIC
-    # attaches to.  The VM terminates VLAN 300 on it itself (eth1.300), so the
-    # host only hands over the raw L2 port -- same shape as the vendor OpenWrt
-    # br-wan = eth1.  eth1 must not be addresed by the host.
-    "10-eth1" = {
-      matchConfig.Name = "eth1";
-      linkConfig.RequiredForOnline = "no";
-      networkConfig.Bridge = "br-cobalt-wan";
-    };
-
-    # The access bridge carrying the host's own DHCP management address (the
-    # host's management/underlay, used by nebula and for SSH, rides the trunk as
-    # tagged VLAN 30 rather than a dedicated mgmt jack, so it survives a
-    # missing/moved mgmt cable).  The cobalt VM still owns routing/NAT here.
-    #
-    # Only VLAN 30 is host-addressed.  VLAN 50's bridge deliberately gets NO
-    # address: it is a pass-through for the bench, and the host must not take a
-    # second management address on it.
-    "20-vlan${toString clientsVlan}" = {
-      matchConfig.Name = accessBridge clientsVlan;
-      linkConfig.RequiredForOnline = "yes";
-      networkConfig = {
-        DHCP = "ipv4";
-        LinkLocalAddressing = "no";
-      };
-    };
-  }
-    # Every remaining access VLAN still needs a `.network` file, even though it
-    # is deliberately unaddressed.  Without one, systemd-networkd never matches
-    # the bridge and leaves it `unmanaged`/DOWN: the .netdev creates vlan50, the
-    # jack (mxl_lan2) enslaves to it correctly, but the bridge carries no
-    # traffic, so the IoT bench jack is dead while looking wired up.
-    #
-    # These are pure L2 pass-throughs, so they take no address and no DHCP; the
-    # cobalt VM is the only thing that may address them.
-    // lib.listToAttrs
-    (map
-      (vlan: {
-        name = "20-vlan${toString vlan}";
-        value = {
-          matchConfig.Name = accessBridge vlan;
-          # A bench jack must never hold up boot: its cable may be unplugged.
-          linkConfig.RequiredForOnline = "no";
-          networkConfig = {
-            DHCP = "no";
-            LinkLocalAddressing = "no";
-          };
+      "10-br-cobalt-wan" = {
+        netdevConfig = {
+          Name = "br-cobalt-wan";
+          Kind = "bridge";
         };
-      })
-      (lib.filter (vlan: vlan != clientsVlan) accessVlans))
-    // lib.listToAttrs
-    (map
+      };
+    }
+    # One VLAN child per access VLAN, derived from the LAN trunk.  Names must be
+    # <= 15 bytes (IFNAMSIZ); "br-cobalt-lan.30" would be 16 and is rejected.
+    // lib.listToAttrs (map
       (vlan: {
         name = "20-cobalt-lan.${toString vlan}";
         value = {
-          matchConfig.Name = "cobalt-lan.${toString vlan}";
-          linkConfig.RequiredForOnline = "no";
-          networkConfig.Bridge = accessBridge vlan;
+          netdevConfig = {
+            Name = "cobalt-lan.${toString vlan}";
+            Kind = "vlan";
+          };
+          vlanConfig.Id = vlan;
         };
       })
-      accessVlans);
+      accessVlans)
+    # Untagged segment the access ports of each VLAN join. The container shape
+    # leaves vlan30 to the renderer's transit bridge netdev (see the option).
+    // lib.listToAttrs (map
+      (vlan: {
+        name = accessBridge vlan;
+        value.netdevConfig = {
+          Name = accessBridge vlan;
+          Kind = "bridge";
+        };
+      })
+      (lib.filter
+        (vlan: config.local.sNodusCobaltBridges.ownVlan30Netdev || vlan != clientsVlan)
+        accessVlans));
 
-  # QEMU attaches the VM's NICs with the setuid qemu-bridge-helper, which
-  # refuses any bridge not listed in /etc/qemu/bridge.conf.  The libvirtd
-  # module normally provides both the file and the setuid wrapper; s-nodus runs
-  # QEMU directly through nixos-shell, so declare them here (same owner/group
-  # and source as the libvirtd module).
-  environment.etc."qemu/bridge.conf".text = ''
-    allow br-cobalt-lan
-    allow br-cobalt-wan
-  '';
+    systemd.network.networks = lanNetworks // {
+      "10-br-cobalt-lan" = {
+        matchConfig.Name = "br-cobalt-lan";
+        linkConfig.RequiredForOnline = "no";
+        # Feed every access VLAN the host terminates off the trunk.
+        # Terminate EVERY access VLAN the host carries off the trunk, not just
+        # the host-addressed clients VLAN.  Tagging only VLAN 30 left the bench
+        # (vlan50 / mxl_lan2) with no path to the cobalt router: the jack
+        # enslaved to vlan50 and the bridge came up, but its frames had no
+        # tagged child on the trunk to cross, so the port was silently dead.
+        networkConfig.VLAN = map (vlan: "cobalt-lan.${toString vlan}") accessVlans;
+      };
 
-  security.wrappers.qemu-bridge-helper = {
-    setuid = true;
-    owner = "root";
-    group = "root";
-    source = "${pkgs.qemu}/libexec/qemu-bridge-helper";
+      "10-br-cobalt-wan" = {
+        matchConfig.Name = "br-cobalt-wan";
+        linkConfig.RequiredForOnline = "no";
+        networkConfig = { };
+      };
+
+      # The SFP+ WAN MAC (eth1) is the bridge member the cobalt VM's WAN NIC
+      # attaches to.  The VM terminates VLAN 300 on it itself (eth1.300), so the
+      # host only hands over the raw L2 port -- same shape as the vendor OpenWrt
+      # br-wan = eth1.  eth1 must not be addresed by the host.
+      "10-eth1" = {
+        matchConfig.Name = "eth1";
+        linkConfig.RequiredForOnline = "no";
+        networkConfig.Bridge = "br-cobalt-wan";
+      };
+
+      # The access bridge carrying the host's own DHCP management address (the
+      # host's management/underlay, used by nebula and for SSH, rides the trunk as
+      # tagged VLAN 30 rather than a dedicated mgmt jack, so it survives a
+      # missing/moved mgmt cable).  The cobalt VM still owns routing/NAT here.
+      #
+      # Only VLAN 30 is host-addressed.  VLAN 50's bridge deliberately gets NO
+      # address: it is a pass-through for the bench, and the host must not take a
+      # second management address on it.
+      "20-vlan${toString clientsVlan}" = {
+        matchConfig.Name = accessBridge clientsVlan;
+        linkConfig.RequiredForOnline = "yes";
+        networkConfig = {
+          DHCP = "ipv4";
+          LinkLocalAddressing = "no";
+        };
+      };
+    }
+      # Every remaining access VLAN still needs a `.network` file, even though it
+      # is deliberately unaddressed.  Without one, systemd-networkd never matches
+      # the bridge and leaves it `unmanaged`/DOWN: the .netdev creates vlan50, the
+      # jack (mxl_lan2) enslaves to it correctly, but the bridge carries no
+      # traffic, so the IoT bench jack is dead while looking wired up.
+      #
+      # These are pure L2 pass-throughs, so they take no address and no DHCP; the
+      # cobalt VM is the only thing that may address them.
+      // lib.listToAttrs
+      (map
+        (vlan: {
+          name = "20-vlan${toString vlan}";
+          value = {
+            matchConfig.Name = accessBridge vlan;
+            # A bench jack must never hold up boot: its cable may be unplugged.
+            linkConfig.RequiredForOnline = "no";
+            networkConfig = {
+              DHCP = "no";
+              LinkLocalAddressing = "no";
+            };
+          };
+        })
+        (lib.filter (vlan: vlan != clientsVlan) accessVlans))
+      // lib.listToAttrs
+      (map
+        (vlan: {
+          name = "20-cobalt-lan.${toString vlan}";
+          value = {
+            matchConfig.Name = "cobalt-lan.${toString vlan}";
+            linkConfig.RequiredForOnline = "no";
+            networkConfig.Bridge = accessBridge vlan;
+          };
+        })
+        accessVlans);
+
+    # QEMU attaches the VM's NICs with the setuid qemu-bridge-helper, which
+    # refuses any bridge not listed in /etc/qemu/bridge.conf.  The libvirtd
+    # module normally provides both the file and the setuid wrapper; s-nodus runs
+    # QEMU directly through nixos-shell, so declare them here (same owner/group
+    # and source as the libvirtd module).
+    environment.etc."qemu/bridge.conf".text = ''
+      allow br-cobalt-lan
+      allow br-cobalt-wan
+    '';
+
+    security.wrappers.qemu-bridge-helper = {
+      setuid = true;
+      owner = "root";
+      group = "root";
+      source = "${pkgs.qemu}/libexec/qemu-bridge-helper";
+    };
+
+    # The bridge helper needs tun/tap.
+    boot.kernelModules = [ "tun" ];
+
+    # The bridges are host-private L2 plumbing; no host firewall/nat on them.
+    networking.firewall.checkReversePath = false;
   };
-
-  # The bridge helper needs tun/tap.
-  boot.kernelModules = [ "tun" ];
-
-  # The bridges are host-private L2 plumbing; no host firewall/nat on them.
-  networking.firewall.checkReversePath = false;
 }

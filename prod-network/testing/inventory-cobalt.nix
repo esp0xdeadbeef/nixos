@@ -624,7 +624,13 @@ let
 
       tenant-cobalt-clients = tenantPort {
         logicalInterface = "tenant-cobalt-clients";
-        bridge = "clients";
+        # The host terminates cobalt-clients on `vlan30` (cobalt-bridges.nix),
+        # which is also the AP clients bridge. Keeping the tenant port on a
+        # separate renderer transit bridge `clients` split VLAN 30 into two
+        # unconnected L2 domains: wifi clients on vlan30 had no gateway, and
+        # ap-plane-anchors' move of the veth was undone by networkd's rendered
+        # 40-<veth>.network (Bridge=clients). Use the host's bridge directly.
+        bridge = "vlan30";
         interfaceName = "clients";
         addr4 = "10.2.30.1/24";
         addr6 = "fd42:dead:beef:230::1/64";
@@ -1203,8 +1209,11 @@ in
             parentUplink = "trunk";
           };
 
-          clients = {
-            name = "clients";
+          # Same bridge as cobalt-bridges.nix / wifi-ap.nix: the renderer's
+          # transit VLAN 30 child must land on `vlan30`, not a second bridge
+          # `clients` that no AP plane sees.
+          vlan30 = {
+            name = "vlan30";
             vlan = 30;
             parentUplink = "trunk";
           };

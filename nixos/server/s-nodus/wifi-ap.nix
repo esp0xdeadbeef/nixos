@@ -128,7 +128,7 @@ in
       # `cobalt-clients` uses clientsBridge rather than a literal, so a host
       # that renames the clients plane keeps a working anchor.
       default = {
-        ${cfg.clientsBridge} = "access-clients:clients";
+        ${cfg.clientsBridge} = "access-clients:${cfg.clientsBridge}";
         ap-clients-vpn = "access-clients-vpn:clients-vpn";
         ap-mgmt = "access-mgmt:mgmt";
       };
@@ -468,6 +468,7 @@ in
         pkgs.coreutils
         pkgs.gawk
         pkgs.nixos-container
+        pkgs.systemd
         config.nix.package
       ];
       script = ''
@@ -536,6 +537,27 @@ in
           return 1
         }
 
+        # Stop networkd from putting the veth back on the renderer's tenant
+        # bridge. The renderer emits 40-<veth>.network with Bridge=<tenant_br>;
+        # networkd re-applies it on the next carrier event and silently undoes
+        # the anchor (measured 2026-12-17: ap-plane-anchors moved accc-cli-50f
+        # to vlan30 and networkd returned it to clients). Removing only the
+        # matching .network file and reloading networkd leaves the link
+        # unmanaged so the AP-plane attachment is the one that persists.
+        unmanage_networkd() {
+          local veth="$1" f removed=0
+          for f in /etc/systemd/network/*.network; do
+            [ -e "$f" ] || continue
+            if grep -qE "^[[:space:]]*Name=''${veth}[[:space:]]*$" "$f"; then
+              rm -f "$f"
+              removed=1
+            fi
+          done
+          if [ "$removed" = 1 ]; then
+            networkctl reload || true
+          fi
+        }
+
         # One pass per plane. Nothing is waited for here: if a container is not
         # up yet the unit exits non-zero and `Restart` retries, which is what
         # this service is for. A sleep loop would only hide the same fact.
@@ -557,6 +579,7 @@ in
             missing=1
             continue
           fi
+          unmanage_networkd "$veth"
           if ip -d link show "$veth" | grep -q " master $br "; then
             echo "ap-plane-anchors: $br already anchored by $veth"
             continue
