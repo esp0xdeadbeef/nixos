@@ -18,6 +18,13 @@
       url = "github:nixos/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
     };
 
+    # Pinned Rust toolchain for the out-of-tree nvdriver kernel module
+    # (needs 1.100.0 with the bare-metal x86_64-unknown-none target).
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay/5c68049ceaec8a437a9b51c325e2f6fd40dedd94";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # The network compilers/models carry a second nixpkgs input named
     # `nixpkgs-network`.  Pin it for the production stacks so it cannot follow
     # a mutable branch through the root lock.

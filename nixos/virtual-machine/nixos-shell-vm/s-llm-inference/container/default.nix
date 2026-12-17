@@ -13,12 +13,13 @@ let
   hostModelsPath = "${hostStatePath}/models";
   ollamaPackage = pkgs.ollamaForHost;
   nvidiaPackage = config.hardware.nvidia.package;
+  # nvidia_rs exposes the compute device set (GPU, control, UVM); it has no
+  # display modeset node and its integrated UVM serves both UVM roles from the
+  # single nvidia-rs-uvm device.
   nvidiaDevices = [
     "/dev/nvidia0"
     "/dev/nvidiactl"
-    "/dev/nvidia-modeset"
     "/dev/nvidia-uvm"
-    "/dev/nvidia-uvm-tools"
   ];
 in
 {

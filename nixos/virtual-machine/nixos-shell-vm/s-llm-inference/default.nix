@@ -20,6 +20,7 @@
     ./benchmark.nix
     ./container
     ./nvidia.nix
+    ./nvdriver.nix
     ./ollama.nix
     ./ollama-state.nix
   ];

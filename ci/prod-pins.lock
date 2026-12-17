@@ -884,8 +884,8 @@
     }
   },
   "__flake.nix__": {
-    "bytes": 42611,
-    "sha256": "a622e880400eb4b2ec3a6e336490a0891fdead2932ffc938a1f248ec52150dfd"
+    "bytes": 42907,
+    "sha256": "9bba3819bca5b040245020f45298041718a93ed8ae79fe4f44fd29c6d81f7b92"
   },
   "__leaks__": [],
   "__root_inputs__": {
