@@ -60,6 +60,17 @@ let
     "qwen3.6:35b-a3b-q4_K_M"
     "mistral-small3.2:24b"
 
+    # Newest Qwen generation, paired with its huihui_ai abliterated mirror at
+    # the same quant class.  Provenance at review time: base Qwen3.8 links
+    # QwenLM/Qwen3 (27.8k stars); the abliterated mirror has no GitHub repo of
+    # its own, so its reputation is the HF GGUF (2.9k likes / 5.3M downloads,
+    # HF malware scan clean) and ~559k Ollama pulls.  Qwen4 35B-A3B: HF GGUF
+    # 2.4k likes / 5.0M downloads, scan clean, ~52k Ollama pulls.
+    "qwen3.8:27b-q4_K_M"
+    "huihui_ai/Qwen3.8-abliterated:27b-q4_K_M"
+    "qwen4:35b-a3b-q4_K_M"
+    "huihui_ai/Qwen4-abliterated:35b-a3b-UD-Q4_K_M"
+
     # Larger Gemma 4 models.
     "gemma4:26b-a4b-it-q4_K_M"
     "gemma4:31b-it-q4_K_M"
