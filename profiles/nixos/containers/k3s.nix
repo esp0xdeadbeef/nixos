@@ -45,6 +45,10 @@ let
     if ! ${pkgs.util-linux}/bin/mountpoint -q /etc/rancher; then
       ${pkgs.util-linux}/bin/mount --bind ${rancherEtcStateDir} /etc/rancher
     fi
+    ${lib.optionalString (cfg.registryMirrors != { }) ''
+      install -d -m 0755 /etc/rancher/k3s
+      printf 'mirrors:\n%s\n' ${lib.escapeShellArg registryMirrorsYaml} > /etc/rancher/k3s/registries.yaml
+    ''}
     ${lib.optionalString (cfg.role == "server") ''
       if [ -r ${config.sops.templates."k3s-encryption-config".path} ]; then
         install -d -m 0700 /var/lib/rancher/k3s/server/cred
@@ -86,6 +90,14 @@ let
         ]
       )
       [ "/usr/bin" "/usr/sbin" ];
+  registryMirrorsYaml = lib.concatStringsSep "\n" (
+    lib.mapAttrsToList
+      (
+        host: endpoint:
+          "  ${host}:\n    endpoint:\n      - ${endpoint}"
+      )
+      cfg.registryMirrors
+  );
 in
 {
   imports = [ ./etcd.nix ./coredns.nix ];
@@ -143,6 +155,19 @@ in
       default = [ ];
       example = [ "100.64.0.17" "k3s.internal" ];
       description = "Extra SANs for the API certificate. The nebula address is what clients dial.";
+    };
+
+    registryMirrors = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = {
+        "registry.example.com" = "http://10.0.0.10:5000";
+      };
+      description = ''
+        containerd registry mirrors for k3s nodes. Each key is an image
+        registry hostname and the value is the endpoint containerd dials
+        instead of leaving the cluster.
+      '';
     };
   };
 
