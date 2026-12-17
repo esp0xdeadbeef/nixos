@@ -39,19 +39,25 @@ in
       seedFile=/run/secrets/cobalt-wifi
       out=${derivedWifiConf}
       if [ -r "$seedFile" ]; then
-        umask 077
-        seed=$(${pkgs.yq-go}/bin/yq -r '.seed' "$seedFile")
-        psk=$(${pkgs.yq-go}/bin/yq -r '.cobalt-unlock.psk' "$seedFile")
-        ssid=$(${deriveSsid} "$seed" cobalt-unlock ${ssidList} /dev/null)
-        {
-          echo 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=0'
-          echo 'update_config=0'
-          echo 'network={'
-          echo "    ssid=\"$ssid\""
-          echo "    psk=\"$psk\""
-          echo '    key_mgmt=WPA-PSK'
-          echo '}'
-        } > "$out"
+        # Subshell: `umask 077` must not leak into the snippets emitted after
+        # this one. It did, so `usrbinenv`'s `mkdir -p /usr/bin` created /usr
+        # with mode 0700, making /usr/bin/env inaccessible to non-root users
+        # (nixos-rebuild-ng elevates through /usr/bin/env over SSH).
+        (
+          umask 077
+          seed=$(${pkgs.yq-go}/bin/yq -r '.seed' "$seedFile")
+          psk=$(${pkgs.yq-go}/bin/yq -r '.cobalt-unlock.psk' "$seedFile")
+          ssid=$(${deriveSsid} "$seed" cobalt-unlock ${ssidList} /dev/null)
+          {
+            echo 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=0'
+            echo 'update_config=0'
+            echo 'network={'
+            echo "    ssid=\"$ssid\""
+            echo "    psk=\"$psk\""
+            echo '    key_mgmt=WPA-PSK'
+            echo '}'
+          } > "$out"
+        )
         echo "l-portal-initrd-wifi: derived unlock SSID from seed" >&2
       else
         echo "l-portal-initrd-wifi: $seedFile missing; cannot derive initrd Wi-Fi" >&2
