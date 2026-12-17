@@ -564,4 +564,37 @@ in
     };
   };
 
+  # Emulated cobalt-new SAT with a Wi-Fi client. Production/current surfaces
+  # stay untouched; fake SOPS material and the fake ISP are test-only.
+  systemd.services.router-cobalt-new-sat = {
+    description = "Dispatch emulated cobalt-new SAT agent";
+    after = [ "network-online.target" "router-tmux-server.service" ];
+    wants = [ "network-online.target" "router-tmux-server.service" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-cobalt-new-sat-dispatch.sh";
+    };
+  };
+
+  systemd.timers.router-cobalt-new-sat = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "*-*-* 06:30:00";
+      Persistent = true;
+      RandomizedDelaySec = "10m";
+    };
+  };
+
 }
