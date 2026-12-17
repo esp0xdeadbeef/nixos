@@ -1,0 +1,83 @@
+name: "Ollama: newer fitting models"
+
+# Scrape ollama.com for model families newer than those declared in
+# profiles/nixos/llm/model-sets.nix and report the tags that fit each Ollama
+# host's VRAM.  This only reports candidates (run summary + artifact); the
+# model sets stay hand-curated because each entry carries provenance comments a
+# scraper cannot invent.
+#
+# CI has neither a GPU nor nebula-mesh SSH access to l-envil, so the scrape runs
+# with --no-probe and uses the fallback VRAM values declared in the script's
+# TARGETS table (s-tau 16 GiB, l-envil 8 GiB, l-esp 4 GiB).
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      min_stars:
+        description: "Minimum GitHub stars for the model's source repo"
+        required: false
+        default: "100"
+  push:
+    paths:
+      - "scripts/ollama-models-scrape.py"
+      - ".github/workflows/ollama-models-scrape.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Scrape newer fitting Ollama models
+        id: scrape
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MIN_STARS: ${{ github.event.inputs.min_stars || '100' }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/ollama-models-scrape"
+          rm -rf "$out"
+          # The script itself spaces every ollama.com/HF/GitHub/registry request
+          # by --request-delay seconds, verifies each suggested tag with a
+          # registry manifest `curl --head`, gates on HF malware scan, and
+          # requires a reputation signal (GitHub stars, HF likes/downloads, or
+          # Ollama pulls) before reporting it.
+          ./scripts/ollama-models-scrape.py \
+            --no-probe \
+            --request-delay 1 \
+            --min-stars "${MIN_STARS}" \
+            --output-dir "$out" >/dev/null
+          echo "out=${out}" >>"${GITHUB_OUTPUT}"
+
+      - name: Publish report in the run summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="${{ steps.scrape.outputs.out }}"
+          {
+            echo "## Ollama model scrape"
+            echo
+            echo "### Candidate report"
+            echo
+            echo '```'
+            cat "$out/report.txt"
+            echo '```'
+            echo
+            echo "### Ready-to-paste Nix"
+            echo
+            echo '```nix'
+            cat "$out/candidates.nix"
+            echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload scrape results
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-models-scrape
+          path: ${{ steps.scrape.outputs.out }}
+          if-no-files-found: error
