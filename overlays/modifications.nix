@@ -252,6 +252,25 @@ in
         runHook postBuild
       '';
 
+  # Clevis's meson build substitutes the absolute store path of the *build*
+  # platform's bash into its installed helper scripts (`.clevis-wrapped`,
+  # `clevis-decrypt`, `clevis-decrypt-tpm2`, ...). `patchShebangs` leaves
+  # absolute store paths untouched, so under cross (`-cross-x86_64` hosts)
+  # every script points at x86_64 bash and cannot execute on the aarch64
+  # target. In the initrd `clevis decrypt` therefore failed immediately on
+  # every attempt, so Clevis/Tang+TPM never unlocked root and boot fell through
+  # to the passphrase prompt. Rewrite the existing shebangs against the host
+  # toolchain (`--host --update`).
+  clevis = prev.clevis.overrideAttrs (old:
+    prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+      postFixup = (old.postFixup or "") + ''
+        # `--host` in the cross stdenv still resolves via HOST_PATH, which here
+        # picks the build-platform `bash` (x86_64). Point it at the target bash
+        # explicitly; the scripts only use bash/sh shebangs.
+        HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec
+      '';
+    });
+
   # `perlPackages.*` cannot be cross-built on 26.11: every perl module's build
   # scripts are run with the *host* perl instead of the build-platform one.
   #
