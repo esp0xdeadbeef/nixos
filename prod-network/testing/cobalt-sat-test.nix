@@ -29,6 +29,13 @@ let
   vpnGateway4 = facts.wifi.vpnGateway4;
   vpnGateway6 = facts.wifi.vpnGateway6;
   vpnSubnet6 = facts.wifi.vpnSubnet6;
+  # Every runner invocation supplies a fresh run id. It is included in the test
+  # script (and therefore the test-driver derivation) so a cached VM-test store
+  # path can never be reused: each run actually boots and exercises the rendered
+  # router, then proves its log belongs to this invocation.
+  runId =
+    let value = builtins.getEnv "COBALT_SAT_RUN_ID";
+    in if value == "" then "manual" else value;
 in
 pkgs.testers.nixosTest {
   name = "cobalt-sat";
@@ -55,6 +62,7 @@ pkgs.testers.nixosTest {
     };
   };
   testScript = ''
+    RUN_ID = ${builtins.toJSON runId}
     PUBLIC4 = "${public4}"
     PUBLIC6 = "${public6}"
     RESOLVER = "${resolver}"
@@ -109,6 +117,7 @@ pkgs.testers.nixosTest {
         machine.wait_until_succeeds(cmd, timeout=timeout)
         print("PASS wait " + label)
 
+    print("SAT RUN_ID " + RUN_ID)
     start_all()
     wait_for("boot multi-user", "systemctl is-active multi-user.target", 360)
     wait_for("world container", "systemctl is-active container@world-onyx.service", 120)

@@ -47,7 +47,7 @@ write_report_header() {
         printf -- '- %s: %s\n' "$repo" "$(git -C "$dir" rev-parse HEAD 2>/dev/null || echo unknown)"
       fi
     done
-    printf '\n## Command\n\n```sh\n%s\n```\n\n' "NIXOS_SRC=<staged> SITE_REPO=$SITE_REPO nix build --impure --no-link --no-write-lock-file -L --expr 'import <staged>/prod-network/testing/cobalt-sat-test.nix'"
+    printf '\n## Command\n\n```sh\n%s\n```\n\n' "COBALT_SAT_RUN_ID=$STAMP NIXOS_SRC=<staged> SITE_REPO=$SITE_REPO nix build --impure --no-link --no-write-lock-file -L --expr 'import <staged>/prod-network/testing/cobalt-sat-test.nix'"
   } >"$REPORT"
 }
 
@@ -118,7 +118,10 @@ if ! timeout 120 nix flake lock \
 fi
 
 set +e
-NIXOS_SRC="$work" SITE_REPO="$SITE_REPO" \
+# A fresh run id changes the test-driver derivation so `nix build` executes the
+# VM test even when an earlier run already built an otherwise identical store
+# path (a cache hit produces no VM log and would look like a false failure).
+COBALT_SAT_RUN_ID="$STAMP" NIXOS_SRC="$work" SITE_REPO="$SITE_REPO" \
   timeout "$TIMEOUT_SECONDS" nix build --impure --no-link --no-write-lock-file -L \
   --expr "import $work/prod-network/testing/cobalt-sat-test.nix" \
   >"$LOG" 2>&1
@@ -133,7 +136,11 @@ if [[ "$rc" -ne 0 ]]; then
   write_report_header "FAIL"
   fail_and_feedback "SAT nixosTest build failed with exit code $rc"
 fi
-if ! grep -q 'SAT PASS:' "$LOG"; then
+if ! grep -Fq "SAT RUN_ID $STAMP" "$LOG"; then
+  write_report_header "FAIL"
+  fail_and_feedback "SAT build succeeded but emitted no SAT RUN_ID $STAMP marker (cached/stale result; the VM test did not execute this run)"
+fi
+if ! grep -Fq 'SAT PASS:' "$LOG"; then
   write_report_header "FAIL"
   fail_and_feedback "SAT build succeeded but emitted no SAT PASS verdict line"
 fi
