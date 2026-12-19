@@ -98,9 +98,10 @@ fi
 # test deterministic even if the working tree or checkout location differs
 # from the committed HEAD being tested.
 site_fixture="$work/site-fixture"
-mkdir -p "$site_fixture/GAMP/HAT/egress-chain"
-cp -a "$SITE_REPO/GAMP/HAT/egress-chain/isp" "$site_fixture/GAMP/HAT/egress-chain/"
-cp -a "$SITE_REPO/GAMP/HAT/egress-chain/model" "$site_fixture/GAMP/HAT/egress-chain/"
+mkdir -p "$site_fixture/GAMP/HAT"
+cp -a "$SITE_REPO/GAMP/HAT/egress-chain" "$site_fixture/GAMP/HAT/"
+mkdir -p "$site_fixture/GAMP/HAT/dnsperf"
+cp -a "$SITE_REPO/GAMP/HAT/dnsperf/hatdns" "$site_fixture/GAMP/HAT/dnsperf/"
 ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"
 ln -sfn "$work/prod-network/testing/intent-neon.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-neon.nix"
 

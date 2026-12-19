@@ -52,6 +52,8 @@ grep -Fq 'SAT RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" \
 # symlinks at the STAGED nixos source, not at a machine-local checkout.
 grep -Fq 'site_fixture="$work/site-fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: runner does not stage site egress-chain fixture" >&2; exit 1; }
+grep -Fq 'cp -a "$SITE_REPO/GAMP/HAT/dnsperf/hatdns" "$site_fixture/GAMP/HAT/dnsperf/"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
+  || { echo "FAIL cobalt-sat-runner: staged site fixture omits dnsperf/hatdns required by tenant-resolver.nix" >&2; exit 1; }
 grep -Fq 'ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: staged site model intent does not point at staged nixos source" >&2; exit 1; }
 grep -Fq 'SITE_REPO="$site_fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
