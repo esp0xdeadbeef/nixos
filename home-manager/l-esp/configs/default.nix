@@ -18,9 +18,6 @@
     ./git/config.nix
     ./minecraft
     ./nixpkgs-allowunfree/packages.nix
-    ./osee/create-x2go-profile.nix
-    ./osee/start-lxc.nix
-    ./osee/vm-settings-resize-guest.nix
     ./tmuxp/packages.nix
   ];
 }

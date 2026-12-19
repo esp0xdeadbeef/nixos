@@ -18,6 +18,7 @@ in
     profiles.nixos.gaming.steam
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh
+    profiles.nixos.virtualization.lxc-container
     profiles.nixos.vm-host.nixos-shell
     profiles.nixos.llm.ollama-base
     profiles.nixos.llm-clients.agents-all

@@ -51,6 +51,13 @@
       # generates the sudoers rule and the shutdown teardown from this list; the
       # home-manager unit derives the argv it runs from the same values.
       containerBindMounts = config.local.containerNetwork.bindMounts;
+      # The generic LXC container profile configuration. Disabled by default;
+      # the home-manager profile gates its units on `lxcContainer.enable`.
+      lxcContainer = config.local.virtualization.lxcContainer or {
+        enable = false;
+        name = "";
+        user = null;
+      };
       # The setuid sudo wrapper (`/run/wrappers/bin/sudo`). The bindfs unit runs
       # sudo from home-manager, which has no access to the system's sudo options;
       # it must be handed the wrapper path, never `pkgs.sudo`: that store binary

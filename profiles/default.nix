@@ -110,6 +110,7 @@
       host = import ./nixos/virtualization/host.nix;
       libvirt = import ./nixos/virtualization/libvirt.nix;
       lxc = import ./nixos/virtualization/lxc.nix;
+      lxc-container = import ./nixos/virtualization/lxc-container.nix;
       pci-passthrough = import ./nixos/virtualization/pci-passthrough.nix;
       pci-passthrough-guest = import ./nixos/virtualization/pci-passthrough-guest.nix;
       podman = import ./nixos/virtualization/podman.nix;
@@ -193,6 +194,7 @@
     };
     desktop-i3 = import ./home-manager/desktop-i3;
     desktop-sway = import ./home-manager/desktop-sway;
+    lxc-container = import ./home-manager/lxc-container;
     agents-all = import ./home-manager/agents-all.nix;
     claude-code = import ./home-manager/claude-code.nix;
     deepseek = import ./home-manager/deepseek.nix;

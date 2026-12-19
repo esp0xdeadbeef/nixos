@@ -1,19 +1,20 @@
-{ pkgs
+{ config
+, pkgs
 , lib
-, systemHostName
+, lxcContainer
 , containerBindMounts
 , sudoCommand
 , ...
 }:
 
 let
-  containerName = "lxc-osee";
+  containerName = lxcContainer.name;
 
-  # The share is declared on the NixOS side (nixos/laptop/l-esp/optional/osee/
-  # lxc-osee/bind-to-lxc.nix) and handed to home-manager as an argument, so the
-  # bindfs argv built here is byte-identical to the argv the generated sudoers
-  # NOPASSWD rule authorises. Fetching it from the real list also fails loudly
-  # if the declaration is ever dropped.
+  # The share is declared on the NixOS side
+  # (profiles/nixos/virtualization/lxc-container.nix) and handed to
+  # home-manager as an argument, so the bindfs argv built here is byte-identical
+  # to the argv the generated sudoers NOPASSWD rule authorises. Fetching it from
+  # the real list also fails loudly if the declaration is ever dropped.
   mount =
     let
       matches = builtins.filter (m: m.container == containerName) containerBindMounts;
@@ -23,7 +24,7 @@ let
     else
       throw "${containerName}: expected exactly one local.containerNetwork.bindMounts entry for it, found ${toString (builtins.length matches)}";
 
-  lxcHome = "/home/deadbeef/.local/share/lxc";
+  lxcHome = "${config.home.homeDirectory}/.local/share/lxc";
 
   # How long the container's init gets to shut down before lxc-stop hard-kills
   # it. ExecStop below passes this to `lxc-stop -t`, and `TimeoutStopSec` is set
@@ -50,7 +51,7 @@ let
     #
     # Use the setuid wrapper, never pkgs.sudo: the raw store binary is not
     # setuid root, so it aborts with "must be owned by uid 0 and have the
-    # setuid bit set". That failed every boot, lxc-osee.service restarted
+    # setuid bit set". That failed every boot, the container unit restarted
     # forever, the container never came up and the x2go session gate then had
     # no eth0 address to wait for.
     exec ${sudoCommand} -n ${bindfsCmd}
@@ -79,8 +80,8 @@ let
   # signal goes to lxc-start, not to the container's init, so the unit sat in
   # `stop-sigterm` until TimeoutStopSec expired and systemd killed the whole
   # cgroup. Every switch/reboot therefore logged
-  #   lxc-osee.service: State 'stop-sigterm' timed out. Killing.
-  #   lxc-osee.service: Failed with result 'timeout'.
+  #   <unit>.service: State 'stop-sigterm' timed out. Killing.
+  #   <unit>.service: Failed with result 'timeout'.
   # and tore the container down abruptly, taking any x2go session with it.
   #
   # `lxc-stop -t` requests a clean shutdown (init gets SIGPWR/SIGTERM) and only
@@ -110,15 +111,12 @@ let
   '';
 in
 {
-  # home-manager/l-esp/home.nix is shared by every host, including the router
-  # guests, where neither the container nor the OSEE tree exist. Ungated, this
-  # unit ran there anyway and retried bindfs/lxc-start every 10s forever.
-  config = lib.mkIf (systemHostName == "l-esp") {
+  config = lib.mkIf lxcContainer.enable {
     home.packages = [ attachScript ];
 
     systemd.user.services.${containerName} = {
       Unit = {
-        Description = "Mount the OSEE bindfs share and start the ${containerName} container";
+        Description = "Mount the bindfs share and start the ${containerName} container";
         After = [ "network-online.target" ];
         Wants = [ "network-online.target" ];
         # Restart on failure, but bounded: an unbounded on-failure restart

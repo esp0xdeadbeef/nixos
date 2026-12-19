@@ -22,6 +22,7 @@ in
     ./configs
     profiles.home-manager.desktop.legcord
     profiles.home-manager.desktop-i3
+    profiles.home-manager.lxc-container
     profiles.home-manager.mail.aerc
     profiles.home-manager.mail.geary
     profiles.home-manager.agents-all
