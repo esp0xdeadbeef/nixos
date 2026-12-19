@@ -272,19 +272,6 @@ Conventional commits: `type(scope): description`
 - Format touched Nix files with `nix fmt` (runs nixpkgs-fmt on all .nix files, or on explicit file args).
 - Run `nix flake check --all-systems` after meaningful Nix changes.
 
-### Tests before implementation (red-first, same cycle)
-
-For every finding or issue an agent picks up:
-
-1. Write a focused failing regression test in the owning layer first.
-2. Run it and record the RED failure with the exact command/output.
-3. Only then implement the fix.
-4. Re-run the test GREEN and keep the test + implementation in the same cycle
-   and commit series.
-
-Never land an implementation without its regression test, never write a stub
-that only checks existence, and never weaken or delete a test to make it pass.
-
 ### Failing tests are never "pre-existing, not mine"
 
 When a test suite in any repo reports failures, they are yours to resolve. Do
