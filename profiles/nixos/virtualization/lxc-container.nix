@@ -1,12 +1,13 @@
-# Generic unprivileged LXC container profile with a bindfs share and X2Go GUI
-# access.
+# Generic unprivileged LXC container profile with a bindfs share and optional
+# X2Go GUI access.
 #
 # The container definition itself (rootfs and config) lives in the user's
 # home-relative LXC path (`~/.local/share/lxc/<name>`); this profile owns the
 # NixOS side: the bindfs share declaration that generates the sudoers rule and
-# shutdown teardown, plus the X2Go client package. The matching home-manager
-# profile (`profiles/home-manager/lxc-container`) owns the user services that
-# mount the share, start the container and maintain the X2Go session.
+# shutdown teardown, plus the X2Go client package when GUI access is enabled.
+# The matching home-manager profile (`profiles/home-manager/lxc-container`)
+# owns the user services that mount the share, start the container and maintain
+# the X2Go session.
 #
 # The host must already import `profiles.nixos.virtualization.lxc` (normally via
 # `profiles.nixos.virtualization.host`). This profile does not enable LXC on its
@@ -46,7 +47,9 @@ let
 in
 {
   options.local.virtualization.lxcContainer = {
-    enable = lib.mkEnableOption "an LXC container with a bindfs share and X2Go GUI access";
+    enable = lib.mkEnableOption "an LXC container with a bindfs share and optional X2Go GUI access";
+
+    x2go.enable = lib.mkEnableOption "X2Go GUI access to the LXC container";
 
     name = lib.mkOption {
       type = lib.types.str;
@@ -102,6 +105,6 @@ in
       }
     ];
 
-    environment.systemPackages = [ pkgs.x2goclient ];
+    environment.systemPackages = lib.optionals cfg.x2go.enable [ pkgs.x2goclient ];
   };
 }

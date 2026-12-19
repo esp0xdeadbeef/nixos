@@ -57,6 +57,7 @@
         enable = false;
         name = "";
         user = null;
+        x2go.enable = false;
       };
       # The setuid sudo wrapper (`/run/wrappers/bin/sudo`). The bindfs unit runs
       # sudo from home-manager, which has no access to the system's sudo options;

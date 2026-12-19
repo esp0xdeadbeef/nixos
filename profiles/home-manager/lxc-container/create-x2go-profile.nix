@@ -202,7 +202,7 @@ let
   '';
 in
 {
-  config = lib.mkIf lxcContainer.enable {
+  config = lib.mkIf (lxcContainer.enable && lxcContainer.x2go.enable) {
     # install the little updater script into your user PATH
     home.packages = [ updateX2GoSession waitForContainerIpUnit pkgs.x2goclient pkgs.lxc ];
 
