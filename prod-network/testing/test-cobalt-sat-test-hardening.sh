@@ -30,10 +30,17 @@ require_literal 'for ct in ["access-clients", "access-clients-vpn", "downstream-
 require_literal 'wait_for(ct + " unbound", "nixos-container run " + ct + " -- systemctl is-active unbound", 180)'
 require_literal 'wait_for("tenant wired dhcp dns", "nixos-container run tenant-client -- sh -c '\''resolvectl dns 2>/dev/null | grep -q " + CLIENTS_GW4 + "'\''", 120)'
 require_literal 'wait_for("tenant vpn dhcp dns", "nixos-container run tenant-client-vpn -- sh -c '\''resolvectl dns 2>/dev/null | grep -q " + VPN_GW4 + "'\''", 120)'
+require_literal 'wait_for("tenant wired default route"'
+require_literal 'wait_for("tenant vpn default route"'
+require_literal 'wait_for("tenant vpn ipv6 default route"'
+require_literal 'ip -4 route show default | grep -q'
+require_literal 'ip -6 route show default | grep -q'
 
 # Failure diagnostics must run before any positive assertion raises.
 require_literal 'def fail_diag(label):'
 require_literal 'fail_diag(label)'
+require_literal 'raise RuntimeError("SAT FAIL wait timeout: " + label)'
+require_literal 'diag tenant-client-vpn'
 require_literal 'raise RuntimeError("SAT FAIL timeout " + label)'
 require_literal 'raise RuntimeError("SAT FAIL nonzero rc " + str(rc) + " " + label)'
 

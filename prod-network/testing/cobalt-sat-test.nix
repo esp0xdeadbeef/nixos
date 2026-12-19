@@ -78,12 +78,13 @@ pkgs.testers.nixosTest {
 
     def fail_diag(label):
         print("DIAG START " + label)
-        for ct in ["tenant-client", "access-clients", "downstream-selector", "policy", "upstream-selector", "core"]:
-            if ct == "tenant-client":
-                cmd = "nixos-container run tenant-client -- sh -c 'readlink -f /etc/resolv.conf; resolvectl status 2>&1 || true; ip -4 route; ip -4 addr'"
-            else:
-                cmd = "nixos-container run " + ct + " -- sh -c 'systemctl is-active unbound 2>&1 || true; systemctl --failed --no-pager --no-legend 2>&1 || true; journalctl -u unbound --no-pager -n 10 2>&1 || true'"
-            run("diag " + ct, cmd, 15)
+        run("diag tenant-client", "nixos-container run tenant-client -- sh -c 'readlink -f /etc/resolv.conf; resolvectl status 2>&1 || true; ip -4 route; ip -4 addr; ip -6 route'", 15)
+        run("diag tenant-client-vpn", "nixos-container run tenant-client-vpn -- sh -c 'readlink -f /etc/resolv.conf; resolvectl status 2>&1 || true; ip -4 route; ip -6 route; ip -4 addr; ip -6 addr; ip route get " + PUBLIC4 + " 2>&1 || true; ip -6 route get " + PUBLIC6 + " 2>&1 || true'", 15)
+        for ct in ["access-clients", "access-clients-vpn", "downstream-selector", "policy", "upstream-selector", "core", "core-vpn-onyx", "core-vpn-opal"]:
+            cmd = "nixos-container run " + ct + " -- sh -c 'systemctl is-active unbound 2>&1 || true; systemctl --failed --no-pager --no-legend 2>&1 || true; ip -br a 2>&1 || true; ip route get " + PUBLIC4 + " 2>&1 || true; ip route show table all | head -60; ip rule; journalctl -u unbound --no-pager -n 10 2>&1 || true'"
+            run("diag " + ct, cmd, 20)
+        for vpn in ["onyx", "opal"]:
+            run("diag core-vpn-" + vpn, "nixos-container run core-vpn-" + vpn + " -- sh -c 'ip -br a; ip route show table all | head -80; ip rule; wg show 2>&1 || true'", 20)
         print("DIAG END " + label)
 
     def check(label, cmd, expect=(), forbid=(), limit=40):
@@ -128,7 +129,11 @@ pkgs.testers.nixosTest {
         return out
 
     def wait_for(label, cmd, timeout=150):
-        machine.wait_until_succeeds(cmd, timeout=timeout)
+        try:
+            machine.wait_until_succeeds(cmd, timeout=timeout)
+        except Exception:
+            fail_diag(label)
+            raise RuntimeError("SAT FAIL wait timeout: " + label)
         print("PASS wait " + label)
 
     print("SAT RUN_ID " + RUN_ID)
@@ -146,9 +151,12 @@ pkgs.testers.nixosTest {
     for ct in ["access-clients", "access-clients-vpn", "downstream-selector", "policy", "upstream-selector", "core", "core-vpn-onyx", "core-vpn-opal"]:
         wait_for(ct + " unbound", "nixos-container run " + ct + " -- systemctl is-active unbound", 180)
     wait_for("tenant wired ipv4", "nixos-container run tenant-client -- sh -c 'ip -4 addr show dev eth0 | grep -q 10.2.30.'", 150)
+    wait_for("tenant wired default route", "nixos-container run tenant-client -- sh -c 'ip -4 route show default | grep -q \"via " + CLIENTS_GW4 + "\"'", 150)
     wait_for("tenant wired dhcp dns", "nixos-container run tenant-client -- sh -c 'resolvectl dns 2>/dev/null | grep -q " + CLIENTS_GW4 + "'", 120)
     wait_for("tenant vpn ipv4", "nixos-container run tenant-client-vpn -- sh -c 'ip -4 addr show dev eth0 | grep -q 10.2.31.'", 150)
+    wait_for("tenant vpn default route", "nixos-container run tenant-client-vpn -- sh -c 'ip -4 route show default | grep -q \"via " + VPN_GW4 + "\"'", 150)
     wait_for("tenant vpn ipv6", "nixos-container run tenant-client-vpn -- sh -c 'ip -6 addr show dev eth0 | grep -q fd42:dead:beef:231'", 150)
+    wait_for("tenant vpn ipv6 default route", "nixos-container run tenant-client-vpn -- sh -c 'ip -6 route show default | grep -q \"via " + VPN_GW6 + "\"'", 150)
     wait_for("tenant vpn dhcp dns", "nixos-container run tenant-client-vpn -- sh -c 'resolvectl dns 2>/dev/null | grep -q " + VPN_GW4 + "'", 120)
     for vpn, fabric_ip, overlay_if in [("onyx", "10.1.0.20", "overlay-onyx"), ("opal", "10.1.0.22", "overlay-opal")]:
         wait_for("core-vpn-" + vpn + " fabric address", "nixos-container run core-vpn-" + vpn + " -- sh -c 'ip -br a show upst-sele | grep -q " + fabric_ip + "'", 150)
