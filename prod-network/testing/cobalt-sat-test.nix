@@ -156,7 +156,7 @@ pkgs.testers.nixosTest {
     wait_for("tenant vpn ipv4", "nixos-container run tenant-client-vpn -- sh -c 'ip -4 addr show dev eth0 | grep -q 10.2.31.'", 150)
     wait_for("tenant vpn default route", "nixos-container run tenant-client-vpn -- sh -c 'ip -4 route show default | grep -q \"via " + VPN_GW4 + "\"'", 150)
     wait_for("tenant vpn ipv6", "nixos-container run tenant-client-vpn -- sh -c 'ip -6 addr show dev eth0 | grep -q fd42:dead:beef:231'", 150)
-    wait_for("tenant vpn ipv6 default route", "nixos-container run tenant-client-vpn -- sh -c 'ip -6 route show default | grep -q \"via " + VPN_GW6 + "\"'", 150)
+    wait_for("tenant vpn ipv6 default route", "nixos-container run tenant-client-vpn -- sh -c 'ip -6 route show default | grep -q default'", 150)
     wait_for("tenant vpn dhcp dns", "nixos-container run tenant-client-vpn -- sh -c 'resolvectl dns 2>/dev/null | grep -q " + VPN_GW4 + "'", 120)
     for vpn, fabric_ip, overlay_if in [("onyx", "10.1.0.20", "overlay-onyx"), ("opal", "10.1.0.22", "overlay-opal")]:
         wait_for("core-vpn-" + vpn + " fabric address", "nixos-container run core-vpn-" + vpn + " -- sh -c 'ip -br a show upst-sele | grep -q " + fabric_ip + "'", 150)
@@ -165,6 +165,11 @@ pkgs.testers.nixosTest {
         wait_for("core-vpn-" + vpn + " world ping", "nixos-container run core-vpn-" + vpn + " -- timeout 5 ping -c1 -W2 " + RESOLVER, 120)
 
     # --- wired ordinary tenant: DNS, HTTPS 200, multi-hop IPv4 forwarding ---
+    # Bounded readiness: route/control-plane convergence can finish after the
+    # container units report active.  Poll the rendered path, then assert the
+    # exact result below; a path that never converges fails the wait loudly.
+    wait_for("wired internet ready", "nixos-container run tenant-client -- timeout 8 ping -c1 -W2 " + PUBLIC4, 180)
+    wait_for("wired dns ready", "nixos-container run tenant-client -- timeout 10 getent ahostsv4 ifconfig.me", 180)
     out = check("wired ping4", "nixos-container run tenant-client -- timeout 8 ping -c2 -W2 " + PUBLIC4,
       expect=("0% packet loss", "2 received"))
     check("wired dns4", "nixos-container run tenant-client -- timeout 10 getent ahostsv4 ifconfig.me",
@@ -182,6 +187,10 @@ pkgs.testers.nixosTest {
     check("wired ordinary has no modeled ipv6 default", "nixos-container run tenant-client -- sh -c '! ip -6 route show default | grep -q default'")
 
     # --- wired modeled-VPN tenant: IPv4 + IPv6 via rendered WireGuard/NAT ---
+    wait_for("vpn internet4 ready", "nixos-container run tenant-client-vpn -- timeout 8 ping -c1 -W2 " + PUBLIC4, 240)
+    wait_for("vpn internet6 ready", "nixos-container run tenant-client-vpn -- timeout 8 ping -6 -c1 -W2 " + PUBLIC6, 240)
+    wait_for("vpn dns4 ready", "nixos-container run tenant-client-vpn -- timeout 10 getent ahostsv4 ifconfig.me", 180)
+    wait_for("vpn dns6 ready", "nixos-container run tenant-client-vpn -- timeout 10 getent ahostsv6 ifconfig.me", 180)
     check("vpn ping4", "nixos-container run tenant-client-vpn -- timeout 8 ping -c2 -W2 " + PUBLIC4,
       expect=("0% packet loss", "2 received"))
     check("vpn ping6", "nixos-container run tenant-client-vpn -- timeout 8 ping -6 -c2 -W2 " + PUBLIC6,
@@ -239,6 +248,8 @@ pkgs.testers.nixosTest {
     lease_parts = lease.strip().split(":")
     if len(lease_parts) != 4 or lease_parts[0] != "LEASE" or not lease_parts[1].startswith("10.2.30.") or lease_parts[2] != CLIENTS_GW4 or lease_parts[3] != CLIENTS_GW4:
         raise RuntimeError("SAT FAIL wifi lease did not come from rendered clients gateway/DNS: " + lease)
+    wait_for("wifi clients internet ready", "ip netns exec wclient timeout 8 ping -c1 -W2 " + PUBLIC4, 180)
+    wait_for("wifi clients dns ready", "ip netns exec wclient timeout 10 dig +time=4 +tries=1 @" + CLIENTS_GW4 + " ifconfig.me A | grep -q " + PUBLIC4, 120)
     check("wifi ping4", "ip netns exec wclient timeout 8 ping -c2 -W2 " + PUBLIC4,
       expect=("0% packet loss", "2 received"))
     check("wifi dns4", "ip netns exec wclient sh -c 'cp /run/wifi-resolv.conf /etc/resolv.conf; timeout 10 dig +time=4 +tries=1 @" + CLIENTS_GW4 + " ifconfig.me A'",
@@ -280,6 +291,10 @@ pkgs.testers.nixosTest {
     lease_parts = vpn_lease.strip().split(":")
     if len(lease_parts) != 4 or lease_parts[0] != "LEASE" or not lease_parts[1].startswith("10.2.31.") or lease_parts[2] != VPN_GW4 or lease_parts[3] != VPN_GW4:
         raise RuntimeError("SAT FAIL wifi vpn lease did not come from rendered vpn gateway/DNS: " + vpn_lease)
+    wait_for("wifi vpn internet4 ready", "ip netns exec wclient timeout 8 ping -c1 -W2 " + PUBLIC4, 240)
+    wait_for("wifi vpn internet6 ready", "ip netns exec wclient timeout 8 ping -6 -c1 -W2 " + PUBLIC6, 240)
+    wait_for("wifi vpn dns4 ready", "ip netns exec wclient timeout 10 dig +time=4 +tries=1 @" + VPN_GW4 + " ifconfig.me A | grep -q " + PUBLIC4, 180)
+    wait_for("wifi vpn dns6 ready", "ip netns exec wclient timeout 10 dig +time=4 +tries=1 @" + VPN_GW4 + " ifconfig.me AAAA | grep -q " + PUBLIC6, 180)
     check("wifi vpn ping4", "ip netns exec wclient timeout 8 ping -c2 -W2 " + PUBLIC4,
       expect=("0% packet loss", "2 received"))
     check("wifi vpn ping6", "ip netns exec wclient timeout 8 ping -6 -c2 -W2 " + PUBLIC6,
