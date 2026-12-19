@@ -237,6 +237,15 @@ let
   };
 in
 {
+  # The admin-app image is built by the physical host into the host Nix store,
+  # which is already mounted read-only into this guest (/nix/.ro-store). Keep
+  # the guest's writable overlay off tmpfs: runtime target builds still happen
+  # inside the guest and the 20 GiB RAM-backed store filled up. The root disk is
+  # an ephemeral qcow2 on the host, recreated per boot, so 64 GiB gives build
+  # outputs room without touching the backed-up /persist share.
+  virtualisation.writableStoreUseTmpfs = false;
+  virtualisation.diskSize = lib.mkForce (64 * 1024);
+
   sops.secrets = lib.listToAttrs
     (
       map
@@ -361,6 +370,7 @@ in
     preStart = waitForReadableFiles "autopersist sync" (
       [ deployKeyPath ] ++ envSecretFiles
     );
+    environment.AUTOPERSIST_ADMIN_IMAGE_SOURCE = "host-store";
     serviceConfig = {
       Type = "oneshot";
       TimeoutStartSec = "15min";

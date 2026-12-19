@@ -1,0 +1,132 @@
+# Build the admin-app Docker image for a k3s guest on the physical host.
+#
+# The k3s guests are impermanent nixos-shell VMs whose writable Nix store
+# previously lived in a 20 GiB tmpfs. Every runtime sync built the admin-app
+# image (and its Nix closure) inside that tmpfs, filling it and breaking the
+# sync. The host already mounts its own /nix/store into the guest as the
+# read-only lowerdir of /nix/store, so build the image where the host's large,
+# long-lived store can hold it and let the guest consume the store path
+# directly. This module owns the host half: it watches the guest's shared
+# checkouts and publishes a revision-stamped symlink into the guest state
+# directory.
+{ config
+, lib
+, pkgs
+, ...
+}:
+let
+  cfg = config.local.k3sGuestImageBuilder;
+  guestRoot = "/persist/vm-persists/${cfg.guest}";
+  checkoutsRoot = "${guestRoot}/srv/autopersist/checkouts";
+  stateRoot = "${guestRoot}/srv/autopersist/state";
+
+  envs = [
+    "prod"
+    "staging"
+    "testing"
+  ];
+
+  buildScript = pkgs.writeShellApplication {
+    name = "k3s-guest-admin-image-builder";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gitMinimal
+      pkgs.gnutar
+      pkgs.nix
+    ];
+    text = ''
+      set -euo pipefail
+
+      checkouts_root=${lib.escapeShellArg checkoutsRoot}
+      state_root=${lib.escapeShellArg stateRoot}
+
+      build_env() {
+        local env="$1"
+        local checkout="$checkouts_root/$env"
+        local state="$state_root/$env"
+        local link="$state/admin-image.tar"
+        local record="$state/admin-image.revision"
+        local snapshot
+        local rev
+
+        if [[ ! -f "$checkout/flake.nix" ]] \
+          || ! git -C "$checkout" rev-parse --verify HEAD >/dev/null 2>&1; then
+          echo "k3s-image-builder: skipping $env: no usable checkout at $checkout"
+          return 0
+        fi
+
+        rev=$(git -C "$checkout" rev-parse HEAD) || return 1
+        install -d -m 0755 "$state" || return 1
+
+        if [[ -L "$link" ]] \
+          && [[ -f "$(readlink -f "$link")" ]] \
+          && [[ -f "$record" ]] \
+          && [[ "$(tr -d '[:space:]' < "$record")" == "$rev" ]]; then
+          return 0
+        fi
+
+        echo "k3s-image-builder: building admin-app image for $env at $rev"
+        snapshot=$(mktemp -d) || return 1
+        if ! git -C "$checkout" archive --format=tar "$rev" \
+          | tar -x -C "$snapshot"; then
+          rm -rf -- "$snapshot"
+          return 1
+        fi
+        if ! nix --extra-experimental-features 'nix-command flakes' \
+          build --out-link "$link" "path:$snapshot#admin-image"; then
+          rm -rf -- "$snapshot"
+          return 1
+        fi
+        rm -rf -- "$snapshot" || return 1
+        printf '%s\n' "$rev" > "$record.tmp" || return 1
+        mv -f "$record.tmp" "$record" || return 1
+        echo "k3s-image-builder: published $link -> $(readlink -f "$link") for $env"
+      }
+
+      rc=0
+      for env in ${lib.concatStringsSep " " envs}; do
+        if ! build_env "$env"; then
+          echo "k3s-image-builder: failed to build admin-app image for $env" >&2
+          rc=1
+        fi
+      done
+      exit "$rc"
+    '';
+  };
+in
+{
+  options.local.k3sGuestImageBuilder = {
+    enable = lib.mkEnableOption "host-side admin-app image builds for a k3s guest";
+    guest = lib.mkOption {
+      type = lib.types.str;
+      example = "s-k3s-tau";
+      description = ''
+        The nixos-shell k3s guest on this host whose shared checkouts are built
+        into this host's Nix store.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    systemd.services.k3s-guest-admin-image-builder = {
+      description = "Build the ${cfg.guest} admin-app images in the host Nix store";
+      unitConfig.RequiresMountsFor = [ "/persist" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.getExe buildScript;
+        Nice = 10;
+        IOSchedulingClass = "idle";
+        TimeoutStartSec = "10min";
+      };
+    };
+
+    systemd.timers.k3s-guest-admin-image-builder = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "30s";
+        OnUnitActiveSec = "30s";
+        AccuracySec = "5s";
+      };
+    };
+  };
+}

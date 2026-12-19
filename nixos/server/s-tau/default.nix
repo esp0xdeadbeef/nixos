@@ -28,6 +28,7 @@ in
 
     ./libvirt.nix
     ./k3s-guest-identity.nix
+    ../k3s-guest-image-builder.nix
     ./nixos-shell-servers
     ./hardware
     ./connect-nas
@@ -48,6 +49,11 @@ in
     owner = "root";
     group = "root";
     mode = "0400";
+  };
+
+  local.k3sGuestImageBuilder = {
+    enable = true;
+    guest = "s-k3s-tau";
   };
 
   local.nix.remoteBuilderServer = {

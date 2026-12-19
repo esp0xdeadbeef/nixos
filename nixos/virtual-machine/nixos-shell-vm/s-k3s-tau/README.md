@@ -87,9 +87,10 @@ sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
   anti-affinity after disabling the built-in single-replica addon; the public
   page and acme-dns also run two replicas spread one per VM (Recreate update
   strategy where host ports/anti-affinity would otherwise deadlock rolling
-  updates). Both k3s servers run `autopersist-sync`, building and importing the
-  admin image into their own containerd store, so the surviving server can run
-  the admin-app image without an external registry.
+  updates). Both k3s servers run `autopersist-sync`, consuming the admin image
+  built on their physical host into the host Nix store mounted read-only in the
+  guest and pushing it to the environment registry, so the surviving server
+  can serve the admin-app revision without an external registry.
 - Longhorn's `longhorn-global-manager` Deployment is scaled to zero and replaced
   by the `longhorn-global-manager-ha` DaemonSet (one pod per node) so the
   cluster-wide pod/deletion controller always has a warm standby; each CSI
@@ -122,9 +123,14 @@ the sync checks out each branch separately under
 lists plus the per-environment `authentik/*` and `domains` keys are read from
 `secrets/k3s-cluster-{prod,staging,testing}.yaml` and passed in by this host's
 SOPS declarations. Both k3s servers import this runtime-sync module and run the
-same sync service
-and timer, so either surviving server can render manifests and has each
-environment's revision-tagged admin-app image locally.
+same sync service and timer, so either surviving server can render manifests
+and has each environment's revision-tagged admin-app image in its shared
+registry. The physical host builds `admin-image` into its Nix store from the
+guest's checkout on a 30-second timer and publishes
+`state/<env>/admin-image.tar` (a GC-rooted symlink) plus
+`admin-image.revision`; the guest's symlinked `/nix/store` lowerdir exposes the
+result without copying it into the ephemeral guest store. The guest's writable
+Nix overlay lives on its 64 GiB ephemeral qcow2 root disk instead of tmpfs.
 
 `deploy/sync-runtime.sh` owns the deployment logic for the selected
 environment (`prod`, `staging`, or `testing`):

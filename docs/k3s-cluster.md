@@ -90,10 +90,21 @@ certificate.
 - Each environment deploys from its own branch of the service repository:
   `prod` -> `prod`, `staging` -> `staging`, `testing` -> `main`. The sync
   checks out each branch under `/persist/srv/autopersist/checkouts/<env>` and
-  uses `/persist/srv/autopersist/state/<env>`; the admin-app image is tagged
+  uses `/persist/srv/autopersist/state/<env>`; the admin-app image is built on
+  the physical host (`s-tau` for `s-k3s-tau`, `s-sigma` for `s-k3s-sigma`) into
+  the host Nix store, which is already mounted read-only in the guest as
+  `/nix/.ro-store`. The host publishes a revision-stamped
+  `state/<env>/admin-image.tar` symlink plus `admin-image.revision`; the guest
+  waits for and pushes that store path, so it does not build a multi-GiB Nix
+  closure in its ephemeral store. The image is tagged
   `docker.io/library/admin-app:<revision>` and referenced by that immutable
   tag, so promoting a tested commit moves the branch and a rollback returns to
   the earlier revision tag.
+- The k3s guest's writable Nix overlay (`/nix/.rw-store`) is backed by its
+  ephemeral 64 GiB qcow2 root disk on the host, not a 20 GiB tmpfs. Runtime
+  target builds still happen in the guest; the host-side admin-image build and
+  the larger root disk keep the store from filling and preserve memory for
+  k3s workloads.
 - Each environment was verified after rollout with the full live password +
   TOTP OIDC flow (admin login, client creation, client login with forced TOTP
   enrolment, surface binding, cleanup); fresh internet.nl website tests score
@@ -106,9 +117,9 @@ certificate.
   anti-affinity (the built-in single-replica addon is disabled, and its stale
   `coredns.yaml` is removed before k3s starts). The static site and acme-dns
   also run two replicas spread one per VM. Both k3s servers run
-  `autopersist-sync`, so each builds and imports the admin image locally and
-  renders the same manifests; the surviving VM therefore has the image in its
-  own containerd store.
+  `autopersist-sync`, so each pushes the admin image built on its physical host
+  into the environment registry and renders the same manifests; the surviving
+  VM can therefore pull the revision-tagged image from that in-cluster registry.
 - Longhorn's `longhorn-global-manager` Deployment is scaled to zero and replaced
   by the `longhorn-global-manager-ha` DaemonSet (one pod per node) so the
   cluster-wide pod-deletion/PV controller has a warm standby on both nodes.
