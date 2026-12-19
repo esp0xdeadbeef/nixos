@@ -36,7 +36,7 @@ write_report_header() {
     printf 'Verdict: %s\n' "$verdict"
     printf 'Timestamp: %s\n' "$STAMP"
     printf 'NixOS checkout: %s (%s)\n' "$NIXOS_REPO" "$SOURCE_MODE"
-    printf 'Site fixture checkout: %s\n' "$SITE_REPO"
+    printf 'Site fixture checkout: %s (staged egress-chain copy)\n' "$SITE_REPO"
     printf 'Report dir: %s\n' "$REPORT_DIR"
     printf 'Build log: %s\n\n' "$LOG"
     printf '## Checkouts\n\n'
@@ -91,6 +91,19 @@ else
   git -C "$NIXOS_REPO" archive HEAD | tar -C "$work" -xf -
 fi
 
+# Stage the site egress-chain fixture from the requested SITE_REPO checkout
+# with its model intent symlinks pointed at the STAGED NixOS source, not at a
+# machine-local checkout.  The fixture's committed model links are generated
+# at run time by prepare.sh; copying only the small egress-chain tree keeps the
+# test deterministic even if the working tree or checkout location differs
+# from the committed HEAD being tested.
+site_fixture="$work/site-fixture"
+mkdir -p "$site_fixture/GAMP/HAT/egress-chain"
+cp -a "$SITE_REPO/GAMP/HAT/egress-chain/isp" "$site_fixture/GAMP/HAT/egress-chain/"
+cp -a "$SITE_REPO/GAMP/HAT/egress-chain/model" "$site_fixture/GAMP/HAT/egress-chain/"
+ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"
+ln -sfn "$work/prod-network/testing/intent-neon.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-neon.nix"
+
 # Point the three owned renderer/model flake inputs at local main checkouts.
 python3 - "$work/flake.nix" "$NETWORK_REPO_DIR" <<'PY'
 import pathlib, sys
@@ -121,7 +134,7 @@ set +e
 # A fresh run id changes the test-driver derivation so `nix build` executes the
 # VM test even when an earlier run already built an otherwise identical store
 # path (a cache hit produces no VM log and would look like a false failure).
-COBALT_SAT_RUN_ID="$STAMP" NIXOS_SRC="$work" SITE_REPO="$SITE_REPO" \
+COBALT_SAT_RUN_ID="$STAMP" NIXOS_SRC="$work" SITE_REPO="$site_fixture" \
   timeout "$TIMEOUT_SECONDS" nix build --impure --no-link --no-write-lock-file -L \
   --expr "import $work/prod-network/testing/cobalt-sat-test.nix" \
   >"$LOG" 2>&1

@@ -48,6 +48,14 @@ grep -Fq 'COBALT_SAT_RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" 
   || { echo "FAIL cobalt-sat-runner: test script does not read COBALT_SAT_RUN_ID" >&2; exit 1; }
 grep -Fq 'SAT RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" \
   || { echo "FAIL cobalt-sat-runner: test script does not emit SAT RUN_ID marker" >&2; exit 1; }
+# The runner must stage the site egress-chain fixture and point its model intent
+# symlinks at the STAGED nixos source, not at a machine-local checkout.
+grep -Fq 'site_fixture="$work/site-fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
+  || { echo "FAIL cobalt-sat-runner: runner does not stage site egress-chain fixture" >&2; exit 1; }
+grep -Fq 'ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
+  || { echo "FAIL cobalt-sat-runner: staged site model intent does not point at staged nixos source" >&2; exit 1; }
+grep -Fq 'SITE_REPO="$site_fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
+  || { echo "FAIL cobalt-sat-runner: SAT build does not consume staged site fixture" >&2; exit 1; }
 
 run_case() {
   local mode="$1" tag="$2"

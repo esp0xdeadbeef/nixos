@@ -76,17 +76,31 @@ pkgs.testers.nixosTest {
         print("CMD " + label + " rc=" + str(rc) + "\n" + out)
         return rc, out
 
+    def fail_diag(label):
+        print("DIAG START " + label)
+        for ct in ["tenant-client", "access-clients", "downstream-selector", "policy", "upstream-selector", "core"]:
+            if ct == "tenant-client":
+                cmd = "nixos-container run tenant-client -- sh -c 'readlink -f /etc/resolv.conf; resolvectl status 2>&1 || true; ip -4 route; ip -4 addr'"
+            else:
+                cmd = "nixos-container run " + ct + " -- sh -c 'systemctl is-active unbound 2>&1 || true; systemctl --failed --no-pager --no-legend 2>&1 || true; journalctl -u unbound --no-pager -n 10 2>&1 || true'"
+            run("diag " + ct, cmd, 15)
+        print("DIAG END " + label)
+
     def check(label, cmd, expect=(), forbid=(), limit=40):
         rc, out = run(label, cmd, limit)
         if rc == 124:
+            fail_diag(label)
             raise RuntimeError("SAT FAIL timeout " + label)
         if rc != 0:
+            fail_diag(label)
             raise RuntimeError("SAT FAIL nonzero rc " + str(rc) + " " + label)
         for token in expect:
             if token not in out:
+                fail_diag(label)
                 raise RuntimeError("SAT FAIL missing '" + token + "' in " + label)
         for token in forbid:
             if token in out:
+                fail_diag(label)
                 raise RuntimeError("SAT FAIL unexpected '" + token + "' in " + label)
         print("PASS " + label)
         return out
@@ -123,11 +137,19 @@ pkgs.testers.nixosTest {
     wait_for("world container", "systemctl is-active container@world-onyx.service", 120)
     wait_for("world tls", "test -s /var/lib/world-tls/server.crt", 120)
     wait_for("world dnsmasq", "nixos-container run world-onyx -- systemctl is-active dnsmasq", 90)
-    wait_for("access-clients-vpn unbound", "nixos-container run access-clients-vpn -- systemctl is-active unbound", 150)
+    wait_for("world https", "nixos-container run world-onyx -- systemctl is-active world-https", 90)
+    wait_for("world opal container", "systemctl is-active container@world-opal.service", 120)
+    # Wait for the rendered resolver chain and the tenant DHCP-provided DNS
+    # configuration before asserting resolution.  Booting the containers makes
+    # container@ active before each inner unbound/health unit has converged;
+    # querying earlier races systemd-resolved/DHCP and looks like "no internet".
+    for ct in ["access-clients", "access-clients-vpn", "downstream-selector", "policy", "upstream-selector", "core", "core-vpn-onyx", "core-vpn-opal"]:
+        wait_for(ct + " unbound", "nixos-container run " + ct + " -- systemctl is-active unbound", 180)
     wait_for("tenant wired ipv4", "nixos-container run tenant-client -- sh -c 'ip -4 addr show dev eth0 | grep -q 10.2.30.'", 150)
+    wait_for("tenant wired dhcp dns", "nixos-container run tenant-client -- sh -c 'resolvectl dns 2>/dev/null | grep -q " + CLIENTS_GW4 + "'", 120)
     wait_for("tenant vpn ipv4", "nixos-container run tenant-client-vpn -- sh -c 'ip -4 addr show dev eth0 | grep -q 10.2.31.'", 150)
     wait_for("tenant vpn ipv6", "nixos-container run tenant-client-vpn -- sh -c 'ip -6 addr show dev eth0 | grep -q fd42:dead:beef:231'", 150)
-    wait_for("world opal container", "systemctl is-active container@world-opal.service", 120)
+    wait_for("tenant vpn dhcp dns", "nixos-container run tenant-client-vpn -- sh -c 'resolvectl dns 2>/dev/null | grep -q " + VPN_GW4 + "'", 120)
     for vpn, fabric_ip, overlay_if in [("onyx", "10.1.0.20", "overlay-onyx"), ("opal", "10.1.0.22", "overlay-opal")]:
         wait_for("core-vpn-" + vpn + " fabric address", "nixos-container run core-vpn-" + vpn + " -- sh -c 'ip -br a show upst-sele | grep -q " + fabric_ip + "'", 150)
         wait_for("core-vpn-" + vpn + " overlay", "nixos-container run core-vpn-" + vpn + " -- sh -c 'ip link show " + overlay_if + " | grep -q LOWER_UP'", 150)
@@ -145,6 +167,8 @@ pkgs.testers.nixosTest {
       expect=(CLIENTS_GW4, PUBLIC4), limit=25)
     if len([line for line in trace4.splitlines() if line.strip() and line.strip()[0].isdigit()]) < 4:
         raise RuntimeError("SAT FAIL wired traceroute did not cross multiple hops")
+    check_nxdomain("wired dns nxdomain", "nixos-container run tenant-client -- timeout 8 dig +time=3 +tries=1 @" + CLIENTS_GW4 + " nonexistent.sat.invalid A")
+    check_denied("wired denied destination", "nixos-container run tenant-client -- timeout 6 ping -c1 -W1 10.2.10.1", limit=12)
     # Ordinary tenants have no modeled IPv6 WAN uplink in the cobalt intent.
     # Their modeled IPv6 egress is proven from the VPN tenant/Wi-Fi below.
     check("wired ordinary has no modeled ipv6 default", "nixos-container run tenant-client -- sh -c '! ip -6 route show default | grep -q default'")
@@ -173,6 +197,7 @@ pkgs.testers.nixosTest {
     for label, trace in [("vpn4", trace_vpn4), ("vpn6", trace_vpn6)]:
         if len([line for line in trace.splitlines() if line.strip() and line.strip()[0].isdigit()]) < 4:
             raise RuntimeError("SAT FAIL " + label + " traceroute did not cross multiple hops")
+    check_nxdomain("vpn dns nxdomain", "nixos-container run tenant-client-vpn -- timeout 8 dig +time=3 +tries=1 @" + VPN_GW4 + " nonexistent.sat.invalid A")
 
     # --- Wi-Fi AP + client, ordinary clients SSID ---
     wait_for("ap wlp1s0 config", "test -s /run/ap/wlp1s0.conf", 150)
@@ -203,8 +228,9 @@ pkgs.testers.nixosTest {
     wait_for("wifi clients lease", "test -s /run/wifi-lease", 60)
     lease = machine.succeed("cat /run/wifi-lease")
     print("WIFI_LEASE " + lease)
-    if "10.2.30." not in lease or CLIENTS_GW4 not in lease:
-        raise RuntimeError("SAT FAIL wifi lease did not come from rendered clients gateway")
+    lease_parts = lease.strip().split(":")
+    if len(lease_parts) != 4 or lease_parts[0] != "LEASE" or not lease_parts[1].startswith("10.2.30.") or lease_parts[2] != CLIENTS_GW4 or lease_parts[3] != CLIENTS_GW4:
+        raise RuntimeError("SAT FAIL wifi lease did not come from rendered clients gateway/DNS: " + lease)
     check("wifi ping4", "ip netns exec wclient timeout 8 ping -c2 -W2 " + PUBLIC4,
       expect=("0% packet loss", "2 received"))
     check("wifi dns4", "ip netns exec wclient sh -c 'cp /run/wifi-resolv.conf /etc/resolv.conf; timeout 10 dig +time=4 +tries=1 @" + CLIENTS_GW4 + " ifconfig.me A'",
@@ -243,8 +269,9 @@ pkgs.testers.nixosTest {
     wait_for("wifi vpn lease", "test -s /run/wifi-vpn-lease", 60)
     vpn_lease = machine.succeed("cat /run/wifi-vpn-lease")
     print("WIFI_VPN_LEASE " + vpn_lease)
-    if "10.2.31." not in vpn_lease or VPN_GW4 not in vpn_lease:
-        raise RuntimeError("SAT FAIL wifi vpn lease did not come from rendered vpn gateway")
+    lease_parts = vpn_lease.strip().split(":")
+    if len(lease_parts) != 4 or lease_parts[0] != "LEASE" or not lease_parts[1].startswith("10.2.31.") or lease_parts[2] != VPN_GW4 or lease_parts[3] != VPN_GW4:
+        raise RuntimeError("SAT FAIL wifi vpn lease did not come from rendered vpn gateway/DNS: " + vpn_lease)
     check("wifi vpn ping4", "ip netns exec wclient timeout 8 ping -c2 -W2 " + PUBLIC4,
       expect=("0% packet loss", "2 received"))
     check("wifi vpn ping6", "ip netns exec wclient timeout 8 ping -6 -c2 -W2 " + PUBLIC6,
