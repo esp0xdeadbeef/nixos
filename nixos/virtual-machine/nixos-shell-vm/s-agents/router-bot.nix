@@ -601,4 +601,37 @@ in
     };
   };
 
+  # Test-model KISS review/cleanup. Dispatches a Pi agent when the testing
+  # intent/inventory files are not yet marked clean for their current hash.
+  systemd.services.router-site-model-review = {
+    description = "Dispatch testing site-model KISS cleanup agent";
+    after = [ "network-online.target" "router-tmux-server.service" ];
+    wants = [ "network-online.target" "router-tmux-server.service" ];
+    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/home/deadbeef/router-bot";
+      Environment = [
+        "HOME=/home/deadbeef"
+        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+      ];
+      StandardInput = "null";
+      KillMode = "process";
+      TimeoutStartSec = "300";
+      Nice = 10;
+      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-site-model-review-dispatch.sh";
+    };
+  };
+
+  systemd.timers.router-site-model-review = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "*-*-* 07:00:00";
+      Persistent = true;
+      RandomizedDelaySec = "10m";
+    };
+  };
+
 }
