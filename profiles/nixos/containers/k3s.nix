@@ -45,10 +45,14 @@ let
     if ! ${pkgs.util-linux}/bin/mountpoint -q /etc/rancher; then
       ${pkgs.util-linux}/bin/mount --bind ${rancherEtcStateDir} /etc/rancher
     fi
-    ${lib.optionalString (cfg.registryMirrors != { }) ''
+    if [ -n ${lib.escapeShellArg registryMirrorsYaml} ]; then
       install -d -m 0755 /etc/rancher/k3s
       printf 'mirrors:\n%s\n' ${lib.escapeShellArg registryMirrorsYaml} > /etc/rancher/k3s/registries.yaml
-    ''}
+    else
+      # /etc/rancher is persisted under /persist-state; remove stale manual
+      # mirror entries when no mirrors are configured.
+      rm -f /etc/rancher/k3s/registries.yaml
+    fi
     ${lib.optionalString (cfg.role == "server") ''
       if [ -r ${config.sops.templates."k3s-encryption-config".path} ]; then
         install -d -m 0700 /var/lib/rancher/k3s/server/cred

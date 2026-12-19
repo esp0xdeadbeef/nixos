@@ -237,6 +237,15 @@ let
   };
 in
 {
+  # Containerd on the k3s nodes mirrors the public registry hostnames to the
+  # in-cluster registry Service by DNS name. K3s's embedded CoreDNS listens on
+  # the fixed cluster DNS service address 10.43.0.10; route only cluster
+  # service domains there so LAN/Internet DNS stays on the DHCP interfaces.
+  services.resolved.settings.Resolve = {
+    DNS = [ "10.43.0.10" ];
+    Domains = [ "~svc.cluster.local" "~cluster.local" ];
+  };
+
   # The admin-app image is built by the physical host into the host Nix store,
   # which is already mounted read-only into this guest (/nix/.ro-store). Keep
   # the guest's writable overlay off tmpfs: runtime target builds still happen
@@ -356,6 +365,25 @@ in
         rm -f "/var/lib/rancher/k3s/server/manifests/$manifest"
       fi
     done
+    # Render containerd mirrors from each environment's SOPS domain list. The
+    # public registry hostnames are secret document values, so they are not
+    # embedded in the Nix store. The mirror endpoint is the registry Service's
+    # DNS name resolved through CoreDNS, independent of its ClusterIP.
+    install -d -m 0755 /etc/rancher/k3s
+    {
+      echo 'mirrors:'
+      for spec in \
+        ${lib.escapeShellArg "admin:${config.sops.secrets.prod_domains.path}"} \
+        ${lib.escapeShellArg "staging-admin:${config.sops.secrets.staging_domains.path}"} \
+        ${lib.escapeShellArg "testing-admin:${config.sops.secrets.testing_domains.path}"}; do
+        namespace="''${spec%%:*}"
+        domain_file="''${spec#*:}"
+        [ -r "$domain_file" ] || continue
+        domain=$(sed -n '/[^[:space:]]/ { s/[[:space:]]//g; p; q; }' "$domain_file")
+        [ -n "$domain" ] || continue
+        printf '  registry.%s:\n    endpoint:\n      - http://autopersist-registry.%s.svc.cluster.local:5000\n' "$domain" "$namespace"
+      done
+    } > /etc/rancher/k3s/registries.yaml
   '';
 
   systemd.services.autopersist-sync = {
