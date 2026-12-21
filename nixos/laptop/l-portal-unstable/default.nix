@@ -253,7 +253,7 @@ in
     #
     # Without this, `nixos-rebuild --target-host deadbeef@100.64.0.14` from a
     # builder fails at the copy step even though the build itself succeeded.
-    trustedBuilderKeys = [ (import (relativeRepo.sourcePath "library/binary-cache-identities.nix")).caches.fleet.publicKey ];
+    trustedBuilderKeys = [ (import (relativeRepo.sourceModule "library/binary-cache-identities.nix")).caches.fleet.publicKey ];
   };
 
   # Limit the daemon to ~2 build cores: at most 2 concurrent single-core jobs

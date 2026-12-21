@@ -43,14 +43,25 @@ let
       cfg.sopsFile
     else
       defaultSopsFile;
-  sopsFileExists =
-    sopsFilePath != null && builtins.pathExists (toString sopsFilePath);
-  # Human-readable form for assertion messages.
+  # `sopsFilePath` is a derivation input (usually a `relativeRepo.sourcePath`
+  # fileset snapshot), not a path that can be read during evaluation under
+  # pure eval. Read the key names through the real flake source path instead;
+  # repository SOPS files are flat under `secrets/`.
   sopsFileRel =
     if sopsFilePath == null then
+      null
+    else
+      "secrets/${builtins.baseNameOf (builtins.unsafeDiscardStringContext (toString sopsFilePath))}";
+  sopsFileEvalPath =
+    if sopsFileRel == null then null else relativeRepo.sourceModule sopsFileRel;
+  sopsFileExists =
+    sopsFileEvalPath != null && builtins.pathExists sopsFileEvalPath;
+  # Human-readable form for assertion messages.
+  sopsFileLabel =
+    if sopsFileRel == null then
       "no SOPS file"
     else
-      "secrets/${builtins.baseNameOf (toString sopsFilePath)}";
+      sopsFileRel;
   networkManagerEnabled = config.networking.networkmanager.enable;
   networkdEnabled = config.systemd.network.enable;
 
@@ -65,7 +76,7 @@ let
     if sopsFileExists then
       lib.filter (key: key != null)
         (
-          map keyFromLine (lib.splitString "\n" (builtins.readFile sopsFilePath))
+          map keyFromLine (lib.splitString "\n" (builtins.readFile sopsFileEvalPath))
         )
     else
       [ ];
@@ -203,11 +214,11 @@ in
         }
         {
           assertion = !cfg.enable || !hasWifiProfiles || !cfg.clonedMac.enable || hasWifiMacSecret;
-          message = "Private Wi-Fi profile secrets in ${sopsFileRel} require wifi-mac because local.network.private.clonedMac.enable is true.";
+          message = "Private Wi-Fi profile secrets in ${sopsFileLabel} require wifi-mac because local.network.private.clonedMac.enable is true.";
         }
         {
           assertion = !cfg.enable || !hasWifiMacSecret || cfg.clonedMac.enable;
-          message = "wifi-mac exists in ${sopsFileRel}, but local.network.private.clonedMac.enable is false. Refusing to clone Wi-Fi MAC on this host.";
+          message = "wifi-mac exists in ${sopsFileLabel}, but local.network.private.clonedMac.enable is false. Refusing to clone Wi-Fi MAC on this host.";
         }
       ];
     }
