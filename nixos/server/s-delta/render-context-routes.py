@@ -70,14 +70,15 @@ def main(argv: list[str]) -> int:
         if not PORT_RE.fullmatch(http_port) or not (1 <= int(http_port) <= 65535):
             raise SystemExit(f"invalid context edge HTTP port for {domain}")
         escaped = re.escape(domain)
+        hex32 = "[0-9a-fA-F]" * 32
         stream.append(
-            f"  ~*^[a-z0-9-]+\\.[0-9a-f]{{32}}\\.{escaped}$ 127.0.0.1:{int(tls_port)};"
+            f"  ~^[A-Za-z0-9-]+\\.{hex32}\\.{escaped}$ 127.0.0.1:{int(tls_port)};"
         )
         http.extend([
             "server {",
             "  listen 80;",
             "  listen [::]:80;",
-            f"  server_name ~*^[a-z0-9-]+\\.[0-9a-f]{{32}}\\.{escaped}$;",
+            f"  server_name ~^[A-Za-z0-9-]+\\.{hex32}\\.{escaped}$;",
             "  location / {",
             f"    proxy_pass http://127.0.0.1:{int(http_port)};",
             "    proxy_http_version 1.1;",

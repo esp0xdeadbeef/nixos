@@ -8,6 +8,7 @@ in
     sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
 
   sops.age.sshKeyPaths = [
+    "/persist/etc/ssh/ssh_host_ed25519_key"
     "/persist/root/.ssh/id_ed25519"
   ];
 
