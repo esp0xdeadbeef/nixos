@@ -39,7 +39,9 @@ learn:
 # Where the work is tracked
 
 - `AGENTS.md` -- the conventions that apply to changes here (formatter, commit
-  format, protected paths, the network-layer rules).
+  format, protected paths, the FS-only network-layer rules).
+- `~/github/network-codex-agent/GAMP/FS/README.md` -- canonical platform FS
+  contract; `~/github/network-site-esp/GAMP/FS/README.md` -- site FS contract.
 - `improvement.md` -- the open work: structural cleanups, the memory-reclaim
   policy, build/cache design, and the items explicitly deferred or blocked.
 

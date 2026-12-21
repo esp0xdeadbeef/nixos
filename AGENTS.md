@@ -13,8 +13,8 @@ doing it right takes longer, take that time. In particular:
 
 - Fix the root cause; do not layer a workaround over a broken mechanism.
 - Do not leave a legacy/dual mechanism behind "for back-compat" when the
-  design is being replaced — migrate it fully, including its GAMP contracts
-  and tests.
+  design is being replaced — migrate it fully, including its FS contract
+  items and tests.
 - Leave the repo in a clean state: no stale branches, no reformatting noise
   mixed into a semantic change, no half-finished migrations.
 - A complete fix that lands later is better than a shortcut that ships today
@@ -25,17 +25,12 @@ doing it right takes longer, take that time. In particular:
 The FS contract is the contract. "It renders / it works" is not evidence
 you placed a behavior in the right layer.
 
-- There is no single GAMP repo. The canonical spec chain lives in
-  `~/github/network-codex-agent/GAMP/`, which owns the URS → FS → HDS → SDS →
-  SMS chain; before touching any network code or network config, READ
-  `~/github/network-codex-agent/GAMP/URS/README.md` and
-  `~/github/network-codex-agent/GAMP/FS/README.md` — the files themselves,
-  not a summary. Per-component GAMP trees also exist in
-  `~/github/network-site-esp/GAMP/` and `~/github/nixos-shell-vm-manager/GAMP/`.
-  The layer repos (`network-compiler`, `network-forwarding-model`,
-  `network-control-plane-model`, `network-realization-model`,
-  `network-renderer-*`) carry no GAMP tree of their own and trace their
-  requirements back to `network-codex-agent`.
+- The single canonical specification is `~/github/network-codex-agent/GAMP/FS/README.md`;
+  site behavior is in `~/github/network-site-esp/GAMP/FS/README.md`. Before
+  touching any network code or network config, read the applicable URS and FS
+  README files themselves, not a summary. Cite stable `FS-NNN` IDs and
+  owning-layer facts only. Legacy multi-layer spec documents, trace-chain IDs
+  and generated status tables are retired and must not be reintroduced.
 - State in your plan which spec sentence assigns the behavior to the layer
   you are about to edit (compiler / forwarding-model / control-plane-model /
   realization-model / renderer).
