@@ -322,8 +322,13 @@ in
   # No root keys and no PermitRootLogin override: root SSH stays disabled
   # (password-login profile) by design -- deadbeef is in wheel with NOPASSWD
   # sudo below, so root access is unnecessary.
-  users.users.deadbeef.openssh.authorizedKeys.keys = [
-    (keyFor "admin")
+  # Only the operator laptops (l-esp, l-portal) may log in to s-nodus.
+  # s-agents, s-sigma and s-tau must not be able to add themselves for SATs;
+  # the operator is present for SAT runs. Keep this list explicit so a shared
+  # profile cannot silently re-grant another host.
+  users.users.deadbeef.openssh.authorizedKeys.keys = lib.mkForce [
+    (keyFor "l-portal")
+    (keyFor "l-esp")
   ];
 
   # deadbeef in wheel so the sudo-nopasswd profile (NOPASSWD for group wheel)
