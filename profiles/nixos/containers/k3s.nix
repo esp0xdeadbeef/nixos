@@ -321,8 +321,8 @@ in
     # the tmpfiles directories without a second fragile nested mount unit.
     systemd.services.k3s = {
       unitConfig.RequiresMountsFor = lib.concatStringsSep " " (lib.unique [ "/persist" cfg.stateRoot ]);
-      after = [ "nebula-mesh.service" ];
-      wants = [ "nebula-mesh.service" ];
+      after = [ "nebula-cluster.service" ];
+      wants = [ "nebula-cluster.service" ];
       preStart = prepareK3sState;
     };
 
@@ -356,7 +356,7 @@ in
         install -d -m 0700 "$dir"
         tmp="$dir/.etcd-snapshot.tmp"
         ok=0
-        for ep in https://100.64.0.20:2379 https://100.64.0.21:2379 https://100.64.0.22:2379; do
+        for ep in https://100.66.0.20:2379 https://100.66.0.21:2379 https://100.66.0.22:2379; do
           rm -f "$tmp"
           if etcdctl --endpoints="$ep" --cacert=${config.sops.secrets.etcd_ca_crt.path} --cert=${config.sops.secrets."etcd_${safeHostName}_crt".path} --key=${config.sops.secrets."etcd_${safeHostName}_key".path} snapshot save "$tmp"; then
             ok=1
@@ -426,7 +426,7 @@ in
           # surviving k3s server down with it.
           "--datastore-endpoint=${lib.concatStringsSep "," (lib.unique [
             "https://${lib.head cfg.tlsSans}:2379"
-            "https://100.64.0.20:2379"
+            "https://100.66.0.20:2379"
           ])}"
           "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
           "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"

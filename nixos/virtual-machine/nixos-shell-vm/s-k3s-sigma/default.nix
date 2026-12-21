@@ -31,11 +31,10 @@ in
   # The mesh identity comes from this host's own SOPS document; without these
   # declarations nebula has no certificate and therefore no route to the server.
   sops.secrets = lib.genAttrs [
-    "nebula-ca-crt"
-    "nebula-host-crt"
-    "nebula-host-key"
-    "nebula-lighthouse-public-ip"
-    "nebula-cobalt-lighthouse-public-ip"
+    "nebula-cluster-ca-crt"
+    "nebula-cluster-host-crt"
+    "nebula-cluster-host-key"
+    "nebula-cluster-lighthouse-endpoint"
   ]
     (_: {
       sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma.yaml";
@@ -58,7 +57,7 @@ in
   local.k3s = {
     enable = true;
     role = "server";
-    tlsSans = [ "100.64.0.22" ];
+    tlsSans = [ "100.66.0.22" ];
     # tokenFile comes from the k3s profile, which reads the shared cluster token
     # (secrets/k3s-cluster.yaml).
   };
@@ -79,6 +78,6 @@ in
     # The agent reaches the control plane over the mesh, so the mesh profile has
     # to be imported here as well -- without it there is no nebula unit, no mesh
     # address and k3s can never connect.
-    profiles.nixos.network.nebula-mesh
+    profiles.nixos.network.nebula-cluster
   ];
 }

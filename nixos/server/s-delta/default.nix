@@ -22,7 +22,7 @@ in
   # servers and two /var/vmail trees are how mail gets corrupted. See README.md.
   imports = [
     inputs.disko.nixosModules.disko
-    profiles.nixos.network.nebula-mesh
+    profiles.nixos.network.nebula-cluster
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
@@ -51,11 +51,10 @@ in
   # host's own SOPS document: a cert is per-host, and sharing s-gamma's would
   # put two machines on one nebula address.
   sops.secrets = lib.genAttrs [
-    "nebula-ca-crt"
-    "nebula-host-crt"
-    "nebula-host-key"
-    "nebula-lighthouse-public-ip"
-    "nebula-cobalt-lighthouse-public-ip"
+    "nebula-cluster-ca-crt"
+    "nebula-cluster-host-crt"
+    "nebula-cluster-host-key"
+    "nebula-cluster-lighthouse-endpoint"
   ]
     (_: {
       sopsFile = nebulaSopsFile;
@@ -72,6 +71,7 @@ in
   };
 
   local.ingress.enable = true;
+  local.network.nebula-cluster.isLighthouse = true;
 
   # Third etcd voter, on its own always-on failure domain, plus a tainted
   # ingress-only k3s agent: no ordinary workloads run on this 1 GB VPS, only
@@ -79,7 +79,7 @@ in
   local.etcd = {
     enable = true;
     name = "s-delta";
-    ip = "100.64.0.20";
+    ip = "100.66.0.20";
     dataDir = "/var/lib/etcd";
   };
 
@@ -88,8 +88,8 @@ in
     role = "agent";
     # The agent discovers the remaining API servers from whichever one it
     # joins; sigma is the always-preferred control-plane endpoint.
-    serverAddr = "https://100.64.0.22:6443";
-    tlsSans = [ "100.64.0.20" ];
+    serverAddr = "https://100.66.0.22:6443";
+    tlsSans = [ "100.66.0.20" ];
     stateRoot = "/persist";
     tokenFile = config.sops.secrets."s-delta-k3s-token".path;
   };

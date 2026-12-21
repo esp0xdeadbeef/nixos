@@ -106,7 +106,7 @@ let
       )
       envSecretSpecs
   );
-  meshIp = if config.networking.hostName == "s-k3s-sigma" then "100.64.0.22" else "100.64.0.21";
+  meshIp = if config.networking.hostName == "s-k3s-sigma" then "100.66.0.22" else "100.66.0.21";
 
   waitForReadableFiles = label: paths: ''
     for path in ${lib.concatMapStringsSep " " lib.escapeShellArg paths}; do
@@ -206,7 +206,7 @@ let
               export AUTOPERSIST_STATE_DIR="$state_root/$env"
               export AUTOPERSIST_ENVIRONMENTS="$env"
               export AUTOPERSIST_PROVISIONER_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_provisioner_token.path}
-              export AUTOPERSIST_PROVISIONER_URLS="http://100.64.0.21:8790 http://100.64.0.22:8790"
+              export AUTOPERSIST_PROVISIONER_URLS="http://100.66.0.21:8790 http://100.66.0.22:8790"
               export AUTOPERSIST_REGISTRY_SERVICE_USER="service"
               export AUTOPERSIST_REGISTRY_SERVICE_PASSWORD_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_registry_service_password.path}
               export AUTOPERSIST_REGISTRY_SERVICE_HTPASSWD_FILE=${lib.escapeShellArg config.sops.secrets.autopersist_registry_service_htpasswd.path}

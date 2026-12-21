@@ -486,7 +486,7 @@ in
       services.postfix.settings.main.smtpd_milters = lib.mkForce "";
       services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";
       services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
-      services.postfix.settings.main.relayhost = lib.mkForce [ "[100.64.0.20]:2525" ];
+      services.postfix.settings.main.relayhost = lib.mkForce [ "[100.66.0.20]:2525" ];
       services.postfix.settings.main.inet_protocols = lib.mkForce "ipv4";
       services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "none";
 

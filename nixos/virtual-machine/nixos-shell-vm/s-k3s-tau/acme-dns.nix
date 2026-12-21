@@ -31,7 +31,7 @@
         $TTL 60
         @  IN SOA ns.acme.test. hostmaster.acme.test. (2026121101 60 60 60 60)
         @  IN NS  ns.acme.test.
-        ns IN A   100.64.0.21
+        ns IN A   100.66.0.21
         _acme-challenge.demo IN TXT "cluster-served-token"
       '';
     }

@@ -1,9 +1,9 @@
 # k3s cluster: state, storage, and high availability
 
 The cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
-`100.64.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.64.0.22`), with an
+`100.66.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.66.0.22`), with an
 external three-member etcd datastore. The third etcd member runs on `s-delta`
-(`100.64.0.20`), which also joins as a tainted, ingress-only k3s agent
+(`100.66.0.20`), which also joins as a tainted, ingress-only k3s agent
 (`ingress-node=true`, taint `ingress=true:NoSchedule`). No regular workloads
 schedule there; it only runs the `traefik-ingress` DaemonSet for the public
 edge. Any one etcd member can be lost while the other two retain quorum.
@@ -17,8 +17,8 @@ edge. Any one etcd member can be lost while the other two retain quorum.
   (`/persist-state/etcd`) live on each VM's local `/persist-state` disk
   (`state.qcow2` on the host, `/dev/vdb` in the guest) because overlayfs
   cannot run on the virtiofs share and etcd needs a local block filesystem.
-- The etcd members are `https://100.64.0.20:2379` (`s-delta`),
-  `https://100.64.0.21:2379` (`s-k3s-tau`) and `https://100.64.0.22:2379`
+- The etcd members are `https://100.66.0.20:2379` (`s-delta`),
+  `https://100.66.0.21:2379` (`s-k3s-tau`) and `https://100.66.0.22:2379`
   (`s-k3s-sigma`), using the mutual-TLS certificates from
   `secrets/etcd-cluster.yaml`. Each k3s server's datastore client list contains
   only its own local member plus `s-delta`; the other k3s VM is deliberately
@@ -156,7 +156,7 @@ sudo kubectl get nodes -o wide
 sudo kubectl get storageclass
 sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
 sudo systemctl list-timers | grep k3s-etcd-snapshot
-sudo etcdctl --endpoints=https://100.64.0.20:2379 \
+sudo etcdctl --endpoints=https://100.66.0.20:2379 \
   --cacert=/run/secrets/etcd_ca_crt \
   --cert=/run/secrets/etcd_s_k3s_tau_crt \
   --key=/run/secrets/etcd_s_k3s_tau_key \

@@ -96,8 +96,8 @@ cannot be demonstrated on the profile-based stack.
 
 ### Ingress: current failing hop
 
-klipper-lb now advertises the mesh address (`traefik LoadBalancer ... 100.64.0.21`),
-and on the node itself `curl -H 'Host: …' http://100.64.0.21/` returns 200. From
+klipper-lb now advertises the mesh address (`traefik LoadBalancer ... 100.66.0.21`),
+and on the node itself `curl -H 'Host: …' http://100.66.0.21/` returns 200. From
 the edge the same request is 504, i.e. the DNAT'd connection is accepted and the
 response never comes back across the mesh. The forward filter was disabled in the
 k3s profile (`filterForward = mkForce false`) but the guest is still building the

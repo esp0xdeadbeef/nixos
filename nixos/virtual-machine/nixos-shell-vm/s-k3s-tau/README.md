@@ -1,14 +1,14 @@
 # s-k3s-tau — k3s control-plane node (guest of s-tau)
 
-Mesh address `100.64.0.21`. Together with `s-k3s-sigma` (`100.64.0.22`) and the
-third etcd member on `s-delta` (`100.64.0.20`) this guest forms the
+Mesh address `100.66.0.21`. Together with `s-k3s-sigma` (`100.66.0.22`) and the
+third etcd member on `s-delta` (`100.66.0.20`) this guest forms the
 three-member control plane. Both k3s guests are `server` nodes using the
 external etcd datastore; either VM can be lost while the remaining two etcd
 voters keep quorum. Traefik runs as a DaemonSet on both VMs, while a separate
 ingress-only `traefik-ingress` DaemonSet runs on the tainted `s-delta` k3s agent;
 `s-delta`'s nginx edge terminates public TLS/ACME and proxies only to that local
 ingress at `127.0.0.1:8080`. The k3s API is dialled over the mesh only, at
-`https://100.64.0.21:6443` and `https://100.64.0.22:6443`.
+`https://100.66.0.21:6443` and `https://100.66.0.22:6443`.
 
 ## Two files must exist on the host before the first boot
 
@@ -26,7 +26,7 @@ nix run nixpkgs#ssh-to-age -- -i ~/.config/s-k3s-tau/ssh_host_ed25519_key.pub   
 #    and without it activation fails with
 #    "cannot read keyfile '/persist/root/.config/sops/age/keys.txt'"
 #    (the guest then comes up with no /run/secrets, so nebula-mesh restarts
-#    forever and 100.64.0.21 never appears -- which looks like a k3s fault and
+#    forever and 100.66.0.21 never appears -- which looks like a k3s fault and
 #    is not one).
 nix run nixpkgs#ssh-to-age -- -private-key -i ~/.config/s-k3s-tau/ssh_host_ed25519_key \
   > identity.txt
@@ -39,7 +39,7 @@ shred -u identity.txt
 
 ```bash
 # from any mesh host
-timeout 5 curl -k https://100.64.0.21:6443/version     # 401 Unauthorized == alive
+timeout 5 curl -k https://100.66.0.21:6443/version     # 401 Unauthorized == alive
 vm-list | grep s-k3s-tau
 sudo vm-exec s-k3s-tau sh -c 'ip -br a | grep 100.64; systemctl is-active k3s'
 ```
@@ -234,7 +234,7 @@ The Authentik Ingress carries `traefik.ingress.kubernetes.io/router.priority:
 ### Sandbox provider provisioning and PackML lifecycle
 
 The host-side `autopersist-provisioner.service` (defined in `autopersist.nix`,
-listening on the Nebula mesh at `100.64.0.21/22:8790`) provisions client
+listening on the Nebula mesh at `100.66.0.21/22:8790`) provisions client
 sandboxes with the selected hosting-provider credential. It uses the
 package paths `pkgs.python3`, `pkgs.openssh`, `pkgs.nixos-anywhere`,
 `pkgs.nixos-rebuild`, `pkgs.nix`, `pkgs.hcloud`, `pkgs.systemd`, and
@@ -337,7 +337,7 @@ curl -sS  https://admin.<domain>/healthz   # 200 ok
 sudo kubectl get nodes,storageclass
 sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
 sudo systemctl list-timers | grep k3s-etcd-snapshot
-sudo ETCDCTL_API=3 etcdctl --endpoints=https://100.64.0.20:2379 \
+sudo ETCDCTL_API=3 etcdctl --endpoints=https://100.66.0.20:2379 \
   --cacert=/run/secrets/etcd_ca_crt \
   --cert=/run/secrets/etcd_s_k3s_tau_crt \
   --key=/run/secrets/etcd_s_k3s_tau_key endpoint health

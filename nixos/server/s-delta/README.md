@@ -47,14 +47,14 @@ the guest's console:
 
 ### 1. Sign the host certificate
 
-`100.64.0.20` is the next free address (`.10`-`.19` and `.30`-`.35` are taken;
+`100.66.0.20` is the next free address (`.10`-`.19` and `.30`-`.35` are taken;
 the guest's `ALLOCATIONS.md` is the register, and it is stale -- `.15`-`.18` are
 in use but unlisted, so verify before picking a new one).
 
 ```bash
 ssh 100.64.0.16 'cd /persist/vm-persists/s-nebula/etc/nebula && \
   sudo nebula-cert sign -ca-crt ca.crt -ca-key ca.key \
-    -name s-delta -ip 100.64.0.20/24 \
+    -name s-delta -ip 100.66.0.20/24 \
     -out-crt s-delta.crt -out-key s-delta.key && \
   sudo chmod 600 s-delta.key && \
   sudo nebula-cert print -path s-delta.crt -json'

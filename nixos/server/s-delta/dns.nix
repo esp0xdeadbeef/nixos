@@ -150,7 +150,7 @@ let
         # cluster/Nebula network; localhost is used by operator checks.  Only
         # cluster-internal sources may send dynamic updates.
         echo "  - id: local-update"
-        echo "    address: [ 127.0.0.1, ::1, 10.42.0.0/16, 100.64.0.0/16 ]"
+        echo "    address: [ 127.0.0.1, ::1, 10.42.0.0/16, 100.64.0.0/16, 100.66.0.0/16 ]"
         echo "    action: update"
         echo "zone:"
         i=0

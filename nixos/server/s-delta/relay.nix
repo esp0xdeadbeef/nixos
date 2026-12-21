@@ -23,7 +23,7 @@
         # and write it after the generated main.cf, so it survives rebuilds.
         myhostname = "localhost.invalid";
         mydestination = "";
-        mynetworks = [ "100.64.0.0/16" "127.0.0.0/8" ];
+        mynetworks = [ "100.64.0.0/16" "100.66.0.0/16" "127.0.0.0/8" ];
         inet_interfaces = "all";
         smtpd_relay_restrictions = [ "permit_mynetworks" "reject_unauth_destination" ];
         smtpd_helo_required = true;

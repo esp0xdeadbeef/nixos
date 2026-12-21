@@ -30,7 +30,7 @@
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     inputs.sops-nix.nixosModules.sops
-    profiles.nixos.network.nebula-mesh
+    profiles.nixos.network.nebula-cluster
     profiles.nixos.containers.k3s
     ./web.nix
     ./autopersist.nix
@@ -41,11 +41,10 @@
   ];
 
   sops.secrets = lib.genAttrs [
-    "nebula-ca-crt"
-    "nebula-host-crt"
-    "nebula-host-key"
-    "nebula-lighthouse-public-ip"
-    "nebula-cobalt-lighthouse-public-ip"
+    "nebula-cluster-ca-crt"
+    "nebula-cluster-host-crt"
+    "nebula-cluster-host-key"
+    "nebula-cluster-lighthouse-endpoint"
   ]
     (_: {
       sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
@@ -70,6 +69,6 @@
     role = "server";
     ingress.enable = true;
     # The API is dialled over the mesh; this is the address agents join with.
-    tlsSans = [ "100.64.0.21" ];
+    tlsSans = [ "100.66.0.21" ];
   };
 }

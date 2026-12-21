@@ -75,9 +75,9 @@ in
       listenPeerUrls = [ "https://${cfg.ip}:2380" ];
       initialAdvertisePeerUrls = [ "https://${cfg.ip}:2380" ];
       initialCluster = [
-        "s-delta=https://100.64.0.20:2380"
-        "s-k3s-tau=https://100.64.0.21:2380"
-        "s-k3s-sigma=https://100.64.0.22:2380"
+        "s-delta=https://100.66.0.20:2380"
+        "s-k3s-tau=https://100.66.0.21:2380"
+        "s-k3s-sigma=https://100.66.0.22:2380"
       ];
       initialClusterState = "new";
       initialClusterToken = "autopersist-etcd";
@@ -97,8 +97,8 @@ in
     # Bind only on the nebula address, so the public NIC never exposes etcd.
     # Wait for nebula to bring that address up before etcd binds.
     systemd.services.etcd = {
-      after = [ "nebula-mesh.service" "sops-install-secrets.service" ];
-      wants = [ "nebula-mesh.service" "sops-install-secrets.service" ];
+      after = [ "nebula-cluster.service" "sops-install-secrets.service" ];
+      wants = [ "nebula-cluster.service" "sops-install-secrets.service" ];
       preStart = ''
         install -d -m 0700 -o etcd -g etcd ${lib.escapeShellArg cfg.dataDir}
       '';
