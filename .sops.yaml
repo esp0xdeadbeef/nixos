@@ -311,7 +311,7 @@ creation_rules:
           - *l-esp-deadbeef
           - *l-esp-deadbeef-27bf57e2
 
-  - path_regex: '^(secrets/)*s-bscp\.(env|ya?ml)$'
+  - path_regex: '^(secrets/)*bscp\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
