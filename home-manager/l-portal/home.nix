@@ -50,7 +50,7 @@
   home.username = "deadbeef";
   home.homeDirectory = "/home/deadbeef";
   home.enableNixpkgsReleaseCheck = false;
-  sops.age.keyFile = "/persist/home/deadbeef/.config/sops/age/keys.txt";
+  sops.age.sshKeyPaths = [ "/home/deadbeef/.ssh/id_ed25519" ];
 
   xdg.mimeApps = {
     enable = true;

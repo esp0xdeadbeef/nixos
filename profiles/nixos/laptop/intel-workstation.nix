@@ -21,7 +21,6 @@
     profiles.nixos.nix.flake-inputs
     profiles.nixos.nixpkgs.allow-unfree
     profiles.nixos.nixpkgs.local-overlays
-    profiles.nixos.sops.persist-root-age-key-file
     profiles.nixos.sops.persist-root-ssh
     profiles.nixos.users.deadbeef-sops
     profiles.nixos.workstation.android

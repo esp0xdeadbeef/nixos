@@ -23,7 +23,6 @@ in
     profiles.nixos.home-manager.deadbeef
     profiles.nixos.nix.flake-inputs
     profiles.nixos.nixpkgs.local-overlays
-    profiles.nixos.sops.persist-root-age-key-file
     profiles.nixos.sops.persist-root-ssh
     profiles.nixos.ssh.password-login
     profiles.nixos.users.deadbeef-sops

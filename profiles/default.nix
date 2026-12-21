@@ -97,7 +97,6 @@
       weekly-auto-upgrade = import ./nixos/server/weekly-auto-upgrade.nix;
     };
     sops = {
-      persist-root-age-key-file = import ./nixos/sops/persist-root-age-key-file.nix;
       persist-root-ssh = import ./nixos/sops/persist-root-ssh.nix;
     };
     users = {

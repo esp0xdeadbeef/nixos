@@ -21,13 +21,11 @@
   boot.loader.grub.enable = lib.mkForce false;
   boot.loader.systemd-boot.enable = lib.mkForce false;
 
-  sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
   # Activation-script mode cannot install secrets on an impermanent guest, and
   # the service that does it only exists when this is on.
   sops.useSystemdActivation = true;
-  # There is no ssh host key at the default path on this guest; the age key is
-  # the identity sops-nix should use.
-  sops.age.sshKeyPaths = [ ];
+  # The persistent root SSH key is the standard sops age identity.
+  sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
 
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")

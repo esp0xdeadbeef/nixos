@@ -21,9 +21,9 @@ in
   boot.loader.systemd-boot.enable = lib.mkForce false;
 
   # Same sops wiring as the server guest: without the systemd activation mode no
-  # installer unit is generated and /run/secrets stays empty.
-  sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
-  sops.age.sshKeyPaths = [ ];
+  # installer unit is generated and /run/secrets stays empty.  The persistent
+  # root SSH key is the standard sops age identity.
+  sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
   sops.useSystemdActivation = true;
 
   # An agent needs the cluster's node token; it is a secret, so it comes from

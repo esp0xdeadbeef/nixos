@@ -2,48 +2,74 @@ keys:
   - &l-portal-u age1a5nn59ea7ut9kw2gu20nv067ptd06zr53vdehlus2mrdgnpny4lsu25nrz
   - &l-portal-r age15z0s6nul3tyn96acegegjsh0rjhalwt2un0vxlltk98qan5aratqfumu56
   - &l-portal-root age1u9tye6zc765aphr3fdvryzwjrw7a3nez4dw7tafveynsvycf7qvskpw6ds
+  - &l-portal-root-dc8c31fb age1c6sq0uk8zppd5n3lp2nu2auf5s0mnuaw7drrgzpk4f4a94fnfq0svr7mgq
   - &l-portal-deadbeef age19xpat8fwf97nkrxcgatny48sz0chrhml5j5ksrqvkyqkpnzp6qjssf0zzs
+  - &l-portal-deadbeef-5ce9cd91 age1g6kk24cwf0wwtme0p57zqfqdsmsf6gm6y9vhzrzpxx4y6p007ymqh0sq4h
   - &l-envil-root age1t07vak4hlf47esar8temleglsa2c3lde24q6eu78aaq4a0n0ndqqc0mhp5
+  - &l-envil-root-e4d7460b age17ks5rjvqawz9d3y2dn9ea8696r6wlxjew32enk82sjcpsp4tmarq8tnkge
   - &l-envil-deadbeef age1h5wkymmlvxhhdlmjj55pdrcsffev06c0u9akvgtplfx3rfv4u9hqf0xejt
+  - &l-envil-deadbeef-698d1871 age1ygsre7r2xlyc98m7yuarhs9l2n5yzwjp9l5nzuf2g6f4rqszfumsuvfqsd
   - &l-esp-root age1057zl675g0wv59dvzylsu59a35dnv8sc4m8545avl60u5uvdrfpqhjp256
+  - &l-esp-root-971de738 age1tkfa6mlg6yge7mrpak25p8s55mwwtkpmp6lgq2yk80uznxrzcapsgwfmvq
   - &l-esp-deadbeef age1vfresmphe0ahyn9vdtsqzzz72kt2lyd8nya376yk7yxjpc5p298qya76kz
+  - &l-esp-deadbeef-27bf57e2 age14sxa08adawhj3lzkqyc7hp5e3854yg0ffpc3rtsst4ymplcnrpvsdds6e8
   - &s-sigma-nixos-proxmox-replacement age172vz7pyznaj5sattexdjg43aekx5qv9sjs49axshrlty6ndrdeyskajktk
   - &s-sigma age1lkqlezc852g3svecanwg7ctl2y9ur0qs9pquwjas5dhkhcl9yq5qvr33q2
+  - &s-sigma-c59acfbf age189rhf7kpdwyu9yudwq8n8px6e3ggj5s52yd5jrudsy3m35fnvpts5u9qru
   - &s-tau age1wkzp7dzxr0fk92zrm2c8eqyhu8hvqzxqlmepsm72yxnhw5x9wseqfn26cp
+  - &s-tau-5120de99 age1ctfmg42r6rpm6qlztvsev0kzyya0k0d0dxy0ht2spa69p36r04sq0t9zmt
   - &s-gamma age13v5pme6vzmlclc25zqrmv3gx6qg4lcp5378tp7xrf0vecnlvdcns8semur
+  - &s-gamma-31835aac age1p5xn4x2gcsn7l5ec2espazk7k9hfpptu443zhmwjdjzn0the9yhssrqqtc
   - &s-delta age150j5nqvzzcavzg4446ruz3vcgfl9rgqt3h4mnng0q8drkguhfc5scqrkk2
+  - &s-delta-b2ceebd9 age1pu0j2d0dtkv9yj9f6w27gkmwkuy8fr0qzfzsn2q8zr0vajt9sy8s79je2j
   - &s-k3s-tau age1q0y7uqv9chstw92aeus4euzs5fe7gcpt2nm3378r837kmg97c95qyymkcy
+  - &s-k3s-tau-07a52808 age1jlge5j9rq9qenqgzczj45xcx3q707tcn2g8443fhqye7na4ewcgqzwc2c0
   - &s-k3s-sigma age1cl65cahs73a8ds3cdesjsfnjaxu3yaqxd73q78969p58zmvrggdq6eqd2p
+  - &s-k3s-sigma-95b6ee81 age1k6negdk5dnpsjgs7r98q5cqdduee3f8cl93tl7m02gljp7hedc0qlhhf9m
   - &s-k3s-sigma-key age1pq1e4apvnj8fqr9089y5wgztqdfun6kpk09h4733t5w56seu4stt06p2rj2vsstyurmc32qpe6k55rccvrn5ctqqj025l84g9jz90dfrz7vxn20tdxvyvcqjvy3n93vzzwttgtpfpvq4vr82arfjk7x3lz2qw7a3xwhpp2x9exrej4tjk6n0gepw6548xwrxj7wjp4jsl620s6ywgy2gfzwkysa5uvhcmpsrpcsrrml89zhfq58a879wc8vtk8vw9r4e2zadcuan7f262me0ynds6yydzyumnpfr7a63k4ykt0axm0fgcv9362qd2zhdkj6jj80qxsyce6c547qzjkx85435sj0sxq0hqmjn25a45rz449jjd3qk4v9xytrlvfnpy3kgf06wv4my3wnke9q2679dvqewsze0wnzjxghtf9sqf559q79spkgelhm8vmkzyc65tygpjuyv2lckeevq6ary3e6l3a33gckgyhrtheuw4xx3zjusaacqhc6qtz3vm06jc8xlwh6nd5yg3qc26y2k8mj5pql2quqv7dqcam2zs29cz03znzye9mm4j78j54k3keutj62j7lf5mzfmyeqegy8c5hyhst9fs6t7nx7zfdq4jfnl5c3n9refvr6aycypu5fdk3p4w9kz9agrjvnmxduwjxxa8cn6s0ysm8hjptt0gxjn6zgypnrfy3sd4cezm5wn95hfeua8ue3ncq9y2u2pxr6gvjhn4f4h59cltlyp9v42hxe5jtn2vm593zej4f8dz6ex879593n66mlt0pg4x3ngge2vmv3mwgxxkqd4sa8q5z2g0cee2f7pg8tm7ykfunnr7n2qgdzd8mzdqls2qnn5kwy99xud9gs0s65cfvawgftky34ej3qen5sdtv3zgykx0yt8pupwut3s5qz6cltzjwp64an9amtkk8rsf9qw5gatpnqcvyx8rym0gv8g5d9x4cl25c6nem0sr39has22dyx4qjrxgdwx22axhfel0rn9a0k02e4r3tqe2s0z5rsmcu8282hcqv45z360dayy6vz2rmvkdgy242j5gq2e94hzxgrqp9yxecd2hyc4jj0tgjmp94j3naht280enpeyguuq36au4n34ejg0undq4xhw58rfckrdma5v3tek854h99xj46tcxp28hsufmez2xvsgtn3wrr90xtfnzefr47gcu9950w2agv38jpwgj4x29jr4vx9kgxv5d7rjscuu5vurz5h495a0tphadc5n09qtjqkmzgyr83lcet8kgngdq63yxy5hrj2wgrxvz96mpll22ym7ysyahf5tpjm2kk2tyl3h7yeypzm6suxhr74wywahp3wweuxcv2vsuf9vyu2dysujq3pw9a8fsuu93pyzaf3zg48varuq2svshktgaj3ch45kl7ns6yskf5zp6d4k7jjrv3gw53z78zc4vavmuchy0gr8pkr0w8gr0882mpkl6wy4jtmhayr2lm8vkq0junde0zq5y688m8fpjdfx52cjzcdsd6mk99pnql9v2qqw8pp7u5ls5y68g03yaye5nx6qfavkzta4zfr3z7vpherwz08aq8m75t5s5pzt99jh5uhzhads7724yg2yvzqyj8p5urhv549j3tln93thkw8rkeqx4zveypls5luueuxtpj9s20tzd3uwcuvpqtj5362gtaugc3kn7wexu7n7kg7vkrzczjn85mjvj4d8g3kxpag4v5pjd4z60h5fmw30t9f5cg5dd72853jlzz6eakl2k8nd89akvgckcgqjmwswkc0qes0k4ptc398u2rppev9czn48df5k6yg4u76galj73fumunyq3fnk2wjhythk7nqtk6guwz3q5kqmycrxl75w5awgjh57e52xnhffur23sr64u4tpza6j8wvwlkplh7nmk60y526nuy6
   - &s-nodus age1ckvpq7sghs608vhwhkl7cha77f4fjc9zacy6s58phrtppfyatsfqknj9gs
+  - &s-nodus-eec070a6 age15m0funarzswmyw98ut3yt49pd885rzdkswu6ael08506y3eladjqvj92q6
   - &s-test-vm-impermanence-root age1zwgk9rqgwgpnzqz0fu5sdkc57sk9gkzk0kx7qw7l3zgacrnvh54srdp94w
   - &s-router-vpn-impermanence-root age1yjk7dkn7swdansateksk0extzns5q02xg8h9w4w97vx9mwnphgxsqywsej
   - &s-router-impermanence-root age1agw6jxjk5r0ttfyevk2m0fa73u73yjjl8nyrq880hslku4mtspxqevpysj
+  - &s-router-impermanence-root-b223e1a0 age1phw8475kmhw2tkqrvlehv7yxf8263cmd52uweuphepu7x5g8np4qhvpuj9
   - &s-lxc-router-root age1nnm22xdfv4ptx0vy3exh24djhmdc4cgc0hjghmk5y4l0hggfcswq8j88j9
   - &s-gameserver age16kxdq47yrc0hzapje3tsplrw6eerdxxzwqzj6emg8yyk6r5dzfcs9xelvd
+  - &s-gameserver-5a8093b4 age1225apcsekuu7ej0zlpfxk6ez54sgl4p02qnjl8s3umr4qga24snqev2v90
   - &s-router-edge age1ceu4u9ujawzxctc7kf0f39cwjv7gnv250gnya60muqxa9qxfp5lscvjxj6
+  - &s-router-edge-adec3624 age1lzmdhv69klcfr3vtqnc026s4mm34n3zwrr2jq6uxwsayu2f5d9ysvzda0s
   - &s-router-legacy-edge age10n4xywtw8n3xjf6u5zp67hcc5s7htvpetkq0ndvvtyju88uued3s4r686d
   - &s-infra age1866sg8w2ex2ylc2aec5r7xc9uhvgny6v0x8rcmcm6s06jv2gc3jsdjzfmq
+  - &s-infra-40cc126d age18dstjqhzhgyl9quv67ujsl8c7yt90hsrcl8uza3amjz98jedaejq5ehejg
   - &s-nebula age1seqn6c56kxch7epv6dr3k43tx5eecj4aktlcg0njqg8ef3ewrvpq9vwsmw
+  - &s-nebula-00d92995 age15jchazeza34ytdav5uuwadhnvvhfee52kndgzr6tesnh9cj09vlq95aevz
   - &s-nebula-garnet age1g6faf3ewz6eknzgnpxke0jfu5dfsl73ea837qc5g3pqqsgqfdfmst8uy73
   - &s-test age1n49y8n965sjwt6l8tk2nss5wcsww3qtg0rvqt974sz5npsvmpezs8pllr6
+  - &s-test-4e205472 age10ryf376f4pxwujjdkwvjfhlq9ndwswj8mr9dmzlqjzv5s00ezeuqdpzgxp
   - &s-router-core age16lrtp9fnvamca3g78pzr4jxcq0nzlj5vs4p5n5jerkxylnwh294syst0yh
+  - &s-router-core-f458fcde age1tchllpmykj4w6f534fstqvfeur2yxg4v27ck8xeq0acaleay9e9qk4pzq6
   - &s-router-upstream-selector age1xnwyn6yl7mdtnk6jkg5k22pk33x3zfql9r8suqcamfu5w3x2rqmsste7qv
+  - &s-router-upstream-selector-04be9b31 age1phsl3j5fygvgxfuze05h9znz9tq6advhdjfsny0ukzg7ea3teazsmpnpyg
   - &s-router-legacy-core age15vvnx3wd06juu0fc3ywykzdukf7mft2xswl3pmycvtjtvl5unpcq5tdl9l
   - &s-router-access age1e5jk0alk58pksmvqtvfkhwv8prlyd748m8jn7aq5jp88yjfwl9zqx0yn6l
+  - &s-router-access-eab49e9b age1xcpgcjlptzgqr3dgy3er943d9pq5seyt0lvlw767gjrsxa3ykgpshzv5wq
   - &s-router-test age1ry9jff7wmz6aenhhvna4qk280jtnruhhffzwyd6uwa2dljy0p5wqajh9p9
   - &s-router-nixos age1uzapfs5d9x0vt7qpfq9tyqwg8c9yquc745p8qhxulhew30yshcds4n64km
   # The live s-router-nixos VM's two SOPS identities: the persistent keyFile
   # and the persistent root SSH key. Both are stable across VM reimages.
   - &s-router-nixos-live-hat age15flvqymk7rzq7wfcuy2gkmx2kgy958xwzeekeddvl5stnv2vl5fs6l23w5
   - &s-router-nixos-runtime age1hv6xks8nsj42un0damuxmm2k9j59ypaffuasqudh82ue57z4ksssq7repx
+  - &s-router-nixos-runtime-20c02669 age1qd4tp52dkj8qz07gfutt3fp9s6gwr9q5gru4ev9ahlc66uj824lqpelpah
   - &s-agents-r age1hclj2nd6nakml6jc5l2fmnl7yye9m7at2v7fvfjzktpw9j6f2apqlgnn2l
+  - &s-agents-r-596a8803 age1398q7jwsk44kfrlh5ymqkgkw0ze4gn26dy3y6fgcpdjpc6lwj5hq8zkerp
   - &s-agents-u age1d9eldxdnv8mqr2hh36etd747ncdkqlpa2833pmu8c84vxnvxav7sdvezm2
+  - &s-agents-u-73f990a8 age1s2ptuvutn0l03j8mw77awn6kfvkw4fteltmg0hwquvxwm998t42svfuc3v
   - &l-envil-llm-jail age1my0wzset83fpqn8aac7kd4zcdjjmeapxnqy6r9qg36jhe7t8x43qdf7frg
   - &l-envil-llm-jail-root age1lm7ug2rpxh29qu9h38yecqnsu69g6p2qy2v2eesp4uhc43z0x9qs28cwlw
   - &l-envil-llm-jail-user age1z6k6e4ywawn44u83tmwv9304ufaq4ahteszuadechj34jcp9tusqevrm6d
   - &legacy-shared-router age1xm8ftcjlqsns5a4m74593hur7ltuxh2wqcrsl6ja2vqee664dclsq4yrkv
   - &s-router-clab age1dug0ualmuqd5akne2y7zdmwztdwua35c9zle9j3e2540f2me2p3qpp6m6v
+  - &s-router-clab-85d85fd9 age1sw5r322t57wgndrusz0689r9y8r44vk3u24zwt7jpjvyv303puqqd28klf
   - &hetz-test age1757z4z4t392kxuzfeajuaukh93na90e2p08t06k9ggpw6wa75dsshhqpzw
   # The production router is s-router-neon-prod. It carries the age identity
   # of the retired s-router-prod (its persist and device secrets were copied
@@ -51,8 +77,10 @@ keys:
   - &s-router-neon-prod age18yc5wyyj8mh67r626z0y0n3fpjmh3fq85nd6mk59yedsfs0jea9spfg2zj
   - &s-router-legacy-prod age1d53ydnf0dfzxpkt4lkea23yrhfl30hksqnj8wp2cn2up3as43sjsk4wsvv
   - &s-router-neon age1tyy7562g9jry5ppjmf05m5xw253mnpykcshv87c9ppns5sa5xfmqg5p2fr
+  - &s-router-neon-420a96e6 age1wdlf7w9hfjwjt9xggf7pd9vd24rj50m6yq8wayfkdqflkgscuuxq8rsrds
   - &s-router-cobalt age1fqla0mcf7dp5hytm6mvukjhe8pas636rtn3ts38pj3fv4mxjzyesj9ewms
   - &s-router-cobalt-new age1qgcwdynlj2jv3kh6j68n9lw5glr9un2s9aj8j9grdxqd37rq8epqcuc2nj
+  - &s-router-cobalt-new-d95d8ba4 age10gpwvznrq2ljh6z7jswtuj2unszcuh77ydc09x5e47t3l80agghql0tavt
   - &s-router-cobalt-prod age1qxvlvuctt9ksdka63uw9n8naeyrvcv3x64dxn404vgnh96hh5yhq0jlp5m
   - &s-ap-alfa age18lxdtlsj0xks66wmplzsttp2wy60yrh7hmt06a9z0r385xxfcqjsrhpyhm
   - &s-mail-classifier age1elpsqft4da686ftu0237uv0vsc5zqcjcd2xphust5cmu2yk99epskk5r6c
@@ -63,58 +91,89 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-legacy-prod
   - path_regex: '^(secrets/)*dns-keystore\.(tar\.gz|tgz|bin)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *s-delta
+          - *s-delta-b2ceebd9
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
 
   - path_regex: '^(secrets/)*k3s-cluster(-(prod|staging|testing))?\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - age1pq1e4apvnj8fqr9089y5wgztqdfun6kpk09h4733t5w56seu4stt06p2rj2vsstyurmc32qpe6k55rccvrn5ctqqj025l84g9jz90dfrz7vxn20tdxvyvcqjvy3n93vzzwttgtpfpvq4vr82arfjk7x3lz2qw7a3xwhpp2x9exrej4tjk6n0gepw6548xwrxj7wjp4jsl620s6ywgy2gfzwkysa5uvhcmpsrpcsrrml89zhfq58a879wc8vtk8vw9r4e2zadcuan7f262me0ynds6yydzyumnpfr7a63k4ykt0axm0fgcv9362qd2zhdkj6jj80qxsyce6c547qzjkx85435sj0sxq0hqmjn25a45rz449jjd3qk4v9xytrlvfnpy3kgf06wv4my3wnke9q2679dvqewsze0wnzjxghtf9sqf559q79spkgelhm8vmkzyc65tygpjuyv2lckeevq6ary3e6l3a33gckgyhrtheuw4xx3zjusaacqhc6qtz3vm06jc8xlwh6nd5yg3qc26y2k8mj5pql2quqv7dqcam2zs29cz03znzye9mm4j78j54k3keutj62j7lf5mzfmyeqegy8c5hyhst9fs6t7nx7zfdq4jfnl5c3n9refvr6aycypu5fdk3p4w9kz9agrjvnmxduwjxxa8cn6s0ysm8hjptt0gxjn6zgypnrfy3sd4cezm5wn95hfeua8ue3ncq9y2u2pxr6gvjhn4f4h59cltlyp9v42hxe5jtn2vm593zej4f8dz6ex879593n66mlt0pg4x3ngge2vmv3mwgxxkqd4sa8q5z2g0cee2f7pg8tm7ykfunnr7n2qgdzd8mzdqls2qnn5kwy99xud9gs0s65cfvawgftky34ej3qen5sdtv3zgykx0yt8pupwut3s5qz6cltzjwp64an9amtkk8rsf9qw5gatpnqcvyx8rym0gv8g5d9x4cl25c6nem0sr39has22dyx4qjrxgdwx22axhfel0rn9a0k02e4r3tqe2s0z5rsmcu8282hcqv45z360dayy6vz2rmvkdgy242j5gq2e94hzxgrqp9yxecd2hyc4jj0tgjmp94j3naht280enpeyguuq36au4n34ejg0undq4xhw58rfckrdma5v3tek854h99xj46tcxp28hsufmez2xvsgtn3wrr90xtfnzefr47gcu9950w2agv38jpwgj4x29jr4vx9kgxv5d7rjscuu5vurz5h495a0tphadc5n09qtjqkmzgyr83lcet8kgngdq63yxy5hrj2wgrxvz96mpll22ym7ysyahf5tpjm2kk2tyl3h7yeypzm6suxhr74wywahp3wweuxcv2vsuf9vyu2dysujq3pw9a8fsuu93pyzaf3zg48varuq2svshktgaj3ch45kl7ns6yskf5zp6d4k7jjrv3gw53z78zc4vavmuchy0gr8pkr0w8gr0882mpkl6wy4jtmhayr2lm8vkq0junde0zq5y688m8fpjdfx52cjzcdsd6mk99pnql9v2qqw8pp7u5ls5y68g03yaye5nx6qfavkzta4zfr3z7vpherwz08aq8m75t5s5pzt99jh5uhzhads7724yg2yvzqyj8p5urhv549j3tln93thkw8rkeqx4zveypls5luueuxtpj9s20tzd3uwcuvpqtj5362gtaugc3kn7wexu7n7kg7vkrzczjn85mjvj4d8g3kxpag4v5pjd4z60h5fmw30t9f5cg5dd72853jlzz6eakl2k8nd89akvgckcgqjmwswkc0qes0k4ptc398u2rppev9czn48df5k6yg4u76galj73fumunyq3fnk2wjhythk7nqtk6guwz3q5kqmycrxl75w5awgjh57e52xnhffur23sr64u4tpza6j8wvwlkplh7nmk60y526nuy6
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
 
   - path_regex: '^(secrets/)*k3s-autopersist-providers-testing\.json$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - *s-k3s-sigma-key
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
 
   - path_regex: '^(secrets/)*cluster\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
 
   # The cluster serves the numbered sets for its three domains, so those files
   # are also encrypted to the cluster hosts. The generic rules below stay
@@ -124,15 +183,24 @@ creation_rules:
     key_groups:
       - age:
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *s-gamma
+          - *s-gamma-31835aac
           - *s-mail-classifier
 
   - path_regex: '^(secrets/)*mail-account-00[1-4]\.(env|ya?ml)$'
@@ -140,15 +208,24 @@ creation_rules:
     key_groups:
       - age:
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *s-gamma
+          - *s-gamma-31835aac
           - *s-mail-classifier
 
   - path_regex: '^(secrets/)*mailbox-[A-Za-z0-9_-]+\.(env|ya?ml)$'
@@ -156,12 +233,19 @@ creation_rules:
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *s-gamma
+          - *s-gamma-31835aac
           - *s-mail-classifier
 
   - path_regex: '^(secrets/)*mail-account-[A-Za-z0-9_-]+\.(env|ya?ml)$'
@@ -169,12 +253,19 @@ creation_rules:
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *s-gamma
+          - *s-gamma-31835aac
           - *s-mail-classifier
 
   - path_regex: '^(secrets/)*s-gamma-runtime\.(env|ya?ml)$'
@@ -182,12 +273,19 @@ creation_rules:
     key_groups:
       - age:
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-gamma
+          - *s-gamma-31835aac
 
   # The fleet binary-cache signing key. Its own rule rather than a `general-*`
   # file: only the hosts that BUILD into the fleet cache need it, and widening
@@ -207,8 +305,11 @@ creation_rules:
     key_groups:
       - age:
           - *s-sigma
+          - *s-sigma-c59acfbf
           - *s-tau
+          - *s-tau-5120de99
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
 
   - path_regex: '^(secrets/)*general-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -217,42 +318,54 @@ creation_rules:
           - *l-portal-u
           - *l-portal-r
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-envil-llm-jail-root
           - *l-envil-llm-jail-user
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-test-vm-impermanence-root
           - *s-router-vpn-impermanence-root
           - *s-router-impermanence-root
+          - *s-router-impermanence-root-b223e1a0
           - *legacy-shared-router
           - *s-test
+          - *s-test-4e205472
 
   - path_regex: '^(secrets/)*l-esp-default-deadbeef\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
 
   - path_regex: '^(secrets/)*l-esp-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
 
   - path_regex: '^(secrets/)*l-envil-default-deadbeef\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
 
   - path_regex: '^(secrets/)*l-envil-default.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
 
   - path_regex: '^(secrets/)*s-test-vm-impermanence-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -261,7 +374,9 @@ creation_rules:
           - *l-portal-u
           - *l-portal-r
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-test-vm-impermanence-root
           - *legacy-shared-router
 
@@ -270,7 +385,9 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-sigma-nixos-proxmox-replacement
 
   - path_regex: '^(secrets/)*s-sigma.*\.(env|ya?ml)$'
@@ -278,24 +395,33 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-sigma
+          - *s-sigma-c59acfbf
 
   - path_regex: '^(secrets/)*s-tau.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-tau
+          - *s-tau-5120de99
 
   - path_regex: '^(secrets/)*s-gamma\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-gamma
+          - *s-gamma-31835aac
 
   # s-delta is the public ingress VPS: it needs its nebula identity and, later,
   # the domain list for the certificate -- never mail or site state.
@@ -304,35 +430,49 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-delta
+          - *s-delta-b2ceebd9
 
   - path_regex: '^(secrets/)*s-delta-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-delta
+          - *s-delta-b2ceebd9
 
   - path_regex: '^(secrets/)*etcd-cluster\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *s-delta
+          - *s-delta-b2ceebd9
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
           - age1pq1e4apvnj8fqr9089y5wgztqdfun6kpk09h4733t5w56seu4stt06p2rj2vsstyurmc32qpe6k55rccvrn5ctqqj025l84g9jz90dfrz7vxn20tdxvyvcqjvy3n93vzzwttgtpfpvq4vr82arfjk7x3lz2qw7a3xwhpp2x9exrej4tjk6n0gepw6548xwrxj7wjp4jsl620s6ywgy2gfzwkysa5uvhcmpsrpcsrrml89zhfq58a879wc8vtk8vw9r4e2zadcuan7f262me0ynds6yydzyumnpfr7a63k4ykt0axm0fgcv9362qd2zhdkj6jj80qxsyce6c547qzjkx85435sj0sxq0hqmjn25a45rz449jjd3qk4v9xytrlvfnpy3kgf06wv4my3wnke9q2679dvqewsze0wnzjxghtf9sqf559q79spkgelhm8vmkzyc65tygpjuyv2lckeevq6ary3e6l3a33gckgyhrtheuw4xx3zjusaacqhc6qtz3vm06jc8xlwh6nd5yg3qc26y2k8mj5pql2quqv7dqcam2zs29cz03znzye9mm4j78j54k3keutj62j7lf5mzfmyeqegy8c5hyhst9fs6t7nx7zfdq4jfnl5c3n9refvr6aycypu5fdk3p4w9kz9agrjvnmxduwjxxa8cn6s0ysm8hjptt0gxjn6zgypnrfy3sd4cezm5wn95hfeua8ue3ncq9y2u2pxr6gvjhn4f4h59cltlyp9v42hxe5jtn2vm593zej4f8dz6ex879593n66mlt0pg4x3ngge2vmv3mwgxxkqd4sa8q5z2g0cee2f7pg8tm7ykfunnr7n2qgdzd8mzdqls2qnn5kwy99xud9gs0s65cfvawgftky34ej3qen5sdtv3zgykx0yt8pupwut3s5qz6cltzjwp64an9amtkk8rsf9qw5gatpnqcvyx8rym0gv8g5d9x4cl25c6nem0sr39has22dyx4qjrxgdwx22axhfel0rn9a0k02e4r3tqe2s0z5rsmcu8282hcqv45z360dayy6vz2rmvkdgy242j5gq2e94hzxgrqp9yxecd2hyc4jj0tgjmp94j3naht280enpeyguuq36au4n34ejg0undq4xhw58rfckrdma5v3tek854h99xj46tcxp28hsufmez2xvsgtn3wrr90xtfnzefr47gcu9950w2agv38jpwgj4x29jr4vx9kgxv5d7rjscuu5vurz5h495a0tphadc5n09qtjqkmzgyr83lcet8kgngdq63yxy5hrj2wgrxvz96mpll22ym7ysyahf5tpjm2kk2tyl3h7yeypzm6suxhr74wywahp3wweuxcv2vsuf9vyu2dysujq3pw9a8fsuu93pyzaf3zg48varuq2svshktgaj3ch45kl7ns6yskf5zp6d4k7jjrv3gw53z78zc4vavmuchy0gr8pkr0w8gr0882mpkl6wy4jtmhayr2lm8vkq0junde0zq5y688m8fpjdfx52cjzcdsd6mk99pnql9v2qqw8pp7u5ls5y68g03yaye5nx6qfavkzta4zfr3z7vpherwz08aq8m75t5s5pzt99jh5uhzhads7724yg2yvzqyj8p5urhv549j3tln93thkw8rkeqx4zveypls5luueuxtpj9s20tzd3uwcuvpqtj5362gtaugc3kn7wexu7n7kg7vkrzczjn85mjvj4d8g3kxpag4v5pjd4z60h5fmw30t9f5cg5dd72853jlzz6eakl2k8nd89akvgckcgqjmwswkc0qes0k4ptc398u2rppev9czn48df5k6yg4u76galj73fumunyq3fnk2wjhythk7nqtk6guwz3q5kqmycrxl75w5awgjh57e52xnhffur23sr64u4tpza6j8wvwlkplh7nmk60y526nuy6
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
 
   - path_regex: '^(secrets/)*s-k3s-tau\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
 
   # Mail runtime env shared by the two k3s workload-capable servers. The
   # workload itself is persistent and can be rescheduled to either VM, so both
@@ -343,14 +483,22 @@ creation_rules:
     key_groups:
       - age:
           - *s-k3s-tau
+          - *s-k3s-tau-07a52808
           - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
 
   - path_regex: '^(secrets/)*s-k3s-sigma\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -358,8 +506,11 @@ creation_rules:
       - age:
           - age1pq1e4apvnj8fqr9089y5wgztqdfun6kpk09h4733t5w56seu4stt06p2rj2vsstyurmc32qpe6k55rccvrn5ctqqj025l84g9jz90dfrz7vxn20tdxvyvcqjvy3n93vzzwttgtpfpvq4vr82arfjk7x3lz2qw7a3xwhpp2x9exrej4tjk6n0gepw6548xwrxj7wjp4jsl620s6ywgy2gfzwkysa5uvhcmpsrpcsrrml89zhfq58a879wc8vtk8vw9r4e2zadcuan7f262me0ynds6yydzyumnpfr7a63k4ykt0axm0fgcv9362qd2zhdkj6jj80qxsyce6c547qzjkx85435sj0sxq0hqmjn25a45rz449jjd3qk4v9xytrlvfnpy3kgf06wv4my3wnke9q2679dvqewsze0wnzjxghtf9sqf559q79spkgelhm8vmkzyc65tygpjuyv2lckeevq6ary3e6l3a33gckgyhrtheuw4xx3zjusaacqhc6qtz3vm06jc8xlwh6nd5yg3qc26y2k8mj5pql2quqv7dqcam2zs29cz03znzye9mm4j78j54k3keutj62j7lf5mzfmyeqegy8c5hyhst9fs6t7nx7zfdq4jfnl5c3n9refvr6aycypu5fdk3p4w9kz9agrjvnmxduwjxxa8cn6s0ysm8hjptt0gxjn6zgypnrfy3sd4cezm5wn95hfeua8ue3ncq9y2u2pxr6gvjhn4f4h59cltlyp9v42hxe5jtn2vm593zej4f8dz6ex879593n66mlt0pg4x3ngge2vmv3mwgxxkqd4sa8q5z2g0cee2f7pg8tm7ykfunnr7n2qgdzd8mzdqls2qnn5kwy99xud9gs0s65cfvawgftky34ej3qen5sdtv3zgykx0yt8pupwut3s5qz6cltzjwp64an9amtkk8rsf9qw5gatpnqcvyx8rym0gv8g5d9x4cl25c6nem0sr39has22dyx4qjrxgdwx22axhfel0rn9a0k02e4r3tqe2s0z5rsmcu8282hcqv45z360dayy6vz2rmvkdgy242j5gq2e94hzxgrqp9yxecd2hyc4jj0tgjmp94j3naht280enpeyguuq36au4n34ejg0undq4xhw58rfckrdma5v3tek854h99xj46tcxp28hsufmez2xvsgtn3wrr90xtfnzefr47gcu9950w2agv38jpwgj4x29jr4vx9kgxv5d7rjscuu5vurz5h495a0tphadc5n09qtjqkmzgyr83lcet8kgngdq63yxy5hrj2wgrxvz96mpll22ym7ysyahf5tpjm2kk2tyl3h7yeypzm6suxhr74wywahp3wweuxcv2vsuf9vyu2dysujq3pw9a8fsuu93pyzaf3zg48varuq2svshktgaj3ch45kl7ns6yskf5zp6d4k7jjrv3gw53z78zc4vavmuchy0gr8pkr0w8gr0882mpkl6wy4jtmhayr2lm8vkq0junde0zq5y688m8fpjdfx52cjzcdsd6mk99pnql9v2qqw8pp7u5ls5y68g03yaye5nx6qfavkzta4zfr3z7vpherwz08aq8m75t5s5pzt99jh5uhzhads7724yg2yvzqyj8p5urhv549j3tln93thkw8rkeqx4zveypls5luueuxtpj9s20tzd3uwcuvpqtj5362gtaugc3kn7wexu7n7kg7vkrzczjn85mjvj4d8g3kxpag4v5pjd4z60h5fmw30t9f5cg5dd72853jlzz6eakl2k8nd89akvgckcgqjmwswkc0qes0k4ptc398u2rppev9czn48df5k6yg4u76galj73fumunyq3fnk2wjhythk7nqtk6guwz3q5kqmycrxl75w5awgjh57e52xnhffur23sr64u4tpza6j8wvwlkplh7nmk60y526nuy6
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
 
 
   - path_regex: '^(secrets/)*s-nodus\.(env|ya?ml)$'
@@ -367,8 +518,11 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-nodus
+          - *s-nodus-eec070a6
 
   - path_regex: '^(secrets/)*s-router-vpn-impermanence-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -376,7 +530,9 @@ creation_rules:
       - age:
           - *l-portal-u
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-vpn-impermanence-root
 
   - path_regex: '^(secrets/)*s-router-impermanence-.*\.(env|ya?ml)$'
@@ -385,7 +541,9 @@ creation_rules:
       - age:
           - *l-portal-u
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-vpn-impermanence-root
 
   - path_regex: '^secrets/l-portal-mac\.ya?ml$'
@@ -393,18 +551,25 @@ creation_rules:
     key_groups:
       - age:
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *s-router-cobalt
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
 
   - path_regex: '^(secrets/)*l-portal-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
 
   - path_regex: '^(secrets/)*s-lxc-router.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -412,7 +577,9 @@ creation_rules:
       - age:
           - *l-portal-u
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-lxc-router-root
           - *legacy-shared-router
   - path_regex: '^(secrets/)*s-gameserver.*\.(env|ya?ml)$'
@@ -420,26 +587,38 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-gameserver
+          - *s-gameserver-5a8093b4
   - path_regex: '^(secrets/)*s-routers.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-edge
+          - *s-router-edge-adec3624
           - *s-infra
+          - *s-infra-40cc126d
           - *s-router-core
+          - *s-router-core-f458fcde
           - *s-router-access
+          - *s-router-access-eab49e9b
 
   - path_regex: '^(secrets/)*s-router-edge.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-edge
+          - *s-router-edge-adec3624
           - *s-router-legacy-edge
   - path_regex: '^secrets/vlan2-hostnames-servers\.json\.age$'
     input_type: json
@@ -447,8 +626,11 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-edge
+          - *s-router-edge-adec3624
           - *s-router-legacy-edge
           - *s-router-neon-prod
 
@@ -458,7 +640,9 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-legacy-prod
 
   - path_regex: '^prod-network/current/secrets/runtime\.yaml$'
@@ -466,7 +650,9 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-legacy-prod
 
   - path_regex: '^prod-network/prod/secrets/runtime\.yaml$'
@@ -474,7 +660,9 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon-prod
 
   - path_regex: '^prod-network/prod/secrets/(vlan[23]-reservations|vlan2-reservation-names)\.json\.age$'
@@ -483,7 +671,9 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon-prod
 
   - path_regex: '^prod-network/prod/secrets/devices/[A-Za-z0-9_-]+\.age$'
@@ -492,14 +682,18 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon-prod
   - path_regex: '^prod-network/prod/secrets/devices/[A-Za-z0-9_-]+\.sops\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon-prod
           - *s-router-cobalt-prod
 
@@ -508,8 +702,11 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon
+          - *s-router-neon-420a96e6
 
   - path_regex: '^prod-network/testing/secrets/(vlan[23]-reservations|vlan2-reservation-names)\.json\.age$'
     input_type: binary
@@ -517,23 +714,31 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon
+          - *s-router-neon-420a96e6
 
   - path_regex: '^(secrets/)*s-router-legacy-edge.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-edge
+          - *s-router-edge-adec3624
           - *s-router-legacy-edge
   - path_regex: '^(secrets/)*s-router-legacy-prod.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-legacy-prod
   # Must precede the generic s-router-neon.* rule so the prod-copy files do
   # not get captured by the neon-testing key group.
@@ -542,43 +747,62 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon-prod
           - *s-router-core
+          - *s-router-core-f458fcde
           - *s-router-legacy-core
   - path_regex: '^(secrets/)*s-router-neon.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon
+          - *s-router-neon-420a96e6
   - path_regex: '^(secrets/)*s-router-cobalt-wifi\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
           - *s-router-cobalt-prod
           - *s-ap-alfa
           - *s-nodus
+          - *s-nodus-eec070a6
   - path_regex: '^(secrets/)*s-router-cobalt.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
           # The host decrypts the router's PKI and hands it to the containers
           # (specialisation router-new-test). Without this the host's
@@ -587,37 +811,52 @@ creation_rules:
           # secret down with it -- including cobalt-wan-mac, so the candidate
           # router comes up with no WAN MAC, no networkd and no internet.
           - *s-nodus
+          - *s-nodus-eec070a6
   - path_regex: '^(secrets/)*s-router-cobalt-vpn-.*\.conf$'
     input_type: binary
     output_type: binary
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
   - path_regex: '^(secrets/)*s-router-cobalt-vpn-.*\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
           - *s-nodus
+          - *s-nodus-eec070a6
   - path_regex: '^(secrets/)*s-router-legacy-core.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-core
+          - *s-router-core-f458fcde
           - *s-router-legacy-core
 
   - path_regex: '^secrets/isc_export_lan\.csv\.age$'
@@ -626,8 +865,11 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-edge
+          - *s-router-edge-adec3624
           - *s-router-legacy-edge
 
   - path_regex: '^(secrets/)*s-infra.*\.(env|ya?ml)$'
@@ -635,108 +877,150 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-infra
+          - *s-infra-40cc126d
   - path_regex: '^(secrets/)*s-nebula-garnet\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-nebula-garnet
   - path_regex: '^(secrets/)*s-nebula.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-nebula
+          - *s-nebula-00d92995
   - path_regex: '^(secrets/)*s-router-neon-nebula-garnet\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-neon
+          - *s-router-neon-420a96e6
   - path_regex: '^(secrets/)*s-router-cobalt-nebula-garnet\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
   - path_regex: '^(secrets/)*s-test.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-test
+          - *s-test-4e205472
   - path_regex: '^(secrets/)*s-router-core.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-core
+          - *s-router-core-f458fcde
   - path_regex: '^(secrets/)*s-router-upstream-selector.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-upstream-selector
+          - *s-router-upstream-selector-04be9b31
   - path_regex: '^(secrets/)*s-router-policy-only.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-edge
+          - *s-router-edge-adec3624
   - path_regex: '^(secrets/)*s-router-vpn-egress.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-impermanence-root
+          - *s-router-impermanence-root-b223e1a0
           - *legacy-shared-router
   - path_regex: '^(secrets/)*s-router-access.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-access
+          - *s-router-access-eab49e9b
   - path_regex: '^(secrets/)*s-agents.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-agents-u
+          - *s-agents-u-73f990a8
           - *s-agents-r
+          - *s-agents-r-596a8803
   - path_regex: '^(secrets/)*s-router-(test|nixos).*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-test
           - *s-router-nixos
           - *s-router-nixos-live-hat
           - *s-router-nixos-runtime
+          - *s-router-nixos-runtime-20c02669
   - path_regex: '^(secrets/)*s-router-clab.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-test
           - *s-router-nixos
           - *s-router-clab
+          - *s-router-clab-85d85fd9
   - path_regex: '^(secrets/)*l-envil-llm-jail.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
@@ -749,7 +1033,9 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-u
           - *l-portal-r
           - *hetz-test
@@ -759,11 +1045,17 @@ creation_rules:
     key_groups:
       - age:
           - *l-envil-root
+          - *l-envil-root-e4d7460b
           - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *l-portal-root
+          - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
 
   - path_regex: '^prod-network/current/secrets/devices/[A-Za-z0-9_-]+\.age$'
     input_type: binary
@@ -771,14 +1063,18 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-legacy-prod
   - path_regex: '^prod-network/current/secrets/devices/[A-Za-z0-9_-]+\.sops\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-legacy-prod
   - path_regex: '^prod-network/testing/secrets/devices/[A-Za-z0-9_-]+\.age$'
     input_type: binary
@@ -786,19 +1082,28 @@ creation_rules:
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
           - *s-router-neon
+          - *s-router-neon-420a96e6
   - path_regex: '^prod-network/testing/secrets/devices/[A-Za-z0-9_-]+\.sops\.ya?ml$'
     encrypted_regex: ".*"
     key_groups:
       - age:
           - *l-esp-root
+          - *l-esp-root-971de738
           - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
           - *s-router-cobalt
           - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
           - *s-router-neon
+          - *s-router-neon-420a96e6
           - *s-nodus
+          - *s-nodus-eec070a6

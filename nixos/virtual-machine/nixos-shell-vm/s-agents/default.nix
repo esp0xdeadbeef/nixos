@@ -36,8 +36,7 @@ in
   };
 
   sops.defaultSopsFile = relativeRepo.sourcePath "secrets/s-agents.yaml";
-  sops.age.sshKeyPaths = [ "/persist/etc/ssh/ssh_host_ed25519_key" ];
-  sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
+  sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
 
   sops.secrets = {
     gh-token = {
@@ -198,7 +197,7 @@ in
 
       sops = {
         defaultSopsFile = relativeRepo.sourcePath "secrets/s-agents.yaml";
-        age.keyFile = "/persist/home/deadbeef/.config/sops/age/keys.txt";
+        age.sshKeyPaths = [ "/home/deadbeef/.ssh/id_ed25519" ];
       };
 
       # zsh for this host is owned by the NixOS profile

@@ -2,9 +2,9 @@
   "version": 1,
   "identities": {
     "admin": {
-      "active": "v1",
+      "active": "17c45873-c567-48c9-8bdd-70bf18829a41",
       "pending": null,
-      "previous": null
+      "previous": "v1"
     },
     "l-envil-llm-jail": {
       "active": "v1",
@@ -15,9 +15,9 @@
       "keyPath": "/home/deadbeef/.ssh/id_ed25519"
     },
     "l-esp": {
-      "active": "v1",
+      "active": "27bf57e2-0c02-4c8f-b88e-543a29ad088a",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "user",
       "sshTarget": "deadbeef@l-esp",
       "keyPath": "/home/deadbeef/.ssh/id_ed25519",
@@ -31,9 +31,9 @@
       "previous": null
     },
     "l-esp-root": {
-      "active": "v1",
+      "active": "971de738-7e0b-48ad-b1a7-be2a6a529cab",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "root",
       "sshTarget": "root@l-esp",
       "keyPath": "/root/.ssh/id_ed25519",
@@ -42,9 +42,9 @@
       ]
     },
     "l-portal": {
-      "active": "v1",
+      "active": "5ce9cd91-f423-4cae-94f9-7e0fbd990b06",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "user",
       "sshTarget": "deadbeef@l-portal",
       "keyPath": "/home/deadbeef/.ssh/id_ed25519",
@@ -53,17 +53,17 @@
       ]
     },
     "s-sigma": {
-      "active": "v1",
+      "active": "eec5afdc-fb8e-46ef-8597-02bd8513b8cf",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "user",
       "sshTarget": "deadbeef@s-sigma",
       "keyPath": "/home/deadbeef/.ssh/id_ed25519"
     },
     "s-sigma-root": {
-      "active": "v1",
+      "active": "c59acfbf-a7c1-42f7-bb2b-b3eaa0b1ff08",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "root",
       "sshTarget": "root@s-sigma",
       "keyPath": "/persist/root/.ssh/id_ed25519",
@@ -72,57 +72,57 @@
       ]
     },
     "remote-builder/l-envil": {
-      "active": "v1",
+      "active": "4126e80e-ead2-4bc5-95d1-fdb24ff5eceb",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@l-envil",
       "keyPath": "/root/.ssh/id_remote-builder"
     },
     "remote-builder/l-esp": {
-      "active": "v1",
+      "active": "691a4fff-a0bd-4b87-8663-3260a0b3e7ff",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@l-esp",
       "keyPath": "/root/.ssh/id_remote-builder"
     },
     "remote-builder/l-portal": {
-      "active": "v1",
+      "active": "cdfdf837-4888-4022-b45d-4697579e3f66",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@l-portal",
       "keyPath": "/root/.ssh/id_remote-builder"
     },
     "remote-builder/s-gamma": {
-      "active": "v1",
+      "active": "76ea76db-81f1-4924-a8fc-5544176f18bc",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@s-gamma",
       "keyPath": "/root/.ssh/id_remote-builder"
     },
     "remote-builder/s-nodus": {
-      "active": "v1",
+      "active": "533e8f42-ffb6-481b-8cb8-86b4900118ee",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@s-nodus",
       "keyPath": "/root/.ssh/id_remote-builder"
     },
     "remote-builder/s-sigma": {
-      "active": "v1",
+      "active": "6f9cae8c-151e-4144-a5fe-0ed2a022ae4d",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@s-sigma",
       "keyPath": "/root/.ssh/id_remote-builder"
     },
     "remote-builder/s-tau": {
-      "active": "v1",
+      "active": "c0e283c5-cf09-4766-aaf7-64765e3293f8",
       "pending": null,
-      "previous": null,
+      "previous": "v1",
       "role": "remote-builder",
       "sshTarget": "root@s-tau",
       "keyPath": "/root/.ssh/id_remote-builder"
