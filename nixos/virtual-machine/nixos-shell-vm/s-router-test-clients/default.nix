@@ -129,7 +129,7 @@ in
       bundle = canonicalBundle;
       inventory = inventoryPath;
       clients = clientsPath;
-      sops = "${labPath}/sops-routing-${hostName}.nix";
+      sops = ./sops.nix;
 
     })
   ];

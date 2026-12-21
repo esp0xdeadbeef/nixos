@@ -15,7 +15,7 @@ let
   labPath = "${inputs.network-labs}/${labSource}";
   intentPath = "${labPath}/intent-${hostName}.nix";
   inventoryPath = "${labPath}/inventory-${hostName}.nix";
-  sops = "${labPath}/sops-routing-${hostName}.nix";
+  sops = ./sops.nix;
 
   # FS-982: the host profile imports renderer output; bundle production lives
   # behind the producer boundary, not in the host profile.
