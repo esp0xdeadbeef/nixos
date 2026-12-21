@@ -65,7 +65,7 @@
     externalInterface = "enp1s0";
     # Declarative NAT: the router module owns the ruleset, and the mesh is an
     # internal interface so replies are handled without hand-written nft.
-    internalInterfaces = [ "nebula.mesh" ];
+    internalInterfaces = [ "nebula.cluster" ];
     forwardPorts = [
       # knot on this host is authoritative on :53; nothing is forwarded to k8s.
       # Mail transports belong to the cluster too: MX already points at the
@@ -120,12 +120,12 @@
     # query makes the reply return through this edge, where conntrack restores
     # the original destination.
     extraCommands = ''
-      iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE 2>/dev/null ||
-        iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE
-      iptables -t nat -C POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE 2>/dev/null ||
-        iptables -t nat -A POSTROUTING -o nebula.mesh -p udp --dport 5353 -j MASQUERADE
-      iptables -t nat -C POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE 2>/dev/null ||
-        iptables -t nat -A POSTROUTING -o nebula.mesh -p tcp --dport 5353 -j MASQUERADE
+      iptables -t nat -C POSTROUTING -o nebula.cluster -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.cluster -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE
+      iptables -t nat -C POSTROUTING -o nebula.cluster -p udp --dport 5353 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.cluster -p udp --dport 5353 -j MASQUERADE
+      iptables -t nat -C POSTROUTING -o nebula.cluster -p tcp --dport 5353 -j MASQUERADE 2>/dev/null ||
+        iptables -t nat -A POSTROUTING -o nebula.cluster -p tcp --dport 5353 -j MASQUERADE
     '';
   };
 

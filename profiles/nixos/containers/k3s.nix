@@ -405,7 +405,7 @@ in
           # on VLAN 2), while every node shares the nebula mesh. Pin the VXLAN
           # underlay to the mesh so cross-node pod traffic stays on one common
           # routed interface (and inherits the mesh MTU).
-          "--flannel-iface=nebula.mesh"
+          "--flannel-iface=nebula.cluster"
           # ServiceLB stays enabled so the mail LoadBalancer Service can use
           # k3s's built-in load balancer (Klipper) on the ingress node pool.
           # traefik off: k3s's addon is a one-shot Helm job whose manifest is
