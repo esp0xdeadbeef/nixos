@@ -53,7 +53,6 @@ in
     # Shared key set (same as l-envil/s-gamma): l-portal, l-esp, s-sigma,
     # s-sigma-root.  Keeps s-nodus reachable by key over the clients VLAN
     # without the serial dev port.
-    profiles.nixos.ssh.deadbeef-authorized-keys
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.users.sudo-nopasswd
     profiles.nixos.shell.zsh-prompt
@@ -309,16 +308,11 @@ in
   profiles.impermanence.minimal.enable = true;
 
   # Serial console + SSH (password-login profile enables sshd with
-  # PermitRootLogin = "no"; the deadbeef-authorized-keys profile supplies the
-  # keys).  sshd/gssapi/key-auth all off, so this is key-only for deadbeef.
+  # PermitRootLogin = "no"). sshd/gssapi/key-auth all off, so this is key-only
+  # for deadbeef, using the explicit operator key list below.
   services.getty.autologinUser = "root";
   users.users.root.initialPassword = "changeme"; # change on first login
 
-  # Additional key on top of the shared deadbeef-authorized-keys profile
-  # (l-portal, l-esp, s-sigma, s-sigma-root): the fleet admin key.  Kept
-  # host-local rather than added to the shared profile so the grant stays
-  # scoped to this host.
-  #
   # No root keys and no PermitRootLogin override: root SSH stays disabled
   # (password-login profile) by design -- deadbeef is in wheel with NOPASSWD
   # sudo below, so root access is unnecessary.
@@ -326,7 +320,7 @@ in
   # s-agents, s-sigma and s-tau must not be able to add themselves for SATs;
   # the operator is present for SAT runs. Keep this list explicit so a shared
   # profile cannot silently re-grant another host.
-  users.users.deadbeef.openssh.authorizedKeys.keys = lib.mkForce [
+  users.users.deadbeef.openssh.authorizedKeys.keys = [
     (keyFor "l-portal")
     (keyFor "l-esp")
   ];
