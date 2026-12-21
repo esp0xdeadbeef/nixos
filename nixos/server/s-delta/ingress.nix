@@ -93,6 +93,21 @@ in
       # only). Both dial the local ServiceLB hostPort via loopback, so the
       # backend choice is still the k3s Service, never a hardcoded node IP.
       streamConfig = ''
+        include /run/s-delta/context-edge-stream.conf;
+
+        # Public 443 is a TLS SNI pre-reader: nested context hostnames are
+        # passed raw to the per-context edge filter (TLS terminates in the
+        # owning context); every other name goes to the local nginx TLS vhost
+        # on 4443, which keeps terminating the existing public certificate.
+        server {
+          listen 443;
+          listen [::]:443;
+          ssl_preread on;
+          proxy_pass $context_edge_tls_backend;
+          proxy_connect_timeout 3s;
+          proxy_timeout 300s;
+        }
+
         # IPv6 public mail ports -> local k3s ServiceLB hostPort.
         server { listen [::]:25  ipv6only=on; proxy_pass 127.0.0.1:25;  proxy_connect_timeout 10s; }
         server { listen [::]:587 ipv6only=on; proxy_pass 127.0.0.1:587; proxy_connect_timeout 10s; }
@@ -140,6 +155,7 @@ in
           "~^git\." "";
         }
 
+        include /run/s-delta/context-edge-http.conf;
         include /run/s-delta/security-txt-map.conf;
       '';
       recommendedProxySettings = true;
@@ -163,6 +179,14 @@ in
       virtualHosts."_ingress" = {
         default = true;
         serverName = "_";
+        # When TLS is on, stream SNI pre-reading owns public 443 and forwards
+        # non-context names here on 4443; 80 remains the plain HTTP listener.
+        listen = lib.mkIf cfg.tls.enable [
+          { addr = "0.0.0.0"; port = 4443; ssl = true; }
+          { addr = "[::]"; port = 4443; ssl = true; }
+          { addr = "0.0.0.0"; port = 80; }
+          { addr = "[::]"; port = 80; }
+        ];
 
         # internet.nl scores a plain-HTTP 200 as "HTTPS redirect: failed"; the
         # vhost answers on both ports, so upgrade here. forceSSL/onlySSL cannot be
@@ -284,6 +308,14 @@ in
       restartUnits = [ "s-delta-security-txt-config.service" "nginx.service" ];
     };
 
+    sops.secrets.context_edge_routes = {
+      sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+      owner = "root";
+      group = "root";
+      mode = "0400";
+      restartUnits = [ "s-delta-context-edge-config.service" "nginx.service" ];
+    };
+
     systemd.tmpfiles.rules = [
       "d /run/s-delta 0755 root root -"
     ];
@@ -339,6 +371,32 @@ in
         chmod 0644 "$tmp"
         mv -f "$tmp" "$out"
         trap - EXIT
+      '';
+    };
+
+    systemd.services.s-delta-context-edge-config = {
+      description = "Render public-edge nested-context routing from SOPS";
+      before = [ "nginx.service" ];
+      requiredBy = [ "nginx.service" ];
+      wants = [ "sops-install-secrets.service" ];
+      after = [ "sops-install-secrets.service" ];
+      path = [
+        pkgs.python3
+        pkgs.coreutils
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        set -euo pipefail
+        routes_file=${lib.escapeShellArg config.sops.secrets.context_edge_routes.path}
+        if [ ! -r "$routes_file" ]; then
+          echo "context edge routes secret is not readable: $routes_file" >&2
+          exit 1
+        fi
+        install -d -m 0755 /run/s-delta
+        python3 ${./render-context-routes.py} "$routes_file" /run/s-delta
       '';
     };
   };
