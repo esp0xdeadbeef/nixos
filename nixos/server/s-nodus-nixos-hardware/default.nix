@@ -33,8 +33,8 @@
 #
 # Boots from microSD via the board's stock OpenWrt U-Boot.
 let
-  # Resolves a checked-in public key under ssh-keys/deadbeef/.
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
+  # Resolves the trusted public keys from ssh-keys/manifest.json.
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   imports = [
@@ -283,10 +283,8 @@ in
   # s-agents, s-sigma and s-tau must not be able to add themselves for SATs;
   # the operator is present for SAT runs. Keep this list explicit so a shared
   # profile cannot silently re-grant another host.
-  users.users.deadbeef.openssh.authorizedKeys.keys = [
-    (keyFor "l-portal")
-    (keyFor "l-esp")
-  ];
+  users.users.deadbeef.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" ];
 
   # deadbeef in wheel so the sudo-nopasswd profile (NOPASSWD for group wheel)
   # grants passwordless sudo -- same arrangement as l-envil.

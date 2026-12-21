@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "identities": {
+    "admin": {
+      "active": "v1",
+      "pending": null,
+      "previous": null
+    },
+    "l-envil-llm-jail": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "user",
+      "sshTarget": "deadbeef@l-envil-llm-jail",
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519"
+    },
+    "l-esp": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "user",
+      "sshTarget": "deadbeef@l-esp",
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "ageAnchors": [
+        "l-esp-deadbeef"
+      ]
+    },
+    "l-esp-alt": {
+      "active": "v1",
+      "pending": null,
+      "previous": null
+    },
+    "l-esp-root": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "root",
+      "sshTarget": "root@l-esp",
+      "keyPath": "/root/.ssh/id_ed25519",
+      "ageAnchors": [
+        "l-esp-root"
+      ]
+    },
+    "l-portal": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "user",
+      "sshTarget": "deadbeef@l-portal",
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "ageAnchors": [
+        "l-portal-deadbeef"
+      ]
+    },
+    "s-sigma": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "user",
+      "sshTarget": "deadbeef@s-sigma",
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519"
+    },
+    "s-sigma-root": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "root",
+      "sshTarget": "root@s-sigma",
+      "keyPath": "/persist/root/.ssh/id_ed25519",
+      "ageAnchors": [
+        "s-sigma"
+      ]
+    },
+    "remote-builder/l-envil": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@l-envil",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "remote-builder/l-esp": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@l-esp",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "remote-builder/l-portal": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@l-portal",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "remote-builder/s-gamma": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@s-gamma",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "remote-builder/s-nodus": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@s-nodus",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "remote-builder/s-sigma": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@s-sigma",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "remote-builder/s-tau": {
+      "active": "v1",
+      "pending": null,
+      "previous": null,
+      "role": "remote-builder",
+      "sshTarget": "root@s-tau",
+      "keyPath": "/root/.ssh/id_remote-builder"
+    }
+  }
+}

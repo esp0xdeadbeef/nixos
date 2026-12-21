@@ -3,7 +3,7 @@
 , ...
 }:
 let
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   services.openssh = {
@@ -20,10 +20,6 @@ in
       }
     ];
   };
-  users.users.root.openssh.authorizedKeys.keys = [
-    (keyFor "admin")
-  ];
-  users.users.deadbeef.openssh.authorizedKeys.keys = [
-    (keyFor "admin")
-  ];
+  users.users.root.openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "admin";
+  users.users.deadbeef.openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "admin";
 }

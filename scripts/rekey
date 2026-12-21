@@ -1,0 +1,1079 @@
+#!/usr/bin/env python3
+"""Rotate rolling SSH identities and the cobalt Wi-Fi seed.
+
+The SSH flow is deliberately staged so a rollover never strands a host:
+
+  status   show active/pending/previous generations
+  stage    generate a new private key ON the owning host, fetch only the .pub,
+           record it as pending, add the new sops age recipient if the old key
+           backs one, and re-encrypt affected secrets with sops updatekeys
+  verify   prove the pending private key matches the committed .pub, and
+           optionally authenticate with it from the owning host to --target(s)
+  promote  atomically switch the stable role path/symlink on the owning host
+           to the pending key; the old active becomes `previous`
+  prune    retire `previous`: remove its age recipient, re-run updatekeys,
+           delete its .pub and (unless --no-remote) its versioned private key
+
+The manifest (ssh-keys/manifest.json) is the single source of truth.  No
+consumer guesses the newest file by date, and no private key ever leaves the
+host that owns it.
+
+The Wi-Fi flow rotates the existing single-generation cobalt-wifi secret:
+  check    decrypt and validate that derived SSIDs are collision-free
+  rotate   generate a new seed and per-plane PSKs, validate, and write via sops
+
+Secrets are never written to argv, logs or stdout.  Temporary plaintext files
+are mode 0600 and removed in a finally block.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import secrets as pysecrets
+import shlex
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+MANIFEST = REPO / "ssh-keys" / "manifest.json"
+KEY_ROOT = REPO / "ssh-keys" / "deadbeef"
+SOPS_CONFIG = REPO / ".sops.yaml"
+WIFI_SECRET = REPO / "secrets" / "s-router-cobalt-wifi.yaml"
+SSIDS_FILE = REPO / "profiles" / "nixos" / "network" / "ssids.txt"
+
+# Must stay in sync with nixos/virtual-machine/nixos-shell-vm/wifi-ssids.nix.
+WIFI_PLANES = [
+    "cobalt-clients",
+    "cobalt-clients-vpn",
+    "cobalt-mgmt",
+    "cobalt-unlock",
+]
+
+
+class RekeyError(RuntimeError):
+    pass
+
+
+def run(
+    args: list[str],
+    *,
+    cwd: Path | None = None,
+    input_data: bytes | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[bytes]:
+    result = subprocess.run(
+        args,
+        cwd=str(cwd or REPO),
+        input=input_data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        stderr = result.stderr.decode("utf-8", "replace").strip()
+        raise RekeyError(
+            f"command failed ({result.returncode}): {' '.join(args)}\n{stderr}"
+        )
+    return result
+
+
+def atomic_write(path: Path, data: bytes, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        os.fchmod(fd, mode if mode is not None else (path.stat().st_mode & 0o777 if path.exists() else 0o644))
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def load_manifest() -> dict:
+    return json.loads(MANIFEST.read_text())
+
+
+def save_manifest(manifest: dict) -> None:
+    data = (json.dumps(manifest, indent=2, sort_keys=False) + "\n").encode()
+    mode = MANIFEST.stat().st_mode & 0o777 if MANIFEST.exists() else 0o644
+    atomic_write(MANIFEST, data, mode)
+
+
+def identity_entry(manifest: dict, identity: str) -> dict:
+    entries = manifest.get("identities", {})
+    if identity not in entries:
+        raise RekeyError(
+            f"unknown identity {identity!r}; known: {', '.join(sorted(entries))}"
+        )
+    if identity.startswith("/") or ".." in Path(identity).parts:
+        raise RekeyError(f"unsafe identity path: {identity!r}")
+    return entries[identity]
+
+
+def pub_path(identity: str, key_id: str) -> Path:
+    return KEY_ROOT / identity / f"{key_id}.pub"
+
+
+def read_pub(identity: str, key_id: str) -> str:
+    path = pub_path(identity, key_id)
+    if not path.is_file():
+        raise RekeyError(f"missing public key file: {path.relative_to(REPO)}")
+    line = path.read_text().strip()
+    if not line.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")):
+        raise RekeyError(f"{path.relative_to(REPO)} is not an OpenSSH public key")
+    if len(line.splitlines()) != 1:
+        raise RekeyError(f"{path.relative_to(REPO)} must contain one public key line")
+    return line
+
+
+def pub_b64(pub_line: str) -> str:
+    parts = pub_line.split()
+    if len(parts) < 2:
+        raise RekeyError("malformed public key line")
+    return parts[1]
+
+
+def key_material(pub_line: str) -> tuple[str, str]:
+    parts = pub_line.split()
+    return parts[0], parts[1]
+
+
+def key_dir_for(key_path: str) -> str:
+    p = Path(key_path)
+    return str(p.parent / "keys" / p.name)
+
+
+def ssh_run(
+    ssh_target: str,
+    script: str,
+    args: list[str],
+    *,
+    sudo: bool = False,
+) -> bytes:
+    remote_cmd = ("sudo " if sudo else "") + "bash -s -- " + " ".join(
+        shlex.quote(a) for a in args
+    )
+    cmd = [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        ssh_target,
+        remote_cmd,
+    ]
+    result = run(cmd, input_data=script.encode())
+    return result.stdout
+
+
+def remote_expand_prelude() -> str:
+    return """\
+expand_tilde() {
+  case "$1" in
+    "~") printf '%s\\n' "$HOME" ;;
+    "~/"*) printf '%s\\n' "$HOME/${1#\\~/}" ;;
+    *) printf '%s\\n' "$1" ;;
+  esac
+}
+"""
+
+
+REMOTE_GENERATE = remote_expand_prelude() + """\
+set -euo pipefail
+key_dir=$(expand_tilde "$1")
+key_path=$(expand_tilde "$2")
+comment=$3
+
+if [ -e "$key_path" ] || [ -e "${key_path}.pub" ]; then
+  echo "rekey: remote key already exists: $key_path" >&2
+  exit 4
+fi
+
+umask 077
+mkdir -p "$key_dir"
+chmod 700 "$(dirname "$key_dir")"
+chmod 700 "$key_dir"
+ssh-keygen -q -t ed25519 -N "" -C "$comment" -f "$key_path"
+chmod 600 "$key_path"
+chmod 644 "${key_path}.pub"
+cat "${key_path}.pub"
+"""
+
+REMOTE_PUBLIC_FROM_PRIVATE = remote_expand_prelude() + """\
+set -euo pipefail
+path=$(expand_tilde "$1")
+if [ ! -f "$path" ]; then
+  echo "rekey: missing remote key: $path" >&2
+  exit 4
+fi
+ssh-keygen -y -f "$path" | awk '{print $1" "$2}'
+"""
+
+REMOTE_PROMOTE = remote_expand_prelude() + """\
+set -euo pipefail
+key_dir=$(expand_tilde "$1")
+stable=$(expand_tilde "$2")
+active_id=$3
+new_id=$4
+expected_old_b64=$5
+expected_new_b64=$6
+
+new_key="$key_dir/$new_id"
+new_pub="${new_key}.pub"
+[ -f "$new_key" ] || { echo "rekey: missing pending private key: $new_key" >&2; exit 4; }
+[ -f "$new_pub" ] || { echo "rekey: missing pending public key: $new_pub" >&2; exit 4; }
+mkdir -p "$key_dir"
+chmod 700 "$key_dir"
+
+new_b64=$(ssh-keygen -y -f "$new_key" | awk '{print $2}')
+[ "$new_b64" = "$expected_new_b64" ] || { echo "rekey: pending private key does not match committed pubkey" >&2; exit 5; }
+
+if [ -L "$stable" ]; then
+  cur_b64=$(ssh-keygen -y -f "$stable" | awk '{print $2}')
+  [ "$cur_b64" = "$expected_old_b64" ] || { echo "rekey: stable key does not match manifest active key" >&2; exit 5; }
+  old_target=$(readlink -f "$stable")
+  if [ ! -f "$key_dir/$active_id" ]; then
+    cp -p "$old_target" "$key_dir/$active_id"
+    chmod 600 "$key_dir/$active_id"
+    if [ -f "$old_target.pub" ]; then
+      cp -p "$old_target.pub" "$key_dir/$active_id.pub"
+    else
+      ssh-keygen -y -f "$key_dir/$active_id" > "$key_dir/$active_id.pub"
+    fi
+    chmod 644 "$key_dir/$active_id.pub"
+  fi
+elif [ -f "$stable" ]; then
+  cur_b64=$(ssh-keygen -y -f "$stable" | awk '{print $2}')
+  [ "$cur_b64" = "$expected_old_b64" ] || { echo "rekey: stable key does not match manifest active key" >&2; exit 5; }
+  if [ -e "$key_dir/$active_id" ] || [ -e "$key_dir/$active_id.pub" ]; then
+    echo "rekey: refusing to overwrite existing active archive $key_dir/$active_id" >&2
+    exit 5
+  fi
+  mv "$stable" "$key_dir/$active_id"
+  chmod 600 "$key_dir/$active_id"
+  if [ -f "${stable}.pub" ]; then
+    mv "${stable}.pub" "$key_dir/$active_id.pub"
+  else
+    ssh-keygen -y -f "$key_dir/$active_id" > "$key_dir/$active_id.pub"
+  fi
+  chmod 644 "$key_dir/$active_id.pub"
+else
+  echo "rekey: stable key path does not exist: $stable" >&2
+  exit 4
+fi
+
+base=$(basename "$stable")
+rel="keys/$base/$new_id"
+tmp_priv="${stable}.rekey.$$"
+tmp_pub="${stable}.pub.rekey.$$"
+ln -sfn "$rel" "$tmp_priv"
+ln -sfn "$rel.pub" "$tmp_pub"
+mv -Tf "$tmp_priv" "$stable"
+mv -Tf "$tmp_pub" "${stable}.pub"
+"""
+
+REMOTE_DELETE_OLD = remote_expand_prelude() + """\
+set -euo pipefail
+key_dir=$(expand_tilde "$1")
+old_id=$2
+rm -f "$key_dir/$old_id" "$key_dir/$old_id.pub"
+echo "deleted"
+"""
+
+REMOTE_VERIFY_AUTH = remote_expand_prelude() + """\
+set -euo pipefail
+key=$(expand_tilde "$1")
+target=$2
+ssh -i "$key" \
+  -o IdentitiesOnly=yes \
+  -o BatchMode=yes \
+  -o ConnectTimeout=8 \
+  -o StrictHostKeyChecking=accept-new \
+  "$target" true
+"""
+
+
+def resolve_target(
+    entry: dict, ssh_target: str | None, key_path: str | None
+) -> tuple[str, str]:
+    target = ssh_target or entry.get("sshTarget")
+    path = key_path or entry.get("keyPath")
+    if not target or not path:
+        raise RekeyError(
+            "identity has no sshTarget/keyPath metadata; pass --ssh-target and --key-path"
+        )
+    return target, path
+
+
+def remote_public(ssh_target: str, path: str, *, sudo: bool = False) -> tuple[str, str]:
+    out = ssh_run(ssh_target, REMOTE_PUBLIC_FROM_PRIVATE, [path], sudo=sudo)
+    line = out.decode("utf-8", "replace").strip()
+    if not line:
+        raise RekeyError("remote ssh-keygen returned no public key")
+    parts = line.split()
+    if len(parts) != 2:
+        raise RekeyError(f"unexpected remote public key output for {path}")
+    return parts[0], parts[1]
+
+
+def ssh_to_age(pub_file: Path) -> str:
+    result = run(["ssh-to-age", "-i", str(pub_file)], cwd=REPO)
+    age = result.stdout.decode().strip()
+    if not age.startswith("age1"):
+        raise RekeyError(f"ssh-to-age returned unexpected output for {pub_file}")
+    return age
+
+
+ANCHOR_DEF_RE = re.compile(r"^(\s*)-\s+&([A-Za-z0-9._-]+)\s+(age1[a-z0-9]+)\s*$")
+ANCHOR_REF_RE = re.compile(r"^(\s*)-\s+\*([A-Za-z0-9._-]+)\s*$")
+
+
+def sops_anchor_lines(lines: list[str], age: str) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        match = ANCHOR_DEF_RE.match(line.rstrip("\n"))
+        if match and match.group(3) == age:
+            found.append((index, match.group(2)))
+    return found
+
+
+def warn_uncovered_sops_rules(anchor: str, lines: list[str]) -> None:
+    """Warn when an anchor also appears in rules outside secrets/.*.
+
+    secrets/update-sops-keys.sh only re-encrypts secrets/*.yaml and
+    secrets/*.json.age.  Protected prod-network paths are deliberately not
+    touched by this script; the operator must re-encrypt them explicitly.
+    """
+    current_rule: str | None = None
+    referenced: list[str] = []
+    for line in lines:
+        stripped = line.rstrip("\n")
+        rule_match = re.match(r"^\s*-\s+path_regex:\s+['\"]?(.+?)['\"]?\s*$", stripped)
+        if rule_match:
+            current_rule = rule_match.group(1)
+        ref_match = ANCHOR_REF_RE.match(stripped)
+        if ref_match and ref_match.group(2) == anchor and current_rule:
+            if current_rule not in referenced:
+                referenced.append(current_rule)
+    def rule_is_covered(rule: str) -> bool:
+        if "prod-network/" in rule:
+            return False
+        if rule.startswith("^(secrets/)"):
+            return True
+        if rule.startswith("^secrets/"):
+            return (
+                "ya?ml" in rule
+                or ".yaml" in rule
+                or ".yml" in rule
+                or "json\\.age" in rule
+                or "json.age" in rule
+            )
+        return False
+
+    uncovered = [rule for rule in referenced if not rule_is_covered(rule)]
+    for rule in uncovered:
+        print(
+            f"warning: *{anchor} is also used by rule {rule!r}; that file set is "
+            "not re-encrypted by secrets/update-sops-keys.sh. Update it explicitly "
+            "(protected prod paths require explicit permission)."
+        )
+
+
+def update_sops_yaml_for_new_key(old_pub_file: Path, new_pub_file: Path, new_id: str) -> bool:
+    old_age = ssh_to_age(old_pub_file)
+    new_age = ssh_to_age(new_pub_file)
+    if old_age == new_age:
+        raise RekeyError(
+            "new public key has the same age recipient as the old key; "
+            "refusing a no-op rotation"
+        )
+    original = SOPS_CONFIG.read_text()
+    lines = original.splitlines(keepends=True)
+    old_anchors = sops_anchor_lines(lines, old_age)
+    if not old_anchors:
+        print(
+            f"no .sops.yaml age anchor matches {old_pub_file.relative_to(REPO)}; "
+            "skipping sops recipient update"
+        )
+        return False
+
+    changed = False
+    for _, old_anchor in old_anchors:
+        warn_uncovered_sops_rules(old_anchor, lines)
+        new_anchor = f"{old_anchor}-{new_id[:8]}"
+        if any(
+            ANCHOR_DEF_RE.match(line.rstrip("\n"))
+            and ANCHOR_DEF_RE.match(line.rstrip("\n")).group(2) == new_anchor
+            for line in lines
+        ):
+            continue
+
+        staged: list[str] = []
+        for line in lines:
+            stripped = line.rstrip("\n")
+            staged.append(line)
+            def_match = ANCHOR_DEF_RE.match(stripped)
+            if def_match and def_match.group(2) == old_anchor:
+                indent = def_match.group(1)
+                staged.append(f"{indent}- &{new_anchor} {new_age}\n")
+                changed = True
+                continue
+            ref_match = ANCHOR_REF_RE.match(stripped)
+            if ref_match and ref_match.group(2) == old_anchor:
+                indent = ref_match.group(1)
+                staged.append(f"{indent}- *{new_anchor}\n")
+                changed = True
+        lines = staged
+        print(f"added .sops.yaml recipient *{new_anchor}")
+
+    if changed:
+        new_text = "".join(lines)
+        if not new_text.endswith("\n"):
+            new_text += "\n"
+        atomic_write(SOPS_CONFIG, new_text.encode(), 0o644)
+    return changed
+
+
+def remove_sops_anchors_for_key(pub_file: Path) -> bool:
+    age = ssh_to_age(pub_file)
+    original = SOPS_CONFIG.read_text()
+    lines = original.splitlines(keepends=True)
+    anchors = {name for _, name in sops_anchor_lines(lines, age)}
+    if not anchors:
+        print(
+            f"no .sops.yaml age anchor matches {pub_file.relative_to(REPO)}; "
+            "nothing to remove"
+        )
+        return False
+
+    kept: list[str] = []
+    removed_defs = set()
+    removed_refs = 0
+    for line in lines:
+        stripped = line.rstrip("\n")
+        def_match = ANCHOR_DEF_RE.match(stripped)
+        if def_match and def_match.group(2) in anchors:
+            removed_defs.add(def_match.group(2))
+            continue
+        ref_match = ANCHOR_REF_RE.match(stripped)
+        if ref_match and ref_match.group(2) in anchors:
+            removed_refs += 1
+            continue
+        kept.append(line)
+
+    new_text = "".join(kept)
+    atomic_write(SOPS_CONFIG, new_text.encode(), 0o644)
+    print(
+        f"removed .sops.yaml anchors {', '.join(sorted(removed_defs))} "
+        f"and {removed_refs} recipient reference(s)"
+    )
+    return True
+
+
+def run_update_sops_keys() -> None:
+    print("running secrets/update-sops-keys.sh (sops updatekeys)")
+    result = subprocess.run(
+        ["bash", str(REPO / "secrets" / "update-sops-keys.sh")],
+        cwd=str(REPO),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    # The helper only prints file names, never secret values.
+    if result.stdout:
+        sys.stdout.write(result.stdout)
+    if result.returncode != 0:
+        raise RekeyError(
+            "sops updatekeys failed; the manifest/state is preserved. "
+            "Fix the sops access problem and re-run the same rekey stage/prune."
+        )
+
+
+def make_manifest_backup(manifest: dict) -> None:
+    # A cheap safety net in case a later step fails mid-rollover.  Git history
+    # is still the durable record; this file lives outside the tracked tree.
+    backup = state_path().with_name("manifest.before-last-rekey.json")
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    backup.write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def state_path() -> Path:
+    result = subprocess.run(
+        ["git", "-C", str(REPO), "rev-parse", "--absolute-git-dir"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        return Path(result.stdout.strip()) / "rekey-state.json"
+    return REPO / ".rekey-state.json"
+
+
+def load_state() -> dict:
+    path = state_path()
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError:
+        return {}
+
+
+def save_state(state: dict) -> None:
+    path = state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+def cmd_ssh_status(args: argparse.Namespace) -> int:
+    manifest = load_manifest()
+    entries = manifest["identities"]
+    names = [args.identity] if args.identity else sorted(entries)
+    state = load_state()
+    for name in names:
+        entry = identity_entry(manifest, name)
+        verified = state.get(name, {})
+        marker = ""
+        pending = entry.get("pending")
+        if pending and verified.get("keyId") == pending:
+            marker = f" verified-targets={len(verified.get('targets', []))}"
+        print(
+            f"{name}: active={entry['active']} pending={pending or '-'} "
+            f"previous={entry.get('previous') or '-'}{marker}"
+        )
+        for field in ("sshTarget", "keyPath", "role"):
+            if entry.get(field):
+                print(f"  {field}: {entry[field]}")
+    return 0
+
+
+def cmd_ssh_stage(args: argparse.Namespace) -> int:
+    manifest = load_manifest()
+    entry = identity_entry(manifest, args.identity)
+    target, key_path = resolve_target(entry, args.ssh_target, args.key_path)
+    if entry.get("previous"):
+        raise RekeyError(
+            f"{args.identity} still has previous={entry['previous']}; "
+            "run `scripts/rekey ssh prune` first so at most two generations exist"
+        )
+
+    if entry.get("pending"):
+        new_id = entry["pending"]
+        new_pub_file = pub_path(args.identity, new_id)
+        if not new_pub_file.is_file():
+            raise RekeyError(
+                f"manifest has pending={new_id} but {new_pub_file.relative_to(REPO)} is missing"
+            )
+        print(f"resuming staged rollover for {args.identity}: pending={new_id}")
+    else:
+        new_id = str(uuid.uuid4())
+        key_dir = key_dir_for(key_path)
+        remote_new = f"{key_dir}/{new_id}"
+        comment = f"{args.identity}@{dt.date.today().isoformat()}"
+        if args.dry_run:
+            print(f"[dry-run] would generate {remote_new} on {target}")
+            print(f"[dry-run] would add pending={new_id} to manifest")
+            return 0
+        print(f"generating new ed25519 key on {target} at {remote_new}")
+        out = ssh_run(
+            target,
+            REMOTE_GENERATE,
+            [key_dir, remote_new, comment],
+            sudo=args.sudo,
+        )
+        pub_line = out.decode("utf-8", "replace").strip()
+        if not pub_line.startswith("ssh-ed25519 "):
+            raise RekeyError(f"unexpected public key from remote host: {pub_line!r}")
+        if len(pub_line.splitlines()) != 1:
+            raise RekeyError("remote ssh-keygen returned multiple lines")
+
+        # Prove the private key on the host is the one we just recorded.
+        remote_type, remote_b64 = remote_public(target, remote_new, sudo=args.sudo)
+        if (remote_type, remote_b64) != key_material(pub_line):
+            raise RekeyError("remote private key does not match its public key")
+
+        new_pub_file = pub_path(args.identity, new_id)
+        new_pub_file.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(new_pub_file, (pub_line + "\n").encode(), 0o644)
+        make_manifest_backup(manifest)
+        entry["pending"] = new_id
+        save_manifest(manifest)
+        print(f"staged pending={new_id}; committed-public={new_pub_file.relative_to(REPO)}")
+
+    if not args.dry_run:
+        old_pub_file = pub_path(args.identity, entry["active"])
+        new_pub_file = pub_path(args.identity, new_id)
+        changed = update_sops_yaml_for_new_key(old_pub_file, new_pub_file, new_id)
+        if changed and not args.no_sops_update:
+            run_update_sops_keys()
+        elif changed and args.no_sops_update:
+            print("skipped updatekeys (--no-sops-update); run it before promoting")
+
+    print(
+        "\nNext steps:\n"
+        f"  1. review/commit ssh-keys/manifest.json, ssh-keys/deadbeef/{args.identity}/{new_id}.pub and .sops.yaml changes\n"
+        f"  2. deploy the expanded trust set to every host that authorizes this identity\n"
+        f"  3. scripts/rekey ssh verify {args.identity} --target <host>\n"
+        f"  4. scripts/rekey ssh promote {args.identity}\n"
+        f"  5. after the grace period: scripts/rekey ssh prune {args.identity}"
+    )
+    return 0
+
+
+def cmd_ssh_verify(args: argparse.Namespace) -> int:
+    manifest = load_manifest()
+    entry = identity_entry(manifest, args.identity)
+    pending = entry.get("pending")
+    if not pending:
+        raise RekeyError(f"{args.identity} has no pending key to verify; run stage first")
+    target, key_path = resolve_target(entry, args.ssh_target, args.key_path)
+    key_dir = key_dir_for(key_path)
+    remote_new = f"{key_dir}/{pending}"
+
+    expected = read_pub(args.identity, pending)
+    remote_type, remote_b64 = remote_public(target, remote_new, sudo=args.sudo)
+    if (remote_type, remote_b64) != key_material(expected):
+        raise RekeyError(
+            f"pending private key at {remote_new} does not match the committed .pub"
+        )
+    print(f"pending private key matches committed .pub for {args.identity}")
+
+    verified_targets: list[str] = []
+    for verify_target in args.target or []:
+        print(f"testing new-key authentication from {target} to {verify_target} ...")
+        ssh_run(
+            target,
+            REMOTE_VERIFY_AUTH,
+            [remote_new, verify_target],
+            sudo=args.sudo,
+        )
+        verified_targets.append(verify_target)
+        print(f"  ok: {verify_target}")
+
+    if verified_targets:
+        state = load_state()
+        state[args.identity] = {
+            "keyId": pending,
+            "targets": verified_targets,
+            "verifiedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+        save_state(state)
+        print("verification recorded; promote is now allowed")
+    else:
+        print(
+            "key match only: pass --target HOST to prove authentication and "
+            "record verification before promote (or use promote --force)"
+        )
+    return 0
+
+
+def cmd_ssh_promote(args: argparse.Namespace) -> int:
+    manifest = load_manifest()
+    entry = identity_entry(manifest, args.identity)
+    pending = entry.get("pending")
+    active = entry["active"]
+    if not pending:
+        raise RekeyError(f"{args.identity} has no pending key to promote")
+    if entry.get("previous"):
+        raise RekeyError(
+            f"{args.identity} still has previous={entry['previous']}; prune it first"
+        )
+    state = load_state()
+    verified = state.get(args.identity, {})
+    if not args.force and verified.get("keyId") != pending:
+        raise RekeyError(
+            "pending key has not passed verification; run `scripts/rekey ssh verify "
+            f"{args.identity} --target <host>` or pass --force"
+        )
+
+    target, key_path = resolve_target(entry, args.ssh_target, args.key_path)
+    active_pub = read_pub(args.identity, active)
+    pending_pub = read_pub(args.identity, pending)
+    key_dir = key_dir_for(key_path)
+    if args.dry_run:
+        print(
+            f"[dry-run] would switch {target}:{key_path} from {active} to {pending}"
+        )
+        return 0
+    print(f"promoting pending={pending} on {target}:{key_path} (active was {active})")
+    ssh_run(
+        target,
+        REMOTE_PROMOTE,
+        [
+            key_dir,
+            key_path,
+            active,
+            pending,
+            pub_b64(active_pub),
+            pub_b64(pending_pub),
+        ],
+        sudo=args.sudo,
+    )
+    make_manifest_backup(manifest)
+    entry["previous"] = active
+    entry["active"] = pending
+    entry["pending"] = None
+    save_manifest(manifest)
+    state.pop(args.identity, None)
+    save_state(state)
+    print(
+        f"promoted: active={pending} previous={active}. Keep the old key trusted "
+        "through the grace period, then run prune."
+    )
+    return 0
+
+
+def cmd_ssh_prune(args: argparse.Namespace) -> int:
+    manifest = load_manifest()
+    entry = identity_entry(manifest, args.identity)
+    previous = entry.get("previous")
+    if entry.get("pending"):
+        raise RekeyError(
+            f"{args.identity} has pending={entry['pending']}; promote or resolve it before pruning"
+        )
+    if not previous:
+        raise RekeyError(f"{args.identity} has no previous key to prune")
+
+    old_pub_file = pub_path(args.identity, previous)
+    if not old_pub_file.is_file():
+        raise RekeyError(f"missing previous public key file: {old_pub_file.relative_to(REPO)}")
+    if not args.dry_run:
+        for _, anchor in sops_anchor_lines(
+            SOPS_CONFIG.read_text().splitlines(keepends=True), ssh_to_age(old_pub_file)
+        ):
+            warn_uncovered_sops_rules(anchor, SOPS_CONFIG.read_text().splitlines(keepends=True))
+
+    target = key_path = None
+    if not args.no_remote:
+        target, key_path = resolve_target(entry, args.ssh_target, args.key_path)
+        key_dir = key_dir_for(key_path)
+        if args.dry_run:
+            print(f"[dry-run] would delete {target}:{key_dir}/{previous}")
+        else:
+            print(f"deleting versioned private key {previous} from {target}:{key_dir}")
+            ssh_run(target, REMOTE_DELETE_OLD, [key_dir, previous], sudo=args.sudo)
+    if args.dry_run:
+        print(f"[dry-run] would remove sops anchors for previous={previous}")
+        return 0
+
+    if args.no_remote:
+        print(
+            "warning: --no-remote leaves the old private key in place on the host; "
+            "it is no longer trusted after this prune"
+        )
+    changed = remove_sops_anchors_for_key(old_pub_file)
+    if changed and not args.no_sops_update:
+        run_update_sops_keys()
+    elif changed and args.no_sops_update:
+        print("skipped updatekeys (--no-sops-update); run it before relying on revocation")
+
+    make_manifest_backup(manifest)
+    entry["previous"] = None
+    save_manifest(manifest)
+    old_pub_file.unlink()
+    try:
+        old_pub_file.parent.rmdir()
+    except OSError:
+        pass
+    print(f"pruned previous={previous}; trust set is back to one generation")
+    return 0
+
+
+def read_ssids() -> list[str]:
+    raw = SSIDS_FILE.read_bytes().splitlines()
+    result: list[str] = []
+    for line in raw:
+        line = line.rstrip(b"\r")
+        if not line or not all(0x20 <= byte <= 0x7E for byte in line):
+            continue
+        if not line.strip():
+            continue
+        result.append(line.decode("ascii"))
+    if not result:
+        raise RekeyError(f"no usable SSIDs in {SSIDS_FILE}")
+    return result
+
+
+def derive_ssids(seed: str, ssids: list[str]) -> dict[str, str]:
+    derived: dict[str, str] = {}
+    used: set[str] = set()
+    for plane in WIFI_PLANES:
+        digest = hashlib.sha256(f"{seed}:{plane}".encode()).hexdigest()
+        index = int(digest[:8], 16) % len(ssids)
+        first = ssids[index]
+        candidate = first
+        while candidate in used:
+            index = (index + 1) % len(ssids)
+            candidate = ssids[index]
+        if candidate != first:
+            raise RekeyError(
+                f"seed causes an SSID collision for plane {plane}; refusing it "
+                "(AP derives independently without probing, so AP/client would diverge)"
+            )
+        used.add(candidate)
+        derived[plane] = candidate
+    return derived
+
+
+def sops_decrypt_json(path: Path) -> dict:
+    result = run(["sops", "decrypt", "--output-type", "json", str(path)])
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise RekeyError(f"sops decrypt did not return valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise RekeyError("decrypted secret is not a JSON object")
+    return data
+
+
+def sops_encrypt_json_as_yaml(path: Path, data: dict) -> None:
+    rel = path.relative_to(REPO).as_posix()
+    fd, tmp_json_name = tempfile.mkstemp(
+        prefix=".rekey-", suffix=".json", dir=str(path.parent)
+    )
+    tmp_json = Path(tmp_json_name)
+    tmp_out: Path | None = None
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            json.dump(data, handle)
+            handle.write("\n")
+        result = subprocess.run(
+            [
+                "sops",
+                "encrypt",
+                "--input-type",
+                "json",
+                "--output-type",
+                "yaml",
+                "--filename-override",
+                rel,
+                str(tmp_json),
+            ],
+            cwd=str(REPO),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if result.returncode != 0:
+            stderr = result.stderr.decode("utf-8", "replace").strip()
+            raise RekeyError(f"sops encrypt failed: {stderr}")
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+        out_fd, tmp_out_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", dir=str(path.parent)
+        )
+        tmp_out = Path(tmp_out_name)
+        os.fchmod(out_fd, mode)
+        with os.fdopen(out_fd, "wb") as handle:
+            handle.write(result.stdout)
+        os.replace(tmp_out, path)
+        tmp_out = None
+    finally:
+        tmp_json.unlink(missing_ok=True)
+        if tmp_out is not None:
+            tmp_out.unlink(missing_ok=True)
+
+
+def validate_wifi_secret(data: dict) -> tuple[str, dict[str, dict]]:
+    seed = data.get("seed")
+    if not isinstance(seed, str) or not seed:
+        raise RekeyError("secret has no non-empty 'seed' string")
+    planes: dict[str, dict] = {}
+    for plane in WIFI_PLANES:
+        entry = data.get(plane)
+        if not isinstance(entry, dict):
+            raise RekeyError(f"secret has no '{plane}' mapping")
+        psk = entry.get("psk")
+        if not isinstance(psk, str) or not psk:
+            raise RekeyError(f"secret entry '{plane}.psk' is missing")
+        planes[plane] = entry
+    return seed, planes
+
+
+def generate_wifi_material(old_seed: str, seed_only: bool, old_derived: dict[str, str], ssids: list[str]) -> tuple[str, dict[str, str], dict[str, str]]:
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    for attempt in range(200):
+        new_seed = pysecrets.token_hex(32)
+        try:
+            new_derived = derive_ssids(new_seed, ssids)
+        except RekeyError:
+            continue
+        if new_seed == old_seed:
+            continue
+        if any(new_derived[plane] == old_derived[plane] for plane in WIFI_PLANES):
+            continue
+        new_psks = {}
+        if not seed_only:
+            for plane in WIFI_PLANES:
+                new_psks[plane] = "".join(
+                    pysecrets.choice(alphabet) for _ in range(32)
+                )
+        return new_seed, new_derived, new_psks
+    raise RekeyError("could not find a collision-free seed after 200 attempts")
+
+
+def cmd_wifi_check(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(WIFI_SECRET)
+    seed, planes = validate_wifi_secret(data)
+    ssids = read_ssids()
+    derived = derive_ssids(seed, ssids)
+    print(f"cobalt-wifi secret structure ok: {len(planes)} planes")
+    for plane in WIFI_PLANES:
+        digest = hashlib.sha256(derived[plane].encode()).hexdigest()[:12]
+        print(f"  {plane}: derived-ssid-sha256={digest}")
+    print("all derived SSIDs are unique (AP and client derivations agree)")
+    return 0
+
+
+def cmd_wifi_rotate(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(WIFI_SECRET)
+    old_seed, _planes = validate_wifi_secret(data)
+    ssids = read_ssids()
+    old_derived = derive_ssids(old_seed, ssids)
+    new_seed, new_derived, new_psks = generate_wifi_material(
+        old_seed, args.seed_only, old_derived, ssids
+    )
+
+    data["seed"] = new_seed
+    if not args.seed_only:
+        for plane, psk in new_psks.items():
+            data[plane]["psk"] = psk
+
+    what = "seed only" if args.seed_only else "seed and per-plane PSKs"
+    if args.dry_run:
+        print(f"[dry-run] would rotate {what}; all SSIDs would change and remain unique")
+        return 0
+
+    sops_encrypt_json_as_yaml(WIFI_SECRET, data)
+    if args.rotate_data_key:
+        result = subprocess.run(
+            ["sops", "rotate", "--in-place", str(WIFI_SECRET)],
+            cwd=str(REPO),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RekeyError(
+                "secret values were rotated but the SOPS data key rotation failed; "
+                f"re-run: sops rotate --in-place {WIFI_SECRET.relative_to(REPO)}"
+            )
+
+    print(f"rotated {what} in {WIFI_SECRET.relative_to(REPO)}")
+    print(
+        "all four derived SSIDs changed and are collision-free\n"
+        "\n"
+        "This is a single-generation cutover (the current flat secret schema).\n"
+        "Deploy order and safety:\n"
+        "  1. commit the new SOPS file and deploy it to every AP and client:\n"
+        "       APs: s-nodus (wifi-ap), s-ap-nighthawk, s-ap-alfa, s-router-cobalt-prod\n"
+        "       clients: l-portal, l-portal-unstable, l-esp, l-envil\n"
+        "  2. on l-portal/l-portal-unstable, run nixos-rebuild switch/boot so\n"
+        "     /run/l-portal-initrd-wifi.conf is regenerated from the new unlock entry\n"
+        "  3. do not reboot until the APs advertise the new SSIDs; if the initrd\n"
+        "     cannot associate, the LUKS passphrase/manual-unlock specialisation is\n"
+        "     the fallback (or wire LAN / temporarily host a hotspot to finish a switch)\n"
+        "  4. if a PSK was exposed, keep the rotated values and consider --rotate-data-key\n"
+        "     (and rotate any other consumer of the old PSK)"
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="scripts/rekey",
+        description="Staged SSH key rollover and cobalt Wi-Fi seed rotation.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    ssh = sub.add_parser("ssh", help="rolling SSH identity operations")
+    ssh_sub = ssh.add_subparsers(dest="ssh_command", required=True)
+
+    status = ssh_sub.add_parser("status", help="show manifest generations")
+    status.add_argument("identity", nargs="?")
+    status.set_defaults(func=cmd_ssh_status)
+
+    stage = ssh_sub.add_parser("stage", help="generate a pending key on its host and record it")
+    stage.add_argument("identity")
+    stage.add_argument("--ssh-target", help="override manifest sshTarget (owning host)")
+    stage.add_argument("--key-path", help="override manifest keyPath (stable role path)")
+    stage.add_argument("--sudo", action="store_true", help="run remote operations via sudo")
+    stage.add_argument("--no-sops-update", action="store_true")
+    stage.add_argument("--dry-run", action="store_true")
+    stage.set_defaults(func=cmd_ssh_stage)
+
+    verify = ssh_sub.add_parser("verify", help="prove the pending key works")
+    verify.add_argument("identity")
+    verify.add_argument("--ssh-target", help="override manifest sshTarget (owning host)")
+    verify.add_argument("--key-path", help="override manifest keyPath")
+    verify.add_argument("--target", action="append", help="destination host to test from the owner")
+    verify.add_argument("--sudo", action="store_true")
+    verify.set_defaults(func=cmd_ssh_verify)
+
+    promote = ssh_sub.add_parser("promote", help="switch the stable path to the pending key")
+    promote.add_argument("identity")
+    promote.add_argument("--ssh-target")
+    promote.add_argument("--key-path")
+    promote.add_argument("--sudo", action="store_true")
+    promote.add_argument("--force", action="store_true", help="promote without a recorded verify")
+    promote.add_argument("--dry-run", action="store_true")
+    promote.set_defaults(func=cmd_ssh_promote)
+
+    prune = ssh_sub.add_parser("prune", help="retire the previous generation")
+    prune.add_argument("identity")
+    prune.add_argument("--ssh-target")
+    prune.add_argument("--key-path")
+    prune.add_argument("--sudo", action="store_true")
+    prune.add_argument("--no-remote", action="store_true", help="do not touch the owning host")
+    prune.add_argument("--no-sops-update", action="store_true")
+    prune.add_argument("--dry-run", action="store_true")
+    prune.set_defaults(func=cmd_ssh_prune)
+
+    wifi = sub.add_parser("wifi", help="cobalt Wi-Fi secret operations")
+    wifi_sub = wifi.add_subparsers(dest="wifi_command", required=True)
+
+    check = wifi_sub.add_parser("check", help="validate current SSID derivation")
+    check.set_defaults(func=cmd_wifi_check)
+
+    rotate = wifi_sub.add_parser("rotate", help="rotate seed and PSKs via sops")
+    rotate.add_argument("--seed-only", action="store_true", help="rotate only the derivation seed")
+    rotate.add_argument(
+        "--rotate-data-key",
+        action="store_true",
+        help="also run sops rotate to replace the SOPS data key",
+    )
+    rotate.add_argument("--dry-run", action="store_true")
+    rotate.set_defaults(func=cmd_wifi_rotate)
+
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except RekeyError as error:
+        print(f"rekey: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

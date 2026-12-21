@@ -6,10 +6,11 @@
 }:
 let
   # Public keys of the dedicated remote-builder identities for the hosts allowed
-  # to offload builds to this builder. Each client generates this once with
+  # to offload builds to this builder. Each client generates this with
   # `sudo ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_remote-builder` and
-  # commits the resulting .pub here (see profiles.nixos.nix.remote-builder-client).
-  remoteBuilderKeyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/remote-builder/${host}.pub");
+  # records the resulting .pub under ssh-keys/deadbeef/remote-builder/<host>/ via
+  # ssh-keys/manifest.json (see profiles.nixos.nix.remote-builder-client).
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   imports = [
@@ -146,18 +147,18 @@ in
     cacheSigningKeyFile = config.sops.secrets.nix-cache-signing-key.path;
     emulateSystems = [ "aarch64-linux" ];
     clients = {
-      l-envil.key = remoteBuilderKeyFor "l-envil";
-      l-esp.key = remoteBuilderKeyFor "l-esp";
-      l-portal.key = remoteBuilderKeyFor "l-portal";
-      s-gamma.key = remoteBuilderKeyFor "s-gamma";
+      l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
+      l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
+      l-portal.keys = sshKeys.trustedKeysFor "remote-builder/l-portal";
+      s-gamma.keys = sshKeys.trustedKeysFor "remote-builder/s-gamma";
       # s-nodus (BPI-R4 Pro 4E): 4-core aarch64 board with 4 GiB of RAM.  Its
       # large closures -- the QEMU-inclusive one especially -- cannot be built
       # on the board, so it offloads here.  Small config derivations still
       # build locally (nix.settings.max-jobs = 2) so the board can bootstrap
       # when no builder is reachable.
-      s-nodus.key = remoteBuilderKeyFor "s-nodus";
+      s-nodus.keys = sshKeys.trustedKeysFor "remote-builder/s-nodus";
       # Peer servers rebuild each other, so each trusts the other's remote-builder identity.
-      s-tau.key = remoteBuilderKeyFor "s-tau";
+      s-tau.keys = sshKeys.trustedKeysFor "remote-builder/s-tau";
     };
   };
 

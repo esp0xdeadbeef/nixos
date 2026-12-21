@@ -20,10 +20,7 @@ let
   # SOPS files. Changing that would silently change which secrets decrypt.
   hostName = builtins.baseNameOf (builtins.dirOf __curPos.file);
   identityName = "l-portal";
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
-  # Public keys of the dedicated remote-builder identities for the hosts allowed
-  # to offload builds to this builder (see profiles.nixos.nix.remote-builder-client).
-  remoteBuilderKeyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/remote-builder/${host}.pub");
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   imports = [
@@ -230,18 +227,18 @@ in
     # 8cx Gen 3). No binfmt: it serves aarch64 directly. It is the weakest host
     # (8 cores, 14 GiB, passively cooled), so it is capped to ~2 build cores.
     clients = {
-      l-envil.key = remoteBuilderKeyFor "l-envil";
-      l-esp.key = remoteBuilderKeyFor "l-esp";
-      s-gamma.key = remoteBuilderKeyFor "s-gamma";
-      s-sigma.key = remoteBuilderKeyFor "s-sigma";
+      l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
+      l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
+      s-gamma.keys = sshKeys.trustedKeysFor "remote-builder/s-gamma";
+      s-sigma.keys = sshKeys.trustedKeysFor "remote-builder/s-sigma";
       # s-nodus (BPI-R4 Pro 4E): 4-core aarch64 board with 4 GiB of RAM.  Its
       # large closures cannot be built on the board, so it offloads here -- and
       # l-portal is the native aarch64 builder, so this is the one s-nodus most
       # wants to reach.  Small config derivations still build locally
       # (nix.settings.max-jobs = 2) so the board can bootstrap when no builder
       # is reachable.
-      s-nodus.key = remoteBuilderKeyFor "s-nodus";
-      s-tau.key = remoteBuilderKeyFor "s-tau";
+      s-nodus.keys = sshKeys.trustedKeysFor "remote-builder/s-nodus";
+      s-tau.keys = sshKeys.trustedKeysFor "remote-builder/s-tau";
     };
   };
 
@@ -356,12 +353,8 @@ in
   users.mutableUsers = false;
 
   users.users.deadbeef = {
-    openssh.authorizedKeys.keys = [
-      (keyFor "l-portal")
-      (keyFor "l-esp")
-      (keyFor "l-esp-alt")
-      (keyFor "l-esp-root")
-    ];
+    openssh.authorizedKeys.keys =
+      sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-alt" "l-esp-root" ];
 
     extraGroups = [
       "wheel"

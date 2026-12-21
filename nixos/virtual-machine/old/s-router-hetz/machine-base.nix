@@ -6,7 +6,7 @@
 , ...
 }:
 let
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   networking.hostName = lib.mkForce hostName;
@@ -96,11 +96,8 @@ in
     };
   };
 
-  users.users.root.openssh.authorizedKeys.keys = [
-    (keyFor "admin")
-    (keyFor "l-portal")
-    (keyFor "l-esp")
-  ];
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysForAll [ "admin" "l-portal" "l-esp" ];
 
   networking.firewall.allowedTCPPorts = [ 22 ];
   networking.firewall.checkReversePath = lib.mkForce false;

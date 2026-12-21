@@ -13,7 +13,7 @@
 let
   hostName = builtins.baseNameOf (builtins.dirOf __curPos.file);
   codexUser = "deadbeef";
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   imports = [
@@ -120,9 +120,7 @@ in
       hashedPasswordFile = config.sops.secrets.deadbeef-passwd.path;
       extraGroups = [ "wheel" ];
 
-      openssh.authorizedKeys.keys = [
-        (keyFor "l-envil-llm-jail")
-      ];
+      openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "l-envil-llm-jail";
 
       shell = pkgs.zsh;
     };

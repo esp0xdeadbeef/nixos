@@ -1,14 +1,11 @@
 { lib, relativeRepo, ... }:
 
 let
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
-  users.users.deadbeef.openssh.authorizedKeys.keys = [
-    (keyFor "l-portal")
-    (keyFor "l-esp")
-    (keyFor "l-esp-root")
-  ];
+  users.users.deadbeef.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
 
   sops.age.sshKeyPaths = [
     "/persist/etc/ssh/ssh_host_ed25519_key"
@@ -31,11 +28,8 @@ in
     };
   };
 
-  users.users.root.openssh.authorizedKeys.keys = [
-    (keyFor "l-portal")
-    (keyFor "l-esp")
-    (keyFor "l-esp-root")
-  ];
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
 
   programs.ssh.knownHosts.github-ed25519 = {
     hostNames = [ "github.com" ];

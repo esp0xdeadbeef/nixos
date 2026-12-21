@@ -21,6 +21,7 @@ scripts/check-sops-encrypted.sh --staged
 
 scripts/check-prod-paths.sh --staged
 scripts/check-sops-recipients.sh
+scripts/check-ssh-keys.sh
 scripts/check-flake-lock-paths.sh --staged
 
 if git diff --cached --name-only -- flake.lock | grep -qx flake.lock; then

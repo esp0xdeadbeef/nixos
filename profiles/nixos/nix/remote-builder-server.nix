@@ -39,13 +39,15 @@ in
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
-            # Public key the client uses to authenticate its dedicated
+            # Public keys the client may use to authenticate its dedicated
             # remote-builder identity to this host. This is NOT the client's
             # root login key; it is /root/.ssh/id_remote-builder.pub generated
-            # once on each client (see profiles.nixos.nix.remote-builder-client).
-            key = lib.mkOption {
-              type = lib.types.str;
-              description = "OpenSSH public key of the client's dedicated remote-builder identity.";
+            # on each client (see profiles.nixos.nix.remote-builder-client).
+            # A list because a staged rollover trusts the old and new key
+            # simultaneously until the old generation is pruned.
+            keys = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              description = "OpenSSH public keys of the client's dedicated remote-builder identity.";
             };
           };
         }
@@ -76,7 +78,7 @@ in
       protocol = "ssh-ng";
       write = false;
       trusted = true; # adds `nix-ssh` to nix.settings.trusted-users
-      keys = lib.mapAttrsToList (_host: c: c.key) cfg.clients;
+      keys = lib.concatLists (lib.mapAttrsToList (_host: c: c.keys) cfg.clients);
     };
 
     # Keep alive what this builder realised for its clients, until the 30-day

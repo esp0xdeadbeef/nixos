@@ -8,7 +8,7 @@
 }:
 
 let
-  keyFor = host: lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/${host}.pub");
+  sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
   imports = [
@@ -27,10 +27,8 @@ in
   networking.firewall.allowedTCPPorts = [ 22 ];
 
   services.openssh.enable = true;
-  users.users.root.openssh.authorizedKeys.keys = [
-    (keyFor "l-portal")
-    (keyFor "l-esp")
-  ];
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" ];
 
   users.users.deadbeef = {
     isNormalUser = true;
