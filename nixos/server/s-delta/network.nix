@@ -8,6 +8,14 @@
 {
   networking.useDHCP = lib.mkDefault true;
 
+  # Let the host resolve k3s Service DNS (used by containerd registry mirrors)
+  # through CoreDNS for cluster-local names only; normal DNS stays with DHCP.
+  services.resolved.enable = true;
+  services.resolved.settings.Resolve = {
+    DNS = [ "10.43.0.10" ];
+    Domains = [ "~svc.cluster.local" "~cluster.local" ];
+  };
+
   # Hetzner routes a /64 to this server but does not deliver it by SLAAC, so the
   # address has to be configured. It is a public address and therefore a secret
   # as far as this repository is concerned: it is read at runtime, never written

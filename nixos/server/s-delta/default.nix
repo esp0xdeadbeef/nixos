@@ -4,6 +4,7 @@
 , config
 , relativeRepo
 , profiles
+, pkgs
 , ...
 }:
 let
@@ -113,5 +114,28 @@ in
   # Besides the host's existing persisted ACME/knot/etcd state, /persist also
   # carries the k3s agent state (containerd, node credential, rancher data).
   # This host owns no mail, no DNS zones and no site content. See impermanence.nix.
+  # Containerd on this k3s agent must mirror the public registry hostname to
+  # the in-cluster registry Service; otherwise pods on s-delta try to pull via
+  # the public edge (hairpin/IPv6 failure). The domain/namespace map is SOPS
+  # data so no domain or namespace literal lives in Nix.
+  systemd.services.k3s.preStart = lib.mkAfter ''
+    set -euo pipefail
+    routes_file=${lib.escapeShellArg config.sops.secrets.context_edge_routes.path}
+    for _ in $(seq 1 30); do
+      [ -r "$routes_file" ] && break
+      sleep 1
+    done
+    if [ ! -r "$routes_file" ]; then
+      echo "context edge routes secret is not readable: $routes_file" >&2
+      exit 1
+    fi
+    install -d -m 0755 /etc/rancher/k3s
+    tmp="$(mktemp /etc/rancher/k3s/registries.yaml.XXXXXX)"
+    trap 'rm -f "$tmp"' EXIT
+    ${pkgs.python3}/bin/python3 ${./render-k3s-registry-mirrors.py} "$routes_file" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" /etc/rancher/k3s/registries.yaml
+  '';
+
   system.stateVersion = "26.05";
 }
