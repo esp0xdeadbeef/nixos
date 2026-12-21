@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-SCOPE: process control; the provenance check can fire and can pass
 #
 # scripts/goal-escape-provenance.sh exists because a completion proof was once
 # satisfied by `git init` in a scratch directory plus a commit of the goal

@@ -1505,7 +1505,7 @@ Three facts pin it, each measured, not inferred:
 
 So the fix is a spec-first, three-repository contract change (schema shape →
 model emission and coverage rule → renderer consumption), plus the GAMP chain
-(FS-310-HDS-040-SDS-010-SMS-100 governs it). It must not be done from inside
+(FS-310 governs it). It must not be done from inside
 one renderer, and it must not be made green by adding the hits to the test's
 allowlist — the test says so explicitly, and doing it would leave the fleet
 "consuming the CPM with a validation wrapper around it".
@@ -1658,13 +1658,13 @@ Measured on `single-wan` (control-plane model, `access-admin` p2p interface):
 
 and the tenant interface carries `10.20.15.0/24` twice. The containerlab
 renderer reports these as one authority with several next hops and refuses the
-site (`FS-310-HDS-020-SDS-010-SMS-060: conflicting-next-hop`), which is why five
+site (`FS-310: conflicting-next-hop`), which is why five
 renderer repos are red.
 
 Attempted fix, and why it is wrong: dedupe the emitted tuple
 (destination, next hop, table, metric). It looks right — two identical
 `ip route replace` commands — but it removes routes the model requires:
-`FS-370-HDS-010-SDS-010-SMS-101` then fails with "policy/DS per-lane
+`FS-370` then fails with "policy/DS per-lane
 return-path missing". So those routes ARE distinct selection authorities that
 `routeKey` keeps on purpose (relation identity), and the defect is one layer
 down: each relation's route is emitted with `tableId: null`, so several
@@ -1683,7 +1683,7 @@ Reverted; the control-plane model is back to 274 PASS / 0 FAIL.
 The `single-wan` conflicts are not missing data — the model *declares* multipath
 and nothing downstream carries it:
 
-- intent vocab: `network-labs/GAMP/SMT/FS-481-HDS-010-SDS-010-SMS-010/intent.nix`
+- intent vocab: `network-labs/examples`
   declares `behaviors = [ "equal-cost-multipath" ]` with `selects = [...]`, and
   says outright that "the concurrent equal-cost behavior is declared, not
   inferred from the member count".
@@ -1727,7 +1727,7 @@ Fixed and pushed this round:
   (`render_topology`), because the two writers are different modules and the
   duplicates only coexist in the final exec list; it is token-based because the
   list quotes `sh -c` payloads as `'"'"'` and `re.compile` trips the
-  dynamic-code guard (FS-310-HDS-030-SDS-010-SMS-090).
+  dynamic-code guard (FS-310).
 - containerlab `86c57aa`: removed interface-name literals I had introduced in
   docstrings (SMS-040 forbids them) — my own regression, confirmed against a
   worktree at HEAD.
@@ -1777,13 +1777,13 @@ BLOCKED: the remaining renderer gates need the upstream multipath member set
 ### network-renderer-openconfig is green (2026-11-22)
 
 `5eb5c1a` advanced two inputs and the suite passes, including
-`PASS FS-310-HDS-020-SDS-010-SMS-060 (10 canonical interface(s) published for 5
+`PASS FS-310 (10 canonical interface(s) published for 5
 runtime target(s))`:
 
 - network-control-plane-model `7f33773` -> `48a63ae` (publishes
   `canonicalInterfaces`; the old pin produced "carries 5 runtime target(s) but
   publishes no canonicalInterfaces");
-- network-labs `b3c5b4e` -> `34071ccd` (the pinned FS-230-SMS-040 fixture predates
+- network-labs `b3c5b4e` -> `34071ccd` (the pinned FS-230 fixture predates
   the FS-322 scope migration and still carried `from.uplinks`, rejected by
   network-compiler/lib/correctness/policy/external-selector.nix as
   E_SUPERSEDED_CONTRACT).
@@ -1835,7 +1835,7 @@ failing at their fixtures rather than at their source:
 
 1. **`compileAndBuildFromPaths` short-circuits.** When the input is a
    renderer-input payload it returns `rendererInputPassThrough`, so the canonical
-   keys are never added. Measured on FS-540-SMS-020's `intent-test-clients.nix`:
+   keys are never added. Measured on FS-540's `intent-test-clients.nix`:
    `control_plane_model` keys are `[data, deployment, meta, realization, render]`
    -- no `canonical*`. A renderer cannot consume canonical collections from such
    a fixture no matter what the producer publishes.
@@ -1852,7 +1852,7 @@ Remaining, per renderer:
 - **access-endpoint**: needs endpoint assignments published from the build that
   produced the model (not a pass-through payload), and its fixtures moved from
   `.data.<ent>.<site>.endpointAssignment` to the artifact-level
-  `endpointAssignment`. FS-720-HDS-030-SDS-010-SMS-021's check 1c only requires
+  `endpointAssignment`. FS-720's check 1c only requires
   the source to consume endpoint assignments, so this is not a spec conflict.
 - **nixos renderer**: `canonicalRoutes` is available; SMS-060 needs the multipath
   member set that `network-forwarding-model/.../site-routing.nix` drops (it reads

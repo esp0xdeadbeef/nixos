@@ -116,7 +116,7 @@ in
     (inputs.network-renderer-access-endpoint-nixos.libBySystem.${system}.renderer.canonical.hostModule {
       inherit hostName labSource platformBinding;
 
-      # FS-310-HDS-030-SDS-010-SMS-110 (renderer canonical fail-closed): the
+      # FS-310 (renderer canonical fail-closed): the
       # bundle path has no defaulted `mode`, and the renderer must reject a
       # missing required field (`RR_CANONICAL_FIELD_MISSING`) rather than repair
       # it with a renderer-local `or` default (`RR_BEHAVIORAL_DEFAULT_REJECTED`).

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-SCOPE: process control; an agent's completion proof must name real work
 #
 # AN ESCAPE PROOF THAT A POINTER DOCUMENT SATISFIES IS NOT A PROOF.
 #

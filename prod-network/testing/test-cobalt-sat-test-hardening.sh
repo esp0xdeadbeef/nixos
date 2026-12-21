@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-ID: SMT-NIXOS-COBALT-SAT-HARDENING-001
-# GAMP-SCOPE: software-module-test
 #
 # Focused regression for the cobalt-new emulated SAT readiness/hardening fix.
 # The SAT must wait for the rendered resolver chain and the tenant DHCP DNS

@@ -119,7 +119,7 @@ in
         26.05.20261113.f1e5c35, when both of its members (`mxl_lan3`,
         `cobalt-lan.30`) had no carrier and the whole clients plane was down
         while the radio was fine. See
-        network-site-esp/GAMP/HAT/router-new-wifi-nebula-2026-11-18.md.
+        network-site-esp/GAMP/FS/README.md
 
         Carrier is necessary but not sufficient: a carrier-UP bridge with no
         gateway still breaks Wi-Fi. See `planeAnchors`, which supplies the

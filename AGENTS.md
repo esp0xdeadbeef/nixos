@@ -22,7 +22,7 @@ doing it right takes longer, take that time. In particular:
 
 ## Network layer discipline (network-* repos and this repo's network work)
 
-The GAMP specs are the contract. "It renders / it works" is not evidence
+The FS contract is the contract. "It renders / it works" is not evidence
 you placed a behavior in the right layer.
 
 - There is no single GAMP repo. The canonical spec chain lives in
@@ -43,7 +43,8 @@ you placed a behavior in the right layer.
   consumes and emits), not from the docs alone. Docs that contradict the code
   are a finding, not a license to follow the code.
 - If the URS/FS does not state the responsibility, or states it incorrectly:
-  ADD OR FIX THE REQUIREMENT in `~/github/network-codex-agent/GAMP/` (URS/FS)
+  ADD OR FIX THE REQUIREMENT in `~/github/network-codex-agent/GAMP/FS/README.md`
+  (or site `network-site-esp/GAMP/FS/README.md`); URS stays untouched
   FIRST, in the same change, with the descriptive-category sentence — then
   implement against it. Do not invent layer behavior the spec does not assign,
   and do not "just make it work" in the wrong layer because the spec is silent.
@@ -297,9 +298,9 @@ not triage them away as pre-existing, pinned, environmental, or out of scope.
 - Establish the delta anyway (stash your change, re-run, compare) so you know
 exactly which failures your change introduced — but that is for attribution,
 not for dismissal. The baseline failures still get fixed.
-- Fix each failure **from within the context of the specific SMS / design
+- Fix each failure **from within the context of the specific FS item / owning layer
 document it is testing**. The test encodes a contract; find the owning
-SMS/SDS/HDS/FS item and make the code satisfy it.
+FS item and make the owning code satisfy it.
 - If the documentation the test asserts is stale, no longer relevant, or
 contradicts the current URS/FS, **update the documentation** (and the test)
 to the current contract — do not bend the code to an obsolete spec, and do not

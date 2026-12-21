@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-ID: SMT-NIXOS-COBALT-SAT-FIXES-001
-# GAMP-SCOPE: software-module-test
 #
 # Focused NixOS host/specialization regressions found while bringing up the
 # cobalt-new SAT: Wi-Fi AP plane anchoring and veth discovery, no host VLAN

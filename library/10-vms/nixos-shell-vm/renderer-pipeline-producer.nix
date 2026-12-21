@@ -117,7 +117,7 @@ let
     };
 
   # VM NIC platform binding, built from the host profile's vmNics list. Kept
-  # here (FS-982-SMS-130) so the host profile passes platform-binding material
+  # here (FS-982) so the host profile passes platform-binding material
   # to the producer instead of assembling it inline.
   # The host's deployment facts, as the inventory states them. Same object the CPM
   # publishes as `deploymentHosts`, which is what the platform binding's
@@ -233,7 +233,7 @@ let
   # the renderer's own output, so the binding cannot name containers; it names
   # the host bridge per interface instead (inventory fact: which host bridge an
   # interface name attaches to). Same validated envelope as the VM binding, so
-  # the renderer accepts it (FS-770-HDS-010).
+  # the renderer accepts it (FS-770).
   containerPlatformBinding =
     { hostName, bundle, interfaceBridges, deploymentHosts ? { }, target ? "nixos" }:
     let

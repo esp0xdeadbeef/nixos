@@ -63,14 +63,14 @@ let
 
   nebulaRendererInput' = rendererInput;
 
-  # FS-982-SMS-130: the VM NIC platform binding is produced by the same
+  # FS-982: the VM NIC platform binding is produced by the same
   # boundary, not assembled inline in the host profile.
   # A container-hosted router has no VM NICs, so the binding (and with it the
   # renderer's deployment facts) would be null and no uplink netdev would render.
   # These are the host's own eth0/uplink facts from the inventory.
   deploymentHosts = producer.deploymentHostsFrom inventory;
 
-  # FS-770-HDS-010: a container-hosted target needs the same host attachment a
+  # FS-770: a container-hosted target needs the same host attachment a
   # VM NIC gets. The container binding also carries the host's deployment facts
   # (deployment.hosts), so selecting it for vmNics == [] does not drop the uplink
   # and management network definitions the renderer reads from the same binding.
@@ -100,7 +100,7 @@ let
     # `mgmt`, `iot`, `svc`, `unlock`, ...), and every container attaches to one
     # of those -- measured, the host's own `systemd.network.networks` match
     # exactly br-cobalt-wan and those bridges, never br-lan-trunk. So the binding
-    # named a bridge nothing creates, and FS-770-HDS-010-SDS-010-SMS-010
+    # named a bridge nothing creates, and FS-770
     # correctly refused to start the containers:
     #
     #   CONTAINER_HOST_BRIDGE_MISSING [platform-binding]: container
@@ -147,7 +147,7 @@ let
       }
     );
 
-  # FS-460-HDS-010-SDS-010-SMS-010: a declared "nebula" overlay must be
+  # FS-460: a declared "nebula" overlay must be
   # realized by the Nebula renderer (persistent daemon + in-closure binary +
   # cert/profile secrets); otherwise the host emits an
   # s88-provider-interface-overlay-<name> unit that waits forever for a link

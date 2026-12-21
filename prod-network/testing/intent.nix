@@ -417,7 +417,7 @@ let
     trafficType = "dns";
     # `iterative` + a forwarder is refused (DNS_RECURSION_MODE_INVALID): the mode has to say what the
     # resolver does. The core forwards to the PROVIDER's resolver, which is a runtime fact, not an
-    # address in this model: FS-540-HDS-010-SDS-010-SMS-045 fails closed on "core service addresses
+    # address in this model: FS-540 fails closed on "core service addresses
     # or public resolver addresses hardcoded", and the renderer accepts a forwarding resolver only
     # with one of
     #   upstreamResolvers[kind = "named-core-resolver"], registeredUpstreams, or a provider DNS file.
@@ -903,7 +903,7 @@ in
         # plain, icmp and traceroute classes.
         (allowTenantsToTang {
           site = "neon";
-          tenants = [ "neon-clients" "neon-svc" "neon-iot" "neon-iot-srv" "neon-dmz" "neon-mgmt" ];
+          tenants = [ "vlan2" "vlan3" "vlan7" "vlan8" "neon-clients" "neon-svc" "neon-iot" "neon-iot-srv" "neon-dmz" "neon-mgmt" ];
           unlock = "neon-unlock";
         })
 
@@ -1405,8 +1405,6 @@ in
           unlock = "cobalt-unlock";
         })
         (allowFromTo "allow-mgmt-to-mgmt-dns" 88 (tenantRef "cobalt-mgmt") (serviceRef "mgmt-dns") "dns")
-        (allowFromTo "allow-clients-dns-to-wan" 90 (serviceRef "clients-dns") coreScope "dns")
-        (allowFromTo "allow-svc-dns-to-wan" 91 (serviceRef "svc-dns") coreScope "dns")
         (publicIngress {
           id = "allow-wan-to-s-nebula-cobalt-lighthouse";
           priority = 95;
@@ -1424,9 +1422,6 @@ in
             }
           ];
         })
-        (allowFromTo "allow-iot-dns-to-wan" 93 (serviceRef "iot-dns") coreScope "dns")
-        (allowFromTo "allow-iot-srv-dns-to-wan" 94 (serviceRef "iot-srv-dns") coreScope "dns")
-        (allowFromTo "allow-mgmt-dns-to-wan" 95 (serviceRef "mgmt-dns") coreScope "dns")
         (allowTenantToWan "cobalt-clients" 100)
         # The overlay reachability graph this lab must prove: cobalt-clients
         # reaches neon's vlan2 through the cross-site garnet overlay. The

@@ -74,7 +74,7 @@ let
   # renderer pipeline even on a host where `local.sNodusWanAnchor.enable` is
   # false and no such container exists. With the trial specialisation disabled
   # that lookup made `nixosConfigurations.s-nodus` fail evaluation with the
-  # renderer's fail-closed `FS-310-HDS-010-SDS-010-SMS-110: the bundle publishes
+  # renderer's fail-closed `FS-310: the bundle publishes
   # no 'canonicalFirewallRules'` -- from a container the host never runs. Gate
   # the lookup on `cfg.enable` so a disabled anchor costs nothing to evaluate.
   containerCfg = if cfg.enable then (config.containers.${cfg.container} or null) else null;
@@ -149,7 +149,7 @@ let
     && (claimingVeths == [ ] || builtins.length claimingVeths == builtins.length bareNameBindings);
 
   alertMissing =
-    "FS-770-HDS-010-SDS-010-SMS-010: CONTAINER_WAN_VETH_UNATTACHED [platform-binding]: "
+    "FS-770: CONTAINER_WAN_VETH_UNATTACHED [platform-binding]: "
     + "the renderer did not attach ${cfg.container}:${cfg.interface} to host bridge "
     + "'${cfg.bridge}'. "
     + "Without it the host veth stays qdisc noop / unmanaged / unmastered and the "
@@ -173,7 +173,7 @@ let
   # separately keeps the injection rule honest (attributes were not missing, so
   # nothing is injected) while still naming the owner.
   alertClaimedNotEffective =
-    "FS-770-HDS-010-SDS-010-SMS-010: CONTAINER_WAN_VETH_CLAIMED_NOT_EFFECTIVE "
+    "FS-770: CONTAINER_WAN_VETH_CLAIMED_NOT_EFFECTIVE "
     + "[platform-binding]: the renderer set "
     + "${lib.concatStringsSep ", " (map (v: "containers.${cfg.container}.extraVeths.\"${v}\".hostBridge") claimingVeths)} "
     + "= '${cfg.bridge}', but emitted no 40-<hostveth>.network unit and no primary "

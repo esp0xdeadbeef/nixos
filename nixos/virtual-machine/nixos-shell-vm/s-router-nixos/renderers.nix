@@ -37,7 +37,7 @@ let
     rootLockIdentity = builtins.hashString "sha256" (builtins.readFile ../../../../flake.lock);
   };
 
-  # FS-982-SMS-130: the VM NIC platform binding is produced by the producer
+  # FS-982: the VM NIC platform binding is produced by the producer
   # boundary from the host profile's vmNics list.
   # A container-hosted router has no VM NICs, so the binding (and with it the
   # renderer's deployment facts) would be null and no uplink netdev would render.

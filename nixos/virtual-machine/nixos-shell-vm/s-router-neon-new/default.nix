@@ -132,7 +132,7 @@ in
       };
     }
     # garnet overlay PKI + lighthouse endpoint for the neon core node
-    # (FS-460-HDS-010-SDS-010-SMS-010). The Nebula renderer bind-mounts these
+    # (FS-460). The Nebula renderer bind-mounts these
     # exact names into the core-vpn-garnet-neon container.
     // (lib.genAttrs
       [

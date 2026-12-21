@@ -54,9 +54,9 @@
 #   route only to the policy-side lane name, while addForTarget merges entries
 #   into the *selector target's own* interfaces. On a selector target that name
 #   does not exist, so the route was dropped and the renderer guard
-#   (FS-270-HDS-010-SDS-010-SMS-020, relation-selection-rules.nix:132) aborted
+#   (FS-270, relation-selection-rules.nix:132) aborted
 #   every cobalt container render:
-#     error: FS-270-HDS-010-SDS-010-SMS-020: route selector lacks its exact CPM
+#     error: FS-270: route selector lacks its exact CPM
 #            policy-table reachability route
 #   The route is now emitted for the selector lane as well (same canonical route
 #   content, both names are model fields; addForTarget only attaches to
@@ -83,7 +83,7 @@
 # produced instead of an FS-270 abort
 #   /nix/store/zigf1zb96n1727dmaraz4swfix1qjv67-nixos-system-s-nodus-cobalt-router-new-...drv
 # where before the same command failed with
-#   error: FS-270-HDS-010-SDS-010-SMS-020: route selector lacks its exact CPM
+#   error: FS-270: route selector lacks its exact CPM
 #          policy-table reachability route
 # The remaining work is building/deploying that derivation; because .16 cannot
 # obtain the non-substitutable linux-6.18.60 output, the build is being run on
@@ -284,7 +284,7 @@ in
         container config currently fails to EVALUATE under the 26.11
         network-* input chain with
 
-          error: FS-310-HDS-010-SDS-010-SMS-110: the bundle publishes no
+          error: FS-310: the bundle publishes no
           'canonicalFirewallRules' for this target; the renderer will not
           build firewall policy (use the canonical collection from
           network-control-plane-model; network-realization-schema b041584)
@@ -707,7 +707,7 @@ in
         # 100.64.0.18 never converged.  The plane's real anchor is the
         # `access-clients` veth serving 10.2.30.1, which the renderer puts in a
         # DIFFERENT bridge (`clients`).  See
-        # network-site-esp/GAMP/HAT/router-new-wifi-nebula-2026-11-18.md.
+        # network-site-esp/GAMP/FS/README.md
         #
         # Do not "fix" that here: which bridge carries the tenant veth is
         # inventory/renderer realization (`transitBridges.*.parentUplink`), not

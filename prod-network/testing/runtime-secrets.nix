@@ -38,7 +38,7 @@ in
 
     # The same delegated /48 parent is delivered to every wan-allowed neon
     # tenant; the renderer carves its explicit /64 slot from it (FS-030/FS-040,
-    # FS-350-HDS-010-SDS-010-SMS-060).
+    # FS-350).
     subnet-ipv6-neon-mgmt = {
       sopsFile = inventoryRuntimeSecretFile;
       key = "subnet-ipv6";

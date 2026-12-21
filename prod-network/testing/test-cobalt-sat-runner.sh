@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# GAMP-ID: SMT-NIXOS-COBALT-SAT-RUNNER-001
-# GAMP-SCOPE: software-module-test
 #
 # Focused regressions for the deterministic cobalt-new SAT runner:
 #   * every invocation must supply a fresh run id that changes the nixosTest
@@ -52,9 +50,9 @@ grep -Fq 'SAT RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" \
 # symlinks at the STAGED nixos source, not at a machine-local checkout.
 grep -Fq 'site_fixture="$work/site-fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: runner does not stage site egress-chain fixture" >&2; exit 1; }
-grep -Fq 'cp -a "$SITE_REPO/GAMP/HAT/dnsperf/hatdns" "$site_fixture/GAMP/HAT/dnsperf/"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
+grep -Fq 'cp -a "$SITE_REPO/fat/dnsperf/hatdns" "$site_fixture/fat/dnsperf/"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: staged site fixture omits dnsperf/hatdns required by tenant-resolver.nix" >&2; exit 1; }
-grep -Fq 'ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
+grep -Fq 'ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/fat/egress-chain/model/intent-cobalt.nix"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: staged site model intent does not point at staged nixos source" >&2; exit 1; }
 grep -Fq 'SITE_REPO="$site_fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: SAT build does not consume staged site fixture" >&2; exit 1; }

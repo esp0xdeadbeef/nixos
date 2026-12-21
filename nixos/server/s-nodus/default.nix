@@ -139,7 +139,7 @@ in
   # Before this is deployed, confirm two things that the disable-note in
   # cobalt-router-new.nix:273-288 made preconditions:
   #   1. the pinned renderer chain no longer aborts with
-  #      FS-310-HDS-010-SDS-010-SMS-110 (missing `canonicalFirewallRules`);
+  #      FS-310 (missing `canonicalFirewallRules`);
   #   2. `nixosConfigurations.s-nodus` still EVALUATES and BUILDS -- the whole
   #      host closure is blocked by an eval failure here, not just the entry.
   # Re-run `nix build .#nixosConfigurations.s-nodus.config.system.build.toplevel`

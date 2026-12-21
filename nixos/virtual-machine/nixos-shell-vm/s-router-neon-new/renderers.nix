@@ -63,7 +63,7 @@ let
 
   nebulaRendererInput' = rendererInput;
 
-  # FS-982-SMS-130: the VM NIC platform binding is produced by the same
+  # FS-982: the VM NIC platform binding is produced by the same
   # boundary, not assembled inline in the host profile.
   # A container-hosted router has no VM NICs, so the binding (and with it the
   # renderer's deployment facts) would be null and no uplink netdev would render.
@@ -98,7 +98,7 @@ let
       }
     );
 
-  # FS-460-HDS-010-SDS-010-SMS-010: a declared "nebula" overlay must be
+  # FS-460: a declared "nebula" overlay must be
   # realized by the Nebula renderer (persistent daemon + in-closure binary +
   # cert/profile secrets); otherwise the host emits an
   # s88-provider-interface-overlay-<name> unit that waits forever for a link

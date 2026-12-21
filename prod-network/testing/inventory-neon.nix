@@ -299,7 +299,7 @@ let
     // {
       services = {
         dns = {
-          # FS-540-HDS-010-SDS-010-SMS-045: the provider's resolver address is a
+          # FS-540: the provider's resolver address is a
           # runtime fact. The core resolver is a forwarder (`recursionMode =
           # "forwarding"` in the shared intent), and the renderer accepts a
           # forwarding mode only with a named-core resolver, a registered
@@ -1692,7 +1692,7 @@ in
                   node = "core-vpn-garnet-neon";
                   # The lighthouse's own overlay (mesh) address, so a peer/client
                   # site can build its static-host-map without having the
-                  # lighthouse node locally (FS-460-HDS-010-SDS-010-SMS-010).
+                  # lighthouse node locally (FS-460).
                   addr4 = "10.80.0.1/24";
                   addr6 = "fd42:dead:beef:80::1/64";
                   endpoint = "198.51.100.102";
@@ -1704,7 +1704,7 @@ in
                 core-vpn-garnet-neon = {
                   addr4 = "10.80.0.1/24";
                   addr6 = "fd42:dead:beef:80::1/64";
-                  # Target-only facts (FS-460-HDS-010-SDS-010-SMS-010): the
+                  # Target-only facts (FS-460): the
                   # container/interface this overlay node runs in, and its
                   # nebula group membership.
                   service = {

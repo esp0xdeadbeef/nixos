@@ -1,4 +1,4 @@
-{ hostName ? "s-router-cobalt" }:
+{ hostName ? "s-router-cobalt-new" }:
 let
   prodHost = hostName;
   dnsRuntime = import ./dns-runtime-addresses-cobalt.nix;
@@ -92,7 +92,7 @@ let
   #   10.1.0.40 -> 10.1.1.8:53   reaches the core; the core answers
   #   10.1.1.8  -> 10.1.0.40:53  reply leaves by cor-wan-eca (the WAN)
   #
-  # FS-540-HDS-010-SDS-010-SMS-045 D1: the resolver's runtime identity is its
+  # FS-540 D1: the resolver's runtime identity is its
   # node-stable service identity, and that identity keeps the modelled internal
   # return path. `addressAuthority = "model-allocated-service-prefix"` gives the
   # resolver its loopback address; the fabric routes those /32s on every hop. So
@@ -268,11 +268,11 @@ let
     // {
       services = {
         dns = {
-          # FS-540-HDS-010-SDS-010-SMS-045: the provider's resolver address is a
+          # FS-540: the provider's resolver address is a
           # runtime fact. The DNS renderer materializes this file into unbound's
           # forwarding zones at boot (`dns-provider-forwarders.service`), so the
           # model names WHERE the upstream is published, never the address.
-          # The HAT's fake ISP writes it (GAMP/HAT/egress-chain/isp/cobalt.nix);
+          # The FAT fake ISP writes it (fat/egress-chain/isp/cobalt.nix);
           # production writes it from the provider's DHCP answer.
           dnsFile = "/run/secrets/isp-dns";
           allowFrom = [
@@ -753,7 +753,7 @@ let
             tenant = "cobalt-dmz";
             interface = "tenant-cobalt-dmz";
             subnet = "10.2.60.0/24";
-            poolStart = "10.2.20.20";
+            poolStart = "10.2.60.20";
             poolEnd = "10.2.60.200";
             router = "10.2.60.1";
             leaseStatePath = "/var/lib/kea/dmz.leases";
@@ -1414,7 +1414,7 @@ in
                   ra.enable = false;
                   healthCheck = {
                     enable = true;
-                    # FS-470-HDS-010-SDS-010-SMS-041: "an enabled probe likewise
+                    # FS-470: "an enabled probe likewise
                     # requires services.healthCheck.interval". This contract
                     # enabled the probe without one, so the renderer rejected the
                     # whole overlay and the cobalt HAT stopped building:
@@ -1425,13 +1425,13 @@ in
                   };
                 };
               };
-              # FS-460-HDS-010-SDS-010-SMS-070: this overlay carries a full
+              # FS-460: this overlay carries a full
               # providerContract, so the inventory MUST realize its terminator and
               # its carriage interface. `runtimeNodes = { }` published provider
               # material with no runtime interface, and the CPM refused the whole
               # site:
               #
-              #   FS-460-HDS-010-SDS-010-SMS-070: overlay 'onyx' carries provider
+              #   FS-460: overlay 'onyx' carries provider
               #   material at cpm.data...overlays.onyx but not at
               #   inventory.controlPlane.sites...overlays.onyx
               #
@@ -1524,7 +1524,7 @@ in
                   ra.enable = false;
                   healthCheck = {
                     enable = true;
-                    # FS-470-HDS-010-SDS-010-SMS-041: "an enabled probe likewise
+                    # FS-470: "an enabled probe likewise
                     # requires services.healthCheck.interval". This contract
                     # enabled the probe without one, so the renderer rejected the
                     # whole overlay and the cobalt HAT stopped building:
@@ -1535,7 +1535,7 @@ in
                   };
                 };
               };
-              # FS-460-HDS-010-SDS-010-SMS-070: same requirement as `onyx` above.
+              # FS-460: same requirement as `onyx` above.
               # The overlay carries a providerContract, so the inventory must
               # realize its terminator and carriage interface; an empty
               # `runtimeNodes` is the empty projection the CPM rejects.
@@ -1557,7 +1557,7 @@ in
                   node = "core-vpn-garnet-neon";
                   # The lighthouse's own overlay (mesh) address, so this
                   # client site builds its static-host-map without needing the
-                  # lighthouse node locally (FS-460-HDS-010-SDS-010-SMS-010).
+                  # lighthouse node locally (FS-460).
                   addr4 = "10.80.0.1/24";
                   addr6 = "fd42:dead:beef:80::1/64";
                   endpoint = "198.51.100.102";
@@ -1569,7 +1569,7 @@ in
                 core-vpn-garnet-cobalt = {
                   addr4 = "10.80.0.2/24";
                   addr6 = "fd42:dead:beef:80::2/64";
-                  # Target-only facts (FS-460-HDS-010-SDS-010-SMS-010): the
+                  # Target-only facts (FS-460): the
                   # container/interface this overlay node runs in, and its
                   # nebula group membership.
                   service = {
