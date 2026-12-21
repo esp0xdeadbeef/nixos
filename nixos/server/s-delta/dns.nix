@@ -146,6 +146,12 @@ let
         echo "  - id: transfer-peers"
         echo "    address: [ $peers ]"
         echo "    action: transfer"
+        # ACME DNS-01 tokens are written by the admin-app pods over the
+        # cluster/Nebula network; localhost is used by operator checks.  Only
+        # cluster-internal sources may send dynamic updates.
+        echo "  - id: local-update"
+        echo "    address: [ 127.0.0.1, ::1, 10.42.0.0/16, 100.64.0.21/32, 100.64.0.22/32 ]"
+        echo "    action: update"
         echo "zone:"
         i=0
         for d in $(tr -s ' ' '\n' < "$zone_list" | grep -v '^$'); do
@@ -179,7 +185,7 @@ let
           # Explicit transfer permission for the provider's nameservers, so a
           # joined (secondary) zone can be created in the panel without waiting
           # for another deployment.
-          echo "    acl: [ transfer-peers ]"
+          echo "    acl: [ transfer-peers, local-update ]"
           # Never write the signed zone back to the staged file: it would be
           # re-loaded as DNSSEC material that may not match the keystore the DS
           # is derived from.
