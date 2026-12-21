@@ -17,9 +17,14 @@ let
   };
 
   # dcr000/nvdriver gp100-int15: the GP100 (Tesla P100) signed runtime and
-  # opt-in cold POST path. Upstream master stops before CUDA context creation
-  # on a P100 in a VM (GPFIFO_SCHEDULE timeout) and rejects a cold card's zero
-  # CSTATUS before DEVINIT.
+  # opt-in cold POST path. Checked 2026-12-21 against upstream v0.4.0
+  # (84225abe) and master: upstream still does not POST a cold Pascal P100
+  # (issue #488; cold_post_if_needed only covers GV100 and gp104/gp107, and a
+  # cold GP100 is refused by legacy_runtime_capacity), nor does it have the
+  # GP100 PMU clock/voltage plan (gp100_pmu/gp100_ladder) this host needs.
+  # Upstream PR #1792 (Land GP100/P100 bring-up on current master) is open
+  # and unmerged; track that instead of this fork once it lands. The bus-01
+  # ladder patch and gp100-replay-01.bin are per-card data for this P100.
   nvdriverSource = pkgs.fetchFromGitHub {
     owner = "dcr000";
     repo = "nvdriver";
