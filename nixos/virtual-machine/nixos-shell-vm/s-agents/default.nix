@@ -35,6 +35,11 @@ in
     publicKeys = [ cacheIdentities.caches.fleet.publicKey ];
   };
 
+  # The VM manager boots the kernel/initrd directly from the host store; a
+  # bootloader is neither needed nor installable inside this guest.
+  boot.loader.grub.enable = lib.mkForce false;
+  boot.loader.systemd-boot.enable = lib.mkForce false;
+
   sops.defaultSopsFile = relativeRepo.sourcePath "secrets/s-agents.yaml";
   sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
 
