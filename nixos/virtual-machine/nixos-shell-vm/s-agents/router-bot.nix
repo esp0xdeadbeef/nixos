@@ -206,75 +206,8 @@ in
 
   # The performance agent implements the profiler/warmer; this service only
   # dispatches it. The agent may edit router-bot scripts, not systemd units.
-  systemd.services.router-perf-audit = {
-    description = "Nix evaluation performance agent";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ] ++ environment ++ [
-        "ROUTER_AGENT_TIMEOUT=86400"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-perf-audit.sh";
-    };
-  };
-
-  systemd.timers.router-perf-audit = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnBootSec = "2min";
-      OnUnitActiveSec = "10min";
-      Persistent = true;
-    };
-  };
-
   # Runs the profiler the performance agent implements. It is skipped until
   # that script exists, so the first boot does not fail the unit.
-  systemd.services.router-nix-profile = {
-    description = "Nix evaluation profiler and cache warmer";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-        "ROUTER_PROFILE_TIMEOUT=14400"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "0";
-      Nice = 10;
-      IOSchedulingClass = "idle";
-      ExecCondition = "${pkgs.bash}/bin/bash -c 'test -x /persist/home/deadbeef/router-bot/bin/router-nix-profile.sh'";
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-nix-profile.sh";
-    };
-  };
-
-  systemd.timers.router-nix-profile = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnBootSec = "2h";
-      OnUnitActiveSec = "24h";
-      Persistent = true;
-    };
-  };
-
   # One end date for every router-bot timer. Extend routerBotEndDate above
   # rather than editing individual units. This disables, never deletes, the
   # timer units and their state.
@@ -297,79 +230,11 @@ in
 
   # Periodic scanner for CI cache, lock-file, offline, and deviation signals.
   # The scanner starts one fixer agent; it does not repair CI itself.
-  systemd.services.router-ci-audit = {
-    description = "CI cache and deviation audit";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ] ++ environment ++ [
-        "ROUTER_AGENT_TIMEOUT=86400"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-ci-audit.sh";
-    };
-  };
-
   # Disabled on purpose: a scanner over every network-* failure bypasses the
   # strict upstream-first repo barrier in router-loop.sh. CI signals are now
   # handled by the barrier repo's own loop, not by a second global scanner.
-  systemd.timers.router-ci-audit = {
-    wantedBy = lib.mkForce [ ];
-    timerConfig = {
-      OnBootSec = "10min";
-      OnUnitActiveSec = "15min";
-      Persistent = false;
-    };
-  };
-
   # Run the local neon and cobalt proof chains continuously. A failure starts
   # one fixer agent; the loop does not edit the proof result itself.
-  systemd.services.router-proof-chain = {
-    description = "Neon and cobalt local proof chain";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ] ++ environment ++ [
-        "ROUTER_AGENT_TIMEOUT=86400"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      # Router evaluations can take 4-8 hours; do not kill a healthy eval at
-      # the old ten-minute service timeout.
-      TimeoutStartSec = "57600";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-proof-chain.sh";
-    };
-  };
-
-  systemd.timers.router-proof-chain = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnBootSec = "10min";
-      OnUnitActiveSec = "15min";
-      Persistent = true;
-    };
-  };
-
   # Always-on NixOS eval watcher. It does not use an LLM to evaluate; it runs
   # the host eval loop and hands every checkout/eval error to one fixer agent.
   systemd.services.router-nixos-eval-watch = {
@@ -436,39 +301,6 @@ in
   # The other timers watch one component. This one asks whether the whole
   # pipeline is making progress and re-drives the deterministic merge queue
   # when an open transaction is blocked with no live agent.
-  systemd.services.router-health-watch = {
-    description = "Router global progress watchdog";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-health-watch.sh";
-    };
-  };
-
-  systemd.timers.router-health-watch = {
-    # The permanent repair supervisor below owns the gate; the one-shot timer
-    # would race it and start duplicate agents.
-    wantedBy = lib.mkForce [ ];
-    timerConfig = {
-      OnBootSec = "3min";
-      OnUnitActiveSec = "5min";
-      Persistent = true;
-    };
-  };
-
   # Keep one repair agent in the transaction gate permanently. The timer above
   # is only a watchdog; this service restarts the agent when it exits while the
   # transaction is still open and blocked.
@@ -499,71 +331,9 @@ in
 
   # A dirty worktree is work. Run a dedicated dispatcher; it refuses to start
   # while any Pi agent is alive and never touches protected production paths.
-  systemd.services.router-dirty-watch = {
-    description = "Router dirty-worktree repair dispatcher";
-    after = [ "network-online.target" "router-tmux-server.service" ];
-    wants = [ "network-online.target" "router-tmux-server.service" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-dirty-dispatch.sh";
-    };
-  };
-
-  systemd.timers.router-dirty-watch = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnBootSec = "2min";
-      OnUnitActiveSec = "5min";
-      Persistent = true;
-    };
-  };
-
   # Weekly spec refresh and full GAMP validation. The updater updates
   # network-codex-agent/GAMP and ~/github/GAMP-for-agents, rebuilds the
   # content-addressed prelude, and validates every GAMP trace/test/SMS/SMT row.
-  systemd.services.router-spec-update = {
-    description = "Weekly GAMP spec update and full validation";
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "6h";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-spec-update.sh";
-    };
-  };
-
-  systemd.timers.router-spec-update = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "Sun *-*-* 03:30:00";
-      Persistent = true;
-      RandomizedDelaySec = "15m";
-    };
-  };
-
   # Emulated cobalt-new SAT with a Wi-Fi client. Production/current surfaces
   # stay untouched; fake SOPS material and the fake ISP are test-only.
   systemd.services.router-cobalt-new-sat = {
@@ -603,35 +373,4 @@ in
 
   # Test-model KISS review/cleanup. Dispatches a Pi agent when the testing
   # intent/inventory files are not yet marked clean for their current hash.
-  systemd.services.router-site-model-review = {
-    description = "Dispatch testing site-model KISS cleanup agent";
-    after = [ "network-online.target" "router-tmux-server.service" ];
-    wants = [ "network-online.target" "router-tmux-server.service" ];
-    unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
-    serviceConfig = {
-      Type = "oneshot";
-      User = "deadbeef";
-      Group = "users";
-      WorkingDirectory = "/persist/home/deadbeef/router-bot";
-      Environment = [
-        "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
-      ];
-      StandardInput = "null";
-      KillMode = "process";
-      TimeoutStartSec = "300";
-      Nice = 10;
-      ExecStart = "${pkgs.bash}/bin/bash /persist/home/deadbeef/router-bot/bin/router-site-model-review-dispatch.sh";
-    };
-  };
-
-  systemd.timers.router-site-model-review = {
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 07:00:00";
-      Persistent = true;
-      RandomizedDelaySec = "10m";
-    };
-  };
-
 }
