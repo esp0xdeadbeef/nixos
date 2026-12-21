@@ -311,6 +311,91 @@ creation_rules:
           - *l-esp-deadbeef
           - *l-esp-deadbeef-27bf57e2
 
+  - path_regex: '^(secrets/)*s-bscp\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *l-portal-u
+          - *l-portal-r
+          - *l-portal-root
+          - *l-portal-root-dc8c31fb
+          - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
+          - *l-envil-root
+          - *l-envil-root-e4d7460b
+          - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
+          - *l-esp-root
+          - *l-esp-root-971de738
+          - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
+          - *s-sigma-nixos-proxmox-replacement
+          - *s-sigma
+          - *s-sigma-c59acfbf
+          - *s-tau
+          - *s-tau-5120de99
+          - *s-gamma
+          - *s-gamma-31835aac
+          - *s-delta
+          - *s-delta-b2ceebd9
+          - *s-k3s-tau
+          - *s-k3s-tau-07a52808
+          - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
+          - *s-k3s-sigma-key
+          - *s-nodus
+          - *s-nodus-eec070a6
+          - *s-test-vm-impermanence-root
+          - *s-router-vpn-impermanence-root
+          - *s-router-impermanence-root
+          - *s-router-impermanence-root-b223e1a0
+          - *s-lxc-router-root
+          - *s-gameserver
+          - *s-gameserver-5a8093b4
+          - *s-router-edge
+          - *s-router-edge-adec3624
+          - *s-router-legacy-edge
+          - *s-infra
+          - *s-infra-40cc126d
+          - *s-nebula
+          - *s-nebula-00d92995
+          - *s-nebula-garnet
+          - *s-test
+          - *s-test-4e205472
+          - *s-router-core
+          - *s-router-core-f458fcde
+          - *s-router-upstream-selector
+          - *s-router-upstream-selector-04be9b31
+          - *s-router-legacy-core
+          - *s-router-access
+          - *s-router-access-eab49e9b
+          - *s-router-test
+          - *s-router-nixos
+          - *s-router-nixos-live-hat
+          - *s-router-nixos-runtime
+          - *s-router-nixos-runtime-20c02669
+          - *s-agents-r
+          - *s-agents-r-596a8803
+          - *s-agents-u
+          - *s-agents-u-73f990a8
+          - *l-envil-llm-jail
+          - *l-envil-llm-jail-root
+          - *l-envil-llm-jail-user
+          - *legacy-shared-router
+          - *s-router-clab
+          - *s-router-clab-85d85fd9
+          - *hetz-test
+          - *s-router-neon-prod
+          - *s-router-legacy-prod
+          - *s-router-neon
+          - *s-router-neon-420a96e6
+          - *s-router-cobalt
+          - *s-router-cobalt-new
+          - *s-router-cobalt-new-d95d8ba4
+          - *s-router-cobalt-prod
+          - *s-ap-alfa
+          - *s-mail-classifier
+
   - path_regex: '^(secrets/)*general-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
