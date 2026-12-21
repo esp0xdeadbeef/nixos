@@ -77,6 +77,23 @@ covers, at minimum, `prod-network/prod/`, `prod-network/current/`, any
 - When in doubt, stop and ask. An unauthorized touch of these paths is never
   a lesser error than an incomplete task.
 
+## SAT is operator-owned; no self-granted SSH access
+
+- SAT on a real `-new` host (`s-router-cobalt-new`, `s-router-neon-new`, etc.)
+  is an **explicit user validation step**, not an autonomous agent task. Agents
+  must not run SAT, schedule SAT, or treat an emulated VM as SAT.
+- The emulated environment is **FAT** (factory acceptance test): real rendered
+  router/containers, fake ISP only, ephemeral test-only SOPS material, wired
+  and emulated Wi-Fi clients. Everything must be caught and proven in FAT
+  first; only after FAT is green may the operator be asked to perform SAT.
+- Agents and agent boxes (`s-agents`, `s-sigma`, `s-tau`, `codex-jail`,
+  containers) must **never** add themselves or any other agent host to
+  `authorized_keys`, `ssh-keys/`, host configs, `profiles.nixos.ssh.*`, or any
+  production/new router host to gain access for tests or SAT.
+- On `s-nodus` and `-new` routers only the operator keys (`l-esp`, `l-portal`)
+  are allowed. Never expand that list without explicit, current, per-session
+  user permission. If access is missing, stop and ask the operator.
+
 ## Git safety (applies to every repo, not just network-*)
 
 Never discard work to "get back to a baseline". The working tree is the
