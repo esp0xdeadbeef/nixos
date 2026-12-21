@@ -64,6 +64,7 @@ in
 
     systemd.tmpfiles.rules = [
       "d ${cfg.dataDir} 0700 etcd etcd -"
+      "d ${dirOf cfg.dataDir}/etcd-snapshots 0700 root root -"
     ];
 
     services.etcd = {
