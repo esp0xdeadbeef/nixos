@@ -902,6 +902,9 @@ def validate_wifi_secret(data: dict) -> tuple[str, dict[str, dict]]:
         psk = entry.get("psk")
         if not isinstance(psk, str) or not psk:
             raise RekeyError(f"secret entry '{plane}.psk' is missing")
+        ssid = entry.get("ssid")
+        if not isinstance(ssid, str) or not ssid:
+            raise RekeyError(f"secret entry '{plane}.ssid' is missing")
         planes[plane] = entry
     return seed, planes
 
@@ -934,10 +937,18 @@ def cmd_wifi_check(args: argparse.Namespace) -> int:
     ssids = read_ssids()
     derived = derive_ssids(seed, ssids)
     print(f"cobalt-wifi secret structure ok: {len(planes)} planes")
+    mismatched = []
     for plane in WIFI_PLANES:
         digest = hashlib.sha256(derived[plane].encode()).hexdigest()[:12]
         print(f"  {plane}: derived-ssid-sha256={digest}")
+        if planes[plane]["ssid"] != derived[plane]:
+            mismatched.append(plane)
+    if mismatched:
+        raise RekeyError(
+            "stored ssid does not match derived SSID for: " + ", ".join(mismatched)
+        )
     print("all derived SSIDs are unique (AP and client derivations agree)")
+    print("stored per-plane ssid fields match the derived SSIDs")
     return 0
 
 
@@ -951,9 +962,10 @@ def cmd_wifi_rotate(args: argparse.Namespace) -> int:
     )
 
     data["seed"] = new_seed
-    if not args.seed_only:
-        for plane, psk in new_psks.items():
-            data[plane]["psk"] = psk
+    for plane in WIFI_PLANES:
+        data[plane]["ssid"] = new_derived[plane]
+        if not args.seed_only:
+            data[plane]["psk"] = new_psks[plane]
 
     what = "seed only" if args.seed_only else "seed and per-plane PSKs"
     if args.dry_run:

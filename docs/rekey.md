@@ -75,7 +75,9 @@ separate rotation problem and are not handled by this manifest.
 (`s-nodus`, `s-ap-nighthawk`, `s-ap-alfa`, `s-router-cobalt-prod`) and clients
 (`l-portal`, `l-portal-unstable`, `l-esp`, `l-envil`). The `seed` derives every
 plane SSID through `profiles/nixos/network/wifi-ssid-derive.sh`; each plane has
-its own `psk`.
+its own `psk` and a cached `ssid` field that must match the derived value.
+`wifi check` verifies that every stored `ssid` matches the current seed, and
+`wifi rotate` rewrites the `ssid` fields together with the seed.
 
 ```bash
 scripts/rekey wifi check
