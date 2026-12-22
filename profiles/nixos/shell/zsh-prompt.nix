@@ -21,21 +21,6 @@ let
       null;
   isServer = hostPath != null && lib.hasPrefix "nixos/server/" hostPath;
 
-  # oh-my-zsh's cache holds one compinit dump for every shell on the host (see
-  # the compinit note below), so its owner and mode have to be ones every
-  # shell can write, not the ones of whichever user happened to log in first.
-  # oh-my-zsh refreshes the dump with `rm -f "$ZSH_COMPDUMP"`, so a cache
-  # created by another user (root via `sudo -i`, then the normal user again)
-  # makes every later shell print a permission-denied error and rebuild cold.
-  # A plain `mkdir` in the shell init cannot fix that, because a normal user
-  # cannot chgrp to a group it is not a member of and root must not own a
-  # cache the normal user then updates, so the directory is declared in
-  # `config` below.
-  zshCacheDir = "/persist/var/cache/oh-my-zsh";
-  zshCacheGroup = config.users.users.${defaultUser}.group or "users";
-  persistMount = config.local.impermanence.persistPath or "/persist";
-  hasPersistentRoot = config.local.impermanence.enable or false;
-
   # oh-my-zsh's compinit is the single largest fixed cost of an interactive
   # shell (~0.5 s cold vs ~35 ms warm).  Two things must be true for it to stay
   # warm:
@@ -46,17 +31,19 @@ let
   #      dump path.  Both were cold on every shell and each paid the full cost.
   #      oh-my-zsh owns compinit here, so the global one is disabled.
   #   2. The dump must survive a reboot.  These hosts boot from a tmpfs root, so
-  #      anything under $HOME is discarded and the dump was cold after every
-  #      boot.  The dump is redirected under /persist when it is mounted.
+  #      most of $HOME is discarded.  The cache lives at the per-user
+  #      `$HOME/.cache/oh-my-zsh`, which the impermanence profile bind-mounts
+  #      from the persistent home.
+  #
+  # The cache is per-user rather than a shared /persist/var/cache directory:
+  # oh-my-zsh adds `$ZSH_CACHE_DIR/completions` to fpath, and zsh's compaudit
+  # rejects a group-writable cache parent, while making it root-owned read-only
+  # breaks `rm -f "$ZSH_COMPDUMP"` for normal users.  Keeping each user's cache
+  # in their own persisted home avoids both failure modes.
   #
   # The dump path is fixed (not host/version templated) because a single
   # persistent path can only back one dump; omz validates the content anyway
   # (it appends its revision + fpath and rebuilds when they change).
-  #
-  # NOTE: the /persist check is resolved at *runtime* on purpose.  Evaluating it
-  # with `builtins.pathExists "/persist"` would probe the machine running the
-  # evaluation (the builder / CI), not the host booting the config, and would
-  # bake in the wrong answer.
 
   role =
     if isServer then
@@ -108,19 +95,6 @@ in
       };
     };
 
-    # Declare the shared shell cache next to the variable that points at it.
-    # `d` creates it on hosts that predate this rule and `Z` re-applies the
-    # shared ownership on every boot (tmpfiles processes lines in listed
-    # order), so a cache one user already claimed is repaired.  The setgid bit
-    # keeps files created inside it on the shared group.  Hosts without a
-    # persistent root use the per-user `$HOME/.cache/oh-my-zsh` fallback and
-    # need no rule.
-    systemd.tmpfiles.rules =
-      lib.optionals (hasPersistentRoot && zshCacheDir != persistMount) [
-        "d ${zshCacheDir} 2775 root ${zshCacheGroup} -"
-        "Z ${zshCacheDir} 2775 root ${zshCacheGroup} -"
-      ];
-
     users.defaultUserShell = lib.mkOverride 900 pkgs.zsh;
 
     programs.zsh = {
@@ -143,19 +117,12 @@ in
           DISABLE_AUTO_UPDATE=true
           DISABLE_UPDATE_PROMPT=true
 
-          # Keep the compinit dump and omz cache off the tmpfs root so a warm
-          # dump survives reboots (see the compinit note in this module).
-          # Both variables are read by $ZSH/oh-my-zsh.sh, which is sourced after
-          # this block.
-          if [[ -d ${persistMount} ]]; then
-            ZSH_CACHE_DIR=${zshCacheDir}
-          else
-            ZSH_CACHE_DIR="$HOME/.cache/oh-my-zsh"
-          fi
+          # Keep the compinit dump and omz cache per-user in the home cache
+          # directory, which impermanence persists (see the compinit note in
+          # this module).  Both variables are read by $ZSH/oh-my-zsh.sh, which
+          # is sourced after this block.
+          ZSH_CACHE_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}/oh-my-zsh"
           ZSH_COMPDUMP="''${ZSH_CACHE_DIR}/.zcompdump"
-          # The directory is declared by this module's tmpfiles rule on hosts
-          # with a persistent root; only step in when it is genuinely missing so
-          # a shell never mistakes a permission problem for a missing cache.
           if [[ ! -d "$ZSH_CACHE_DIR" ]]; then
             mkdir -p -- "$ZSH_CACHE_DIR" 2>/dev/null || true
           fi

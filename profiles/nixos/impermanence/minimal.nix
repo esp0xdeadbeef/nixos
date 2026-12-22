@@ -101,7 +101,7 @@ in
       text = ''
         persist_path=${persistPath}
 
-        for path in "$persist_path/var" "$persist_path/var/lib" "$persist_path/var/log" /var /var/lib /var/log; do
+        for path in "$persist_path" "$persist_path/var" "$persist_path/var/lib" "$persist_path/var/log" /var /var/lib /var/log; do
           if [ -d "$path" ]; then
             chown root:root "$path"
             chmod 0755 "$path"

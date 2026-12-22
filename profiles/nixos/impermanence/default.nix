@@ -448,6 +448,10 @@ let
     ".config/nix"
     ".config/sops"
     ".cache/nix-index"
+    # Per-user oh-my-zsh cache (completions and the shared-for-reboot
+    # compinit dump).  A per-user directory keeps compaudit happy and avoids
+    # the cross-user ownership fight of a shared /persist/var/cache cache.
+    ".cache/oh-my-zsh"
   ]
   ++ aercUserDirs
   ++ gearyUserDirs
@@ -732,7 +736,16 @@ in
       ''
     );
 
+    # systemd-tmpfiles refuses to touch paths below a persistent root that is
+    # owned by a non-root user ("Detected unsafe path transition ..."), so a
+    # single accidental `chown -R deadbeef /persist` silently disables every
+    # rule below it.  Reassert the mountpoint root first; tmpfiles processes
+    # lines in order, and the child rules are then allowed to adjust their own
+    # directories (e.g. /persist/var/cache back to 0755 so every user can
+    # traverse it).
     systemd.tmpfiles.rules = [
+      "d ${cfg.persistPath} 0755 root root -"
+      "d ${cfg.persistPath}/var 0755 root root -"
       "d ${cfg.persistPath}/etc 0755 root root -"
       "d ${cfg.persistPath}/etc/ssh 0755 root root -"
       "d ${cfg.persistPath}/var/cache 0755 root root -"
