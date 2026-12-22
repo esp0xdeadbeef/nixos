@@ -173,6 +173,12 @@ in
 
   system.stateVersion = lib.mkForce "26.05";
 
+  # sops-nix runs during initrd activation, before impermanence mounts the
+  # persisted /root/.config/sops/age directory in stage 2.  Point it at the
+  # backing file on /persist directly; the host-provided SSH key path remains
+  # as a fallback for guests that have one provisioned.
+  sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
+
   sops.secrets =
     (lib.listToAttrs (
       map
