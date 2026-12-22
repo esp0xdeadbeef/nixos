@@ -20,6 +20,8 @@ let
   runtimeRoot = cfg.runtimeRoot;
   postfixRuntimeDir = "${runtimeRoot}/mail/postfix";
   dovecotRuntimeDir = "${runtimeRoot}/mail/dovecot";
+  rspamdRuntimeDir = "${runtimeRoot}/mail/rspamd";
+  publishedLocalpartsFile = "${rspamdRuntimeDir}/published-localparts";
   mailTlsFullchainPath = cfg.tls.fullchainPath;
   mailTlsKeyPath = cfg.tls.keyPath;
   sharedSenderLoginMap = "${postfixRuntimeDir}/shared-vaccounts";
@@ -64,6 +66,7 @@ let
       networkAddressEnvPath
       pkgs
       postfixRuntimeDir
+      publishedLocalpartsFile
       sharedSenderLoginMap
       ;
     outboundPublicBind = cfg.outboundPublicBind;
@@ -316,6 +319,7 @@ in
             mailRuntimeConfigUnit
             "postfix.service"
             "dovecot.service"
+            "rspamd.service"
           ];
         };
       }
@@ -329,6 +333,7 @@ in
                 mailRuntimeConfigUnit
                 "postfix.service"
                 "dovecot.service"
+                "rspamd.service"
               ];
             };
           })
@@ -340,6 +345,7 @@ in
       "d ${runtimeRoot}/mail 0755 root root -"
       "d ${postfixRuntimeDir} 0750 root postfix -"
       "d ${dovecotRuntimeDir} 0750 root dovecot2 -"
+      "d ${rspamdRuntimeDir} 0750 root rspamd -"
       "d /var/lib/postfix/data 0700 postfix postfix -"
       "z /var/lib/postfix/data 0700 postfix postfix -"
       "z /var/lib/postfix/data/master.lock 0600 postfix postfix -"
@@ -608,11 +614,17 @@ in
     # for the rest of the boot, silently disabling every RBL, SPF, DKIM, URIBL
     # and hostname check it has. Wait for the resolver to be populated instead.
     systemd.services.rspamd = {
-      wants = [ "network-online.target" ];
+      wants = [
+        "network-online.target"
+        mailRuntimeConfigUnit
+      ];
+      requires = [ mailRuntimeConfigUnit ];
       after = [
         "network-online.target"
         "dhcpcd.service"
+        mailRuntimeConfigUnit
       ];
+      environment.CATCHALL_PUBLISHED_LOCALPARTS_FILE = publishedLocalpartsFile;
     };
 
     services.rspamd = {

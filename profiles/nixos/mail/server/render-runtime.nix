@@ -10,6 +10,7 @@
 , outboundPublicBind ? true
 , pkgs
 , postfixRuntimeDir
+, publishedLocalpartsFile
 , sharedSenderLoginMap
 }:
 
@@ -38,6 +39,7 @@ pkgs.writeShellApplication {
       --tls-fullchain ${lib.escapeShellArg mailTlsFullchainPath} \
       --tls-key ${lib.escapeShellArg mailTlsKeyPath} \
       --shared-sender-login-map ${lib.escapeShellArg sharedSenderLoginMap} \
+      --published-localparts ${lib.escapeShellArg publishedLocalpartsFile} \
       ${lib.optionalString (!outboundPublicBind) "--skip-public-bind"}
   '';
 }

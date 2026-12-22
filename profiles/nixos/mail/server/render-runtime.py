@@ -146,6 +146,7 @@ def main() -> None:
     parser.add_argument("--tls-fullchain", required=True)
     parser.add_argument("--tls-key", required=True)
     parser.add_argument("--shared-sender-login-map", required=True)
+    parser.add_argument("--published-localparts", required=True)
     parser.add_argument(
         "--skip-public-bind",
         action="store_true",
@@ -173,6 +174,11 @@ def main() -> None:
     subprocess.run(["chown", "root:dovecot2", str(dovecot_dir)], check=True)
 
     vdomains = postfix_dir / "vdomains"
+    published_localparts_file = Path(args.published_localparts)
+    published_localparts_file.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    subprocess.run(
+        ["chown", "root:rspamd", str(published_localparts_file.parent)], check=True
+    )
     vdomains_raw = postfix_dir / "vdomains.raw"
     valias_domains = postfix_dir / "valias_domains"
     valias_domains_raw = postfix_dir / "valias_domains.raw"
@@ -197,8 +203,11 @@ def main() -> None:
         shared_vaccounts,
         local_sender_reject,
         passwd_file,
+        published_localparts_file,
     ):
         f.write_text("")
+
+    published_localparts: set[str] = set()
 
     first_domain = ""
     canonical_domain = ""
@@ -231,6 +240,16 @@ def main() -> None:
                 die(f"mailbox set is missing MAILBOX_DOMAIN: {mailbox_set_path}")
             if not account_ids:
                 die(f"mailbox set is missing MAILBOX_ACCOUNTS: {mailbox_set_path}")
+
+            if catchall_target:
+                localpart = catchall_target.partition("@")[0].strip().lower()
+                if localpart:
+                    published_localparts.add(localpart)
+            for alias_spec in mailbox_aliases_str.split():
+                alias_localpart = alias_spec.partition("=")[0].strip()
+                localpart = alias_localpart.partition("@")[0].strip().lower()
+                if localpart:
+                    published_localparts.add(localpart)
             if not first_domain:
                 first_domain = domain
             if is_default_set and not canonical_domain:
@@ -268,6 +287,13 @@ def main() -> None:
                 owner_domain = address.partition("@")[2]
                 owner_local = address.partition("@")[0]
                 owner_home = f"/var/vmail/{owner_domain}/{owner_local}"
+
+                published_localparts.add(owner_local.lower())
+                for alias in aliases_str.replace(",", " ").split():
+                    alias = alias.strip()
+                    localpart = alias.partition("@")[0].strip().lower()
+                    if localpart:
+                        published_localparts.add(localpart)
 
                 if not password:
                     die(f"mail account is missing PASSWORD: {account_ref}")
@@ -332,6 +358,10 @@ def main() -> None:
 
     if not first_domain:
         die("no mailbox set domains were configured")
+
+    with open(published_localparts_file, "w") as f:
+        for localpart in sorted(published_localparts):
+            f.write(f"{localpart}\n")
 
     # Emit each Dovecot login once. Primary accounts win over aliases; this
     # already happened for the aliases above, so a plain dict is enough here.
@@ -420,6 +450,8 @@ def main() -> None:
         subprocess.run(["chmod", "0640", str(f)], check=True)
     subprocess.run(["chown", "root:dovecot2", str(passwd_file)], check=True)
     subprocess.run(["chmod", "0440", str(passwd_file)], check=True)
+    subprocess.run(["chown", "root:rspamd", str(published_localparts_file)], check=True)
+    subprocess.run(["chmod", "0640", str(published_localparts_file)], check=True)
 
     # Postmap
     for f in (

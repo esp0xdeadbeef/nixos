@@ -18,13 +18,43 @@
 
 local rspamd_logger = require "rspamd_logger"
 
-local PUBLISHED_LOCALPARTS = {
-  chris = true,
-  contact = true,
-  abuse = true,
-  postmaster = true,
-  security = true,
-}
+-- The published localparts are rendered from the encrypted mailbox/account
+-- SOPS sets by render-runtime.py into a host-runtime file. Keeping them out of
+-- this script avoids committing any real mailbox local parts in plaintext.
+local function load_published_localparts()
+  local published = {}
+  local path = os.getenv("CATCHALL_PUBLISHED_LOCALPARTS_FILE")
+  if not path or path == "" then
+    rspamd_logger.errx(
+      rspamd_config,
+      "catchall_rcpt: CATCHALL_PUBLISHED_LOCALPARTS_FILE is not set"
+    )
+    return published
+  end
+
+  local file, err = io.open(path, "r")
+  if not file then
+    rspamd_logger.errx(
+      rspamd_config,
+      "catchall_rcpt: cannot read %s: %s",
+      path,
+      err
+    )
+    return published
+  end
+
+  for line in file:lines() do
+    local localpart = line:match("^%s*(.-)%s*$"):lower()
+    if localpart ~= "" then
+      published[localpart] = true
+    end
+  end
+  file:close()
+
+  return published
+end
+
+local PUBLISHED_LOCALPARTS = load_published_localparts()
 
 -- rspamd exposes parsed Received headers as plain Lua tables. The envelope
 -- recipient of each hop is under the "for" key (a Lua keyword, so indexed
