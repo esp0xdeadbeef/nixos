@@ -120,6 +120,11 @@
     # query makes the reply return through this edge, where conntrack restores
     # the original destination.
     extraCommands = ''
+      # The old home Nebula mesh (100.64.0.0/16) is not part of this host anymore.
+      # Reject explicitly so stray probes cannot leak via the default route and
+      # so the old mesh gateway is never reachable from the public edge.
+      iptables -C OUTPUT -d 100.64.0.0/16 -j REJECT --reject-with icmp-admin-prohibited 2>/dev/null ||
+        iptables -I OUTPUT 1 -d 100.64.0.0/16 -j REJECT --reject-with icmp-admin-prohibited
       iptables -t nat -C POSTROUTING -o nebula.cluster -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE 2>/dev/null ||
         iptables -t nat -A POSTROUTING -o nebula.cluster -p tcp -m multiport --dports 25,465,587,993,143 -j MASQUERADE
       iptables -t nat -C POSTROUTING -o nebula.cluster -p udp --dport 5353 -j MASQUERADE 2>/dev/null ||
