@@ -29,6 +29,15 @@
   local.nixosShellHost.secrets.enable = false;
   local.users.primary.name = "deadbeef";
 
+  # This VM has no root SSH identity. Its SOPS identity is the standalone age
+  # key provisioned at /persist/root/.config/sops/age/keys.txt, whose public
+  # key is the &s-mail-classifier anchor in .sops.yaml.  The inherited
+  # persist-root-ssh profile points at a non-existent
+  # /persist/root/.ssh/id_ed25519, which made sops-install-secrets emit an
+  # empty /run/secrets.d/age-keys.txt and fail to decrypt every mailbox secret.
+  sops.age.keyFile = "/persist/root/.config/sops/age/keys.txt";
+  sops.age.sshKeyPaths = lib.mkForce [ ];
+
   users.users.deadbeef = {
     isNormalUser = true;
     hashedPassword = "!";
