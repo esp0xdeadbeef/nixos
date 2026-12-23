@@ -245,9 +245,8 @@ def main() -> None:
                 localpart = catchall_target.partition("@")[0].strip().lower()
                 if localpart:
                     published_localparts.add(localpart)
-            for alias_spec in mailbox_aliases_str.split():
-                alias_localpart = alias_spec.partition("=")[0].strip()
-                localpart = alias_localpart.partition("@")[0].strip().lower()
+            for alias_spec in mailbox_aliases_str.replace(",", " ").split():
+                localpart = alias_spec.partition("=")[0].strip().lower()
                 if localpart:
                     published_localparts.add(localpart)
             if not first_domain:
@@ -290,8 +289,7 @@ def main() -> None:
 
                 published_localparts.add(owner_local.lower())
                 for alias in aliases_str.replace(",", " ").split():
-                    alias = alias.strip()
-                    localpart = alias.partition("@")[0].strip().lower()
+                    localpart = alias.partition("=")[0].strip().lower()
                     if localpart:
                         published_localparts.add(localpart)
 
