@@ -25,4 +25,28 @@
     syncModels = lib.mkDefault (config.services.ollama.loadModels != [ ]);
   };
 
+  # `ollama rm` only deletes blobs referenced by a manifest, so staging
+  # leftovers such as `blobs/split-gguf-*` from obsolete split-GGUF imports
+  # survive `syncModels`. Prune every store entry not referenced by a remaining
+  # manifest after the model loader finishes. The loader is the single writer
+  # for this store, so pruning it directly is safe once it has succeeded.
+  systemd.services = lib.mkIf
+    (
+      config.services.ollama.enable && config.services.ollama.syncModels
+    )
+    {
+      ollama-models-gc = {
+        description = "Remove unreferenced Ollama model store entries";
+        after = [ "ollama-model-loader.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+        };
+        script = ''
+          exec ${lib.getExe pkgs.python3} ${./ollama-models-gc.py} \
+            ${lib.escapeShellArg config.services.ollama.modelsDir}
+        '';
+      };
+
+      ollama-model-loader.onSuccess = [ "ollama-models-gc.service" ];
+    };
 }
