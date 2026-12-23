@@ -95,10 +95,11 @@ in
       streamConfig = ''
         include /run/s-delta/context-edge-stream.conf;
 
-        # Public 443 is a TLS SNI pre-reader: nested context hostnames are
-        # passed raw to the per-context edge filter (TLS terminates in the
-        # owning context); every other name goes to the local nginx TLS vhost
-        # on 4443, which keeps terminating the existing public certificate.
+        # Public 443 is a TLS SNI pre-reader: one-label portal/app context
+        # hosts and custom context host rules are passed raw to the
+        # per-context edge filter (TLS terminates in the owning context); every
+        # other name goes to the local nginx TLS vhost on 4443, which keeps
+        # terminating the existing public certificate.
         server {
           listen 443;
           listen [::]:443;
@@ -376,7 +377,7 @@ in
     };
 
     systemd.services.s-delta-context-edge-config = {
-      description = "Render public-edge nested-context routing from SOPS";
+      description = "Render public-edge context routing from SOPS";
       before = [ "nginx.service" ];
       requiredBy = [ "nginx.service" ];
       wants = [ "sops-install-secrets.service" ];

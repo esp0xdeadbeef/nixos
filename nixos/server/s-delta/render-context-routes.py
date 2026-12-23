@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Render nginx stream/HTTP nested-context routing from a SOPS JSON map.
+"""Render nginx stream/HTTP context routing from a SOPS JSON map.
 
 Input is a JSON object keyed by the environment primary domain, e.g.
-``{"<domain>": {"tls_port": 9445, "http_port": 9082}}``.  Nested hostnames are
-``<label>.<32-hex-client-id>.<domain>``; everything else keeps the existing
-nginx TLS vhost on 127.0.0.1:4443.  Nested TLS is passed raw to the per-context
-edge filter (no termination here); nested HTTP goes to that environment's edge
-filter HTTP listener so ACME HTTP-01 and redirects work.
+``{"<domain>": {"tls_port": 9445, "http_port": 9082}}``.  Context hostnames are
+the one-label portal/app hosts (``<prefix>-<32-hex-client-id>.<domain>``) and
+explicit custom rules (``<label>.<32-hex-client-id>.<domain>``); everything
+else keeps the existing nginx TLS vhost on 127.0.0.1:4443.  Context TLS is
+passed raw to the per-context edge filter (no termination here); context HTTP
+goes to that environment's edge filter HTTP listener, which still enforces the
+exact hostname registry and fails closed.
 """
 from __future__ import annotations
 
@@ -70,15 +72,18 @@ def main(argv: list[str]) -> int:
         if not PORT_RE.fullmatch(http_port) or not (1 <= int(http_port) <= 65535):
             raise SystemExit(f"invalid context edge HTTP port for {domain}")
         escaped = re.escape(domain)
-        hex32 = "[0-9a-fA-F]" * 32
+        hex32 = "[0-9a-fA-F]{32}"
+        one_label = f"(?:admin|client|artex|pentagi|openwebui|shell)-{hex32}"
+        custom_nested = f"[A-Za-z0-9-]+\\.{hex32}"
+        host_pattern = f"(?:{one_label}|{custom_nested})\\.{escaped}"
         stream.append(
-            f"  ~^[A-Za-z0-9-]+\\.{hex32}\\.{escaped}$ 127.0.0.1:{int(tls_port)};"
+            f"  ~^{host_pattern}$ 127.0.0.1:{int(tls_port)};"
         )
         http.extend([
             "server {",
             "  listen 80;",
             "  listen [::]:80;",
-            f"  server_name ~^[A-Za-z0-9-]+\\.{hex32}\\.{escaped}$;",
+            f"  server_name ~^{host_pattern}$;",
             "  location / {",
             f"    proxy_pass http://127.0.0.1:{int(http_port)};",
             "    proxy_http_version 1.1;",
