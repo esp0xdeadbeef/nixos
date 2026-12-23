@@ -1,5 +1,7 @@
 { startOnBootInstances ? [ "s-test" ]
 , excludeInstances ? [ ]
+, autoRolloutInstances ? [ ]
+, autoRolloutSchedule ? "*-*-* 00,04,08,12,16,20:00:00"
 }:
 { config
 , inputs
@@ -465,6 +467,41 @@ in
     maxConcurrentBuilds = 1;
     persistentDirectory = "/persist/vm-persists";
     instances = lib.listToAttrs (map mkInstance keptVms);
+  };
+
+  # Host auto-upgrade builds new VM images and admits them as
+  # host-generation candidates, but nixos-shell-vm-manager intentionally does
+  # not restart a running guest on its own. Roll out those candidates on a
+  # timer so k3s (and the rest of the guest closure) updates automatically;
+  # the manager still performs its normal health-gated promotion and rollback.
+  systemd.services.k3s-vm-auto-rollout = lib.mkIf (autoRolloutInstances != [ ]) {
+    description = "Roll out admitted host-generation VM candidates";
+    path = [
+      config.system.build.nixosShellVmManagerOperatorCommands
+      pkgs.systemd
+      pkgs.jq
+      pkgs.coreutils
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "root";
+      Nice = 10;
+      TimeoutStartSec = "1200s";
+    };
+    script = ''
+      ${builtins.readFile ./k3s-vm-auto-rollout.sh}
+    '';
+    scriptArgs = lib.concatMapStringsSep " " lib.escapeShellArg autoRolloutInstances;
+  };
+
+  systemd.timers.k3s-vm-auto-rollout = lib.mkIf (autoRolloutInstances != [ ]) {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = autoRolloutSchedule;
+      Persistent = true;
+      AccuracySec = "30s";
+      Unit = "k3s-vm-auto-rollout.service";
+    };
   };
 
   system.build.vmImages = lib.mapAttrs (_: instance: instance.image) (
