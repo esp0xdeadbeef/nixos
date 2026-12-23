@@ -47,6 +47,9 @@ let
       radio = { inherit band iface channel country; } // lib.optionalAttrs (vhtCenterIdx != null) { inherit vhtCenterIdx; };
       inherit planes;
       inherit (spec) deriveOrder;
+      # On 2.4GHz only, keep the OLD-SEED cobalt-clients BSS during seed
+      # migration; the builder enables it when the radio band is 2g.
+      legacyClients = true;
     };
 
   country = "NL";

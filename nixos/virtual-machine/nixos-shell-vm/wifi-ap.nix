@@ -34,6 +34,8 @@
   planes
 , # Deterministic SSID derivation order (from ./wifi-ssids.nix).
   deriveOrder
+, # Also advertise OLD-SEED cobalt-clients on the 2.4GHz radio during migration.
+  legacyClients ? false
 ,
 }:
 let
@@ -44,17 +46,26 @@ let
 
   ctrl = "/run/ap";
 
+  legacyBasePlane = lib.findFirst (p: p.plane == "cobalt-clients") null planes;
+  legacyEnabled = legacyClients && radio.band == "2g" && legacyBasePlane != null;
+  legacyBase = if legacyEnabled then legacyBasePlane // { legacy = true; } else null;
+  allPlanes = planes ++ lib.optional legacyEnabled legacyBase;
+
   # Give each plane a VAP interface. The first plane uses the radio's base
   # interface (the rt2800usb/mt7925u bring the base up as wlan0 reliably);
   # the rest are created as wlan0-1, wlan0-2, ...
   vaps = lib.imap0
     (i: p: p // { iface = if i == 0 then radio.iface else "${radio.iface}-${toString i}"; })
-    planes;
+    allPlanes;
 
   varName = plane: lib.replaceStrings [ "-" ] [ "_" ] plane;
+  planeId = v: if v.legacy or false then "${v.plane}-old" else v.plane;
 
-  # "iface:plane:bridge:keyMgmt" specs consumed by the conf loop.
-  confSpecs = lib.concatMapStringsSep " " (v: "\"${v.iface}:${v.plane}:${v.bridge}:${v.keyMgmt}\"") vaps;
+  legacyVap = lib.findFirst (v: v.legacy or false) null vaps;
+  clientsVap = lib.findFirst (v: v.plane == "cobalt-clients" && !(v.legacy or false)) null vaps;
+
+  # "iface:planeId:bridge:keyMgmt" specs consumed by the conf loop.
+  confSpecs = lib.concatMapStringsSep " " (v: "\"${v.iface}:${planeId v}:${v.bridge}:${v.keyMgmt}\"") vaps;
 
   # Shared 802.11 PHY settings (constant across the radio's BSSes). The channel
   # is a determined value; ap_isolate=1 keeps intra-BSS frames going through the
@@ -143,22 +154,34 @@ let
 
   pskLines = lib.concatMapStrings
     (p: ''
-      pass_${varName p.plane}=$("$YQ" -r '.${p.pskKey}.psk' "$SEC")
+      pass_${varName p.plane}=$("$YQ" -r '.generations.SEED["${p.pskKey}"].psk' "$SEC")
     '')
     planes;
 
-  caseArms = lib.concatMapStrings
-    (p: ''
-      ${p.plane}) ssid="$ssid_${varName p.plane}"; pass="$pass_${varName p.plane}" ;;
+  caseArms = lib.concatMapStringsSep "\n"
+    (v: ''
+      ${planeId v}) ssid="$ssid_${varName v.plane}${lib.optionalString (v.legacy or false) "_old"}"; pass="$pass_${varName v.plane}${lib.optionalString (v.legacy or false) "_old"}"; ready=${if v.legacy or false then "$legacy_ready" else "1"} ;;
     '')
-    planes;
+    vaps;
+
+  legacyDeriveLines = lib.optionalString legacyEnabled ''
+    ssid_${varName "cobalt-clients"}_old=""
+    pass_${varName "cobalt-clients"}_old=""
+    seed_old=$("$YQ" -r '.generations["OLD-SEED"].seed // ""' "$SEC")
+    legacy_ready=0
+    if [ -n "$seed_old" ] && [ "$seed_old" != "$seed" ]; then
+      ssid_${varName "cobalt-clients"}_old=$(${deriveSsid} "$seed_old" cobalt-clients ${ssidList} /dev/null)
+      pass_${varName "cobalt-clients"}_old=$("$YQ" -r '.generations["OLD-SEED"]["cobalt-clients"].psk // ""' "$SEC")
+      if [ -n "$pass_${varName "cobalt-clients"}_old" ]; then legacy_ready=1; fi
+    fi
+  '';
 
   hostapdConf = pkgs.writeShellScript "make-ap-hostapd-conf" ''
     set -euo pipefail
     mkdir -p /run/ap
     YQ=${pkgs.yq-go}/bin/yq
     SEC=/run/secrets/cobalt-wifi
-    seed=$("$YQ" -r '.seed' "$SEC")
+    seed=$("$YQ" -r '.generations.SEED.seed' "$SEC")
 
     # SSIDs are a pure function of seed:plane, so every radio derives the same
     # SSID for a given plane without sharing any runtime state.  (The derivation
@@ -172,6 +195,10 @@ let
     # Passphrases.
     ${pskLines}
 
+    # Migration BSS: OLD-SEED cobalt-clients on 2.4GHz, only when the old
+    # generation exists and differs from the current seed.
+    ${legacyDeriveLines}
+
     # One config per VAP, one hostapd process per config.
     for spec in ${confSpecs}; do
       iface="''${spec%%:*}"
@@ -180,9 +207,14 @@ let
       rest="''${rest#*:}"
       bridge="''${rest%%:*}"
       keyMgmt="''${rest#*:}"
+      ready=1
       case "$plane" in
         ${caseArms}
       esac
+      if [ "$ready" != 1 ]; then
+        rm -f "/run/ap/$iface.conf"
+        continue
+      fi
       # disable_pmksa_caching: a stale AP-side PMKSA for a client's (often
       # randomised) MAC makes hostapd offer a cached PMKID that the client can
       # no longer use; the association then succeeds but the key handshake
@@ -243,6 +275,9 @@ let
           pkgs.gnugrep
           pkgs.iproute2
         ];
+        unitConfig = lib.optionalAttrs (v.legacy or false) {
+          ConditionPathExists = "/run/ap/${v.iface}.conf";
+        };
         serviceConfig = {
           ExecStart = "${pkgs.hostapd}/bin/hostapd /run/ap/${v.iface}.conf";
           Restart = "always";
@@ -276,6 +311,71 @@ let
         '';
       };
     };
+  legacyGuardUnit = "cobalt-wifi-legacy-guard-${radio.iface}";
+  legacyGuardServices = lib.optionalAttrs legacyEnabled {
+    ${legacyGuardUnit} = {
+      description = "Retire the OLD-SEED cobalt-clients BSS after the idle grace window";
+      after = [ "ap-conf-${radio.iface}.service" ];
+      path = [
+        pkgs.coreutils
+        pkgs.gawk
+        pkgs.gnugrep
+        pkgs.iw
+        pkgs.systemd
+      ];
+      serviceConfig.Type = "oneshot";
+      script = ''
+        set -euo pipefail
+        new_iface=${clientsVap.iface}
+        old_iface=${legacyVap.iface}
+        old_unit=ap-${legacyVap.iface}.service
+        state=/run/cobalt-wifi-legacy-guard.state
+        grace=86400
+        now=$(date +%s)
+        count_authorized() {
+          local iface="$1" out
+          out=$(${pkgs.iw}/bin/iw dev "$iface" station dump 2>/dev/null || true)
+          if printf '%s\n' "$out" | grep -q 'authorized:'; then
+            printf '%s\n' "$out" | awk '/^Station /{if (a) c++; a=0; next} /authorized: yes/{a=1} END{if (a) c++; print c+0}'
+          else
+            printf '%s\n' "$out" | grep -c '^Station ' || true
+          fi
+        }
+        new_count=$(count_authorized "$new_iface")
+        old_count=$(count_authorized "$old_iface")
+        if ! systemctl is-active --quiet "$old_unit"; then
+          if [ "$new_count" -eq 0 ]; then
+            systemctl start "$old_unit" || true
+          fi
+          rm -f "$state"
+          exit 0
+        fi
+        if [ "$new_count" -gt 0 ] && [ "$old_count" -eq 0 ]; then
+          since=$(cat "$state" 2>/dev/null || true)
+          if ! [[ "$since" =~ ^[0-9]+$ ]]; then
+            since=$now
+            printf '%s\n' "$since" > "$state"
+          fi
+          if [ $((now - since)) -ge "$grace" ]; then
+            systemctl stop "$old_unit" || true
+            rm -f "$state"
+          fi
+        else
+          rm -f "$state"
+        fi
+      '';
+    };
+  };
+  legacyGuardTimers = lib.optionalAttrs legacyEnabled {
+    ${legacyGuardUnit} = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitActiveSec = "1min";
+        Unit = "${legacyGuardUnit}.service";
+      };
+    };
+  };
 in
 assert lib.assertMsg (missingDerive == [ ])
   "wifi-ap: planes missing from deriveOrder: ${toString (map (p: p.plane) missingDerive)}";
@@ -327,5 +427,6 @@ assert lib.assertMsg (missingDerive == [ ])
         ${vapCreate}
       '';
     };
-  } // lib.listToAttrs (map mkApUnit vaps);
+  } // lib.listToAttrs (map mkApUnit vaps) // legacyGuardServices;
+  systemd.timers = legacyGuardTimers;
 }

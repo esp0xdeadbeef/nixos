@@ -16,24 +16,48 @@ let
 
   envName = name: lib.toUpper (lib.replaceStrings [ "-" ] [ "_" ] name);
   envVar = name: field: "${envName name}_${field}";
+  shellVar = name: lib.replaceStrings [ "-" ] [ "_" ] name;
+  yq = "${pkgs.yq-go}/bin/yq";
 
-  mkEnvLines = lib.concatMapStrings
+  # SSIDs are always derived at runtime from the generation seed; the cached
+  # `ssid` field in the SOPS file exists only for `scripts/rekey wifi check`
+  # and human inspection, never as an input here.
+  mkCurrentLines = lib.concatMapStrings
     (net: ''
-      printf '%s=%s\n' '${envVar net.name "SSID"}' "$(${deriveSsid} "$seed" '${net.name}' ${ssidList} "$used")" >> /run/cobalt-wifi.env
-      printf '%s=%s\n' '${envVar net.name "PSK"}' "$(${pkgs.yq-go}/bin/yq -r '.["${net.name}"].psk' /run/secrets/cobalt-wifi)" >> /run/cobalt-wifi.env
+      ssid_${shellVar net.name}=$(${deriveSsid} "$seed" '${net.name}' ${ssidList} "$used")
+      psk_${shellVar net.name}=$(${yq} -r '.generations.SEED["${net.name}"].psk' /run/secrets/cobalt-wifi)
+      printf '%s=%s\n' '${envVar net.name "SSID"}' "$ssid_${shellVar net.name}" >> /run/cobalt-wifi.env
+      printf '%s=%s\n' '${envVar net.name "PSK"}' "$psk_${shellVar net.name}" >> /run/cobalt-wifi.env
+    '')
+    cfg.networks;
+
+  mkOldLines = lib.concatMapStrings
+    (net: ''
+      if [ -n "$old_seed" ] && [ "$old_seed" != "$seed" ]; then
+        old_ssid_${shellVar net.name}=$(${deriveSsid} "$old_seed" '${net.name}' ${ssidList} "$old_used")
+        old_psk_${shellVar net.name}=$(${yq} -r '.generations["OLD-SEED"]["${net.name}"].psk' /run/secrets/cobalt-wifi)
+      else
+        old_ssid_${shellVar net.name}=$ssid_${shellVar net.name}
+        old_psk_${shellVar net.name}=$psk_${shellVar net.name}
+      fi
+      printf '%s=%s\n' '${envVar net.name "SSID_OLD"}' "$old_ssid_${shellVar net.name}" >> /run/cobalt-wifi.env
+      printf '%s=%s\n' '${envVar net.name "PSK_OLD"}' "$old_psk_${shellVar net.name}" >> /run/cobalt-wifi.env
     '')
     cfg.networks;
 
   # NetworkManager has no per-profile "prefer this band" knob, so 5GHz
-  # preference is expressed as two profiles per network: a higher-priority one
-  # pinned to band "a" (5GHz) and a lower-priority band "bg" (2.4GHz) fallback.
-  # When a 5GHz BSS is in range the higher priority wins; when it is not, the
-  # 5GHz profile matches no AP and NM autoconnects the fallback instead.
+  # preference is expressed as profiles pinned to band "a" (5GHz) and "bg"
+  # (2.4GHz). The SEED generation keeps higher priority; the OLD-SEED migration
+  # generation is lower priority so the new SSID wins when both are in range,
+  # while an un-updated AP (still advertising OLD-SEED) remains reachable.
   mkProfile =
-    { suffix, band, priority }:
+    { generation, suffix, band, priority }:
     net:
     let
-      id = net.name + suffix;
+      idSuffix = lib.optionalString (generation == "old") "-rotation";
+      id = net.name + idSuffix + suffix;
+      ssidField = if generation == "old" then "SSID_OLD" else "SSID";
+      pskField = if generation == "old" then "PSK_OLD" else "PSK";
     in
     {
       name = id;
@@ -47,12 +71,12 @@ let
         };
         wifi = {
           mode = "infrastructure";
-          ssid = "$" + envVar net.name "SSID";
+          ssid = "$" + envVar net.name ssidField;
           inherit band;
         };
         wifi-security = {
           key-mgmt = net.keyMgmt;
-          psk = "$" + envVar net.name "PSK";
+          psk = "$" + envVar net.name pskField;
         };
         ipv4.method = "auto";
         ipv6.method = "auto";
@@ -61,8 +85,10 @@ let
 
   mkProfiles =
     net: [
-      (mkProfile { suffix = ""; band = "a"; priority = net.priority; } net)
-      (mkProfile { suffix = "-2g4"; band = "bg"; priority = net.priority - 1; } net)
+      (mkProfile { generation = "current"; suffix = ""; band = "a"; priority = net.priority; } net)
+      (mkProfile { generation = "current"; suffix = "-2g4"; band = "bg"; priority = net.priority - 1; } net)
+      (mkProfile { generation = "old"; suffix = ""; band = "a"; priority = net.priority - 2; } net)
+      (mkProfile { generation = "old"; suffix = "-2g4"; band = "bg"; priority = net.priority - 3; } net)
     ];
 in
 {
@@ -117,11 +143,16 @@ in
       serviceConfig.Type = "oneshot";
       script = ''
         umask 077
-        seed=$(${pkgs.yq-go}/bin/yq -r '.seed' /run/secrets/cobalt-wifi)
+        seed=$(${yq} -r '.generations.SEED.seed' /run/secrets/cobalt-wifi)
+        old_seed=$(${yq} -r '.generations["OLD-SEED"].seed // ""' /run/secrets/cobalt-wifi)
         used=/run/cobalt-wifi-used
-        rm -f "$used"
+        old_used=/run/cobalt-wifi-used-old
+        rm -f "$used" "$old_used"
         : > /run/cobalt-wifi.env
-        ${mkEnvLines}
+        : > "$used"
+        : > "$old_used"
+        ${mkCurrentLines}
+        ${mkOldLines}
       '';
     };
 

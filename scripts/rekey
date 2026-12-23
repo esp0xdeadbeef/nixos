@@ -18,9 +18,9 @@ The manifest (ssh-keys/manifest.json) is the single source of truth.  No
 consumer guesses the newest file by date, and no private key ever leaves the
 host that owns it.
 
-The Wi-Fi flow rotates the existing single-generation cobalt-wifi secret:
-  check    decrypt and validate that derived SSIDs are collision-free
-  rotate   generate a new seed and per-plane PSKs, validate, and write via sops
+The Wi-Fi flow rotates the two-generation cobalt-wifi secret:
+  check    decrypt and validate that both generations derive collision-free SSIDs
+  rotate   move SEED to OLD-SEED, generate a new seed and per-plane PSKs for SEED
 
 Secrets are never written to argv, logs or stdout.  Temporary plaintext files
 are mode 0600 and removed in a finally block.
@@ -890,23 +890,43 @@ def sops_encrypt_json_as_yaml(path: Path, data: dict) -> None:
             tmp_out.unlink(missing_ok=True)
 
 
-def validate_wifi_secret(data: dict) -> tuple[str, dict[str, dict]]:
-    seed = data.get("seed")
+def validate_wifi_generation(name: str, entry: object) -> tuple[str, dict[str, dict]]:
+    if not isinstance(entry, dict):
+        raise RekeyError(f"secret has no 'generations.{name}' mapping")
+    seed = entry.get("seed")
     if not isinstance(seed, str) or not seed:
-        raise RekeyError("secret has no non-empty 'seed' string")
+        raise RekeyError(f"secret has no non-empty 'generations.{name}.seed' string")
     planes: dict[str, dict] = {}
     for plane in WIFI_PLANES:
-        entry = data.get(plane)
-        if not isinstance(entry, dict):
-            raise RekeyError(f"secret has no '{plane}' mapping")
-        psk = entry.get("psk")
+        plane_entry = entry.get(plane)
+        if not isinstance(plane_entry, dict):
+            raise RekeyError(f"secret has no 'generations.{name}.{plane}' mapping")
+        psk = plane_entry.get("psk")
         if not isinstance(psk, str) or not psk:
-            raise RekeyError(f"secret entry '{plane}.psk' is missing")
-        ssid = entry.get("ssid")
+            raise RekeyError(
+                f"secret entry 'generations.{name}.{plane}.psk' is missing"
+            )
+        ssid = plane_entry.get("ssid")
         if not isinstance(ssid, str) or not ssid:
-            raise RekeyError(f"secret entry '{plane}.ssid' is missing")
-        planes[plane] = entry
+            raise RekeyError(
+                f"secret entry 'generations.{name}.{plane}.ssid' is missing"
+            )
+        planes[plane] = plane_entry
     return seed, planes
+
+
+def validate_wifi_secret(
+    data: dict,
+) -> tuple[str, dict[str, dict], tuple[str, dict[str, dict]] | None]:
+    generations = data.get("generations")
+    if not isinstance(generations, dict):
+        raise RekeyError("secret has no 'generations' mapping")
+    seed, planes = validate_wifi_generation("SEED", generations.get("SEED"))
+    old_entry = generations.get("OLD-SEED")
+    old: tuple[str, dict[str, dict]] | None = None
+    if old_entry is not None:
+        old = validate_wifi_generation("OLD-SEED", old_entry)
+    return seed, planes, old
 
 
 def generate_wifi_material(old_seed: str, seed_only: bool, old_derived: dict[str, str], ssids: list[str]) -> tuple[str, dict[str, str], dict[str, str]]:
@@ -931,45 +951,81 @@ def generate_wifi_material(old_seed: str, seed_only: bool, old_derived: dict[str
     raise RekeyError("could not find a collision-free seed after 200 attempts")
 
 
-def cmd_wifi_check(args: argparse.Namespace) -> int:
-    data = sops_decrypt_json(WIFI_SECRET)
-    seed, planes = validate_wifi_secret(data)
-    ssids = read_ssids()
+def check_wifi_generation(name: str, seed: str, planes: dict[str, dict], ssids: list[str]) -> dict[str, str]:
     derived = derive_ssids(seed, ssids)
-    print(f"cobalt-wifi secret structure ok: {len(planes)} planes")
     mismatched = []
     for plane in WIFI_PLANES:
         digest = hashlib.sha256(derived[plane].encode()).hexdigest()[:12]
-        print(f"  {plane}: derived-ssid-sha256={digest}")
+        print(f"  {name}/{plane}: derived-ssid-sha256={digest}")
         if planes[plane]["ssid"] != derived[plane]:
             mismatched.append(plane)
     if mismatched:
         raise RekeyError(
-            "stored ssid does not match derived SSID for: " + ", ".join(mismatched)
+            f"stored ssid in {name} does not match derived SSID for: "
+            + ", ".join(mismatched)
         )
-    print("all derived SSIDs are unique (AP and client derivations agree)")
+    return derived
+
+
+def cmd_wifi_check(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(WIFI_SECRET)
+    seed, planes, old = validate_wifi_secret(data)
+    ssids = read_ssids()
+    print("cobalt-wifi secret structure ok: 2 generations" if old else "cobalt-wifi secret structure ok: 1 generation")
+    derived = check_wifi_generation("SEED", seed, planes, ssids)
+    if old is not None:
+        old_seed, old_planes = old
+        if old_seed == seed:
+            raise RekeyError("OLD-SEED seed equals SEED; the old generation must differ")
+        old_derived = check_wifi_generation("OLD-SEED", old_seed, old_planes, ssids)
+        unchanged = [
+            plane
+            for plane in WIFI_PLANES
+            if old_derived[plane] == derived[plane]
+        ]
+        if unchanged:
+            raise RekeyError(
+                "OLD-SEED derives the same SSID as SEED for: " + ", ".join(unchanged)
+            )
+    print("all derived SSIDs are unique within each generation (AP and client agree)")
     print("stored per-plane ssid fields match the derived SSIDs")
     return 0
 
 
 def cmd_wifi_rotate(args: argparse.Namespace) -> int:
     data = sops_decrypt_json(WIFI_SECRET)
-    old_seed, _planes = validate_wifi_secret(data)
+    old_seed, old_planes, _previous = validate_wifi_secret(data)
     ssids = read_ssids()
     old_derived = derive_ssids(old_seed, ssids)
     new_seed, new_derived, new_psks = generate_wifi_material(
         old_seed, args.seed_only, old_derived, ssids
     )
 
-    data["seed"] = new_seed
-    for plane in WIFI_PLANES:
-        data[plane]["ssid"] = new_derived[plane]
-        if not args.seed_only:
-            data[plane]["psk"] = new_psks[plane]
+    generations = data["generations"]
+    generations["OLD-SEED"] = {
+        "seed": old_seed,
+        **{
+            plane: {
+                "psk": old_planes[plane]["psk"],
+                "ssid": old_planes[plane]["ssid"],
+            }
+            for plane in WIFI_PLANES
+        },
+    }
+    generations["SEED"] = {
+        "seed": new_seed,
+        **{
+            plane: {
+                "psk": old_planes[plane]["psk"] if args.seed_only else new_psks[plane],
+                "ssid": new_derived[plane],
+            }
+            for plane in WIFI_PLANES
+        },
+    }
 
     what = "seed only" if args.seed_only else "seed and per-plane PSKs"
     if args.dry_run:
-        print(f"[dry-run] would rotate {what}; all SSIDs would change and remain unique")
+        print(f"[dry-run] would rotate {what}; SEED would move to OLD-SEED and all SSIDs would change")
         return 0
 
     sops_encrypt_json_as_yaml(WIFI_SECRET, data)
@@ -992,16 +1048,15 @@ def cmd_wifi_rotate(args: argparse.Namespace) -> int:
     print(
         "all four derived SSIDs changed and are collision-free\n"
         "\n"
-        "This is a single-generation cutover (the current flat secret schema).\n"
+        "Two-generation rollover: SEED is new, OLD-SEED holds the previous seed and PSKs.\n"
         "Deploy order and safety:\n"
         "  1. commit the new SOPS file and deploy it to every AP and client:\n"
         "       APs: s-nodus (wifi-ap), s-ap-nighthawk, s-ap-alfa, s-router-cobalt-prod\n"
         "       clients: l-portal, l-portal-unstable, l-esp, l-envil\n"
-        "  2. on l-portal/l-portal-unstable, run nixos-rebuild switch/boot so\n"
-        "     /run/l-portal-initrd-wifi.conf is regenerated from the new unlock entry\n"
-        "  3. do not reboot until the APs advertise the new SSIDs; if the initrd\n"
-        "     cannot associate, the LUKS passphrase/manual-unlock specialisation is\n"
-        "     the fallback (or wire LAN / temporarily host a hotspot to finish a switch)\n"
+        "  2. clients keep both SEED and OLD-SEED profiles; s-nodus keeps the old\n"
+        "     cobalt-clients BSS on 2.4 GHz until 24h with new>0 and old=0 stations\n"
+        "  3. initrd on l-portal/l-portal-unstable uses only SEED; if it cannot\n"
+        "     associate, unlock with the LUKS passphrase or manual-unlock\n"
         "  4. if a PSK was exposed, keep the rotated values and consider --rotate-data-key\n"
         "     (and rotate any other consumer of the old PSK)"
     )

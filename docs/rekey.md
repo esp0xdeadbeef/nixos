@@ -78,29 +78,54 @@ separate rotation problem and are not handled by this manifest.
 
 ## WiFi seed and PSKs
 
-`secrets/s-router-cobalt-wifi.yaml` is the single shared secret read by the APs
+`secrets/s-router-cobalt-wifi.yaml` is the shared secret read by the APs
 (`s-nodus`, `s-ap-nighthawk`, `s-ap-alfa`, `s-router-cobalt-prod`) and clients
-(`l-portal`, `l-portal-unstable`, `l-esp`, `l-envil`). The `seed` derives every
-plane SSID through `profiles/nixos/network/wifi-ssid-derive.sh`; each plane has
-its own `psk` and a cached `ssid` field that must match the derived value.
-`wifi check` verifies that every stored `ssid` matches the current seed, and
-`wifi rotate` rewrites the `ssid` fields together with the seed.
+(`l-portal`, `l-portal-unstable`, `l-esp`, `l-envil`). It holds two generations:
+
+```yaml
+generations:
+  SEED:                     # active generation
+    seed: ...
+    cobalt-clients: { psk: ..., ssid: ... }
+    cobalt-clients-vpn: { psk: ..., ssid: ... }
+    cobalt-mgmt: { psk: ..., ssid: ... }
+    cobalt-unlock: { psk: ..., ssid: ... }
+  OLD-SEED:                 # previous generation, present during rollover
+    seed: ...
+    cobalt-clients: { psk: ..., ssid: ... }
+    ...
+```
+
+The `seed` derives every plane SSID at runtime through
+`profiles/nixos/network/wifi-ssid-derive.sh`. The cached `ssid` field is never
+used to configure a network; it exists so `wifi check` can validate derivation
+and so a human can read the current network names without running the script.
+`wifi check` validates both generations: stored `ssid` matches derivation, SSIDs
+are unique within a generation, and OLD-SEED SSIDs differ from SEED.
 
 ```bash
 scripts/rekey wifi check
-scripts/rekey wifi rotate                 # seed + all per-plane PSKs
-scripts/rekey wifi rotate --seed-only     # only change derived SSIDs
+scripts/rekey wifi rotate                 # new seed + PSKs; SEED becomes OLD-SEED
+scripts/rekey wifi rotate --seed-only     # change only the seed, keep PSKs
 scripts/rekey wifi rotate --rotate-data-key
 ```
 
-The rotation decrypts the secret in memory, generates a new seed and PSKs,
-validates that all four derived SSIDs are unique and changed, and re-encrypts
-the file with `sops encrypt`. Values are never placed in argv or printed.
+`wifi rotate` preserves the old active generation under `OLD-SEED` (seed, PSKs
+and cached SSIDs) and writes the new material under `SEED`. Rotating again
+replaces `OLD-SEED`; finish the previous migration before rotating twice.
 
-The current secret schema is single-generation, so a rotation is a coordinated
-cutover: deploy the new secret to the APs and clients first, then rebuild/boot
-`l-portal` so `/run/l-portal-initrd-wifi.conf` is regenerated from the new
-unlock generation. If the initrd cannot associate, the LUKS passphrase or the
-`manual-unlock` specialisation is the fallback (or wire LAN / temporarily host a
-hotspot to finish a switch). Keep the old values out of commit messages and
-logs, and rotate the SOPS data key when a PSK is believed exposed.
+Rollover without a LAN cable:
+
+- Clients keep both SEED and OLD-SEED profiles (SEED higher priority), so they
+  can join un-updated APs and updated APs during the rollout.
+- `s-nodus` advertises the OLD-SEED `cobalt-clients` BSS on 2.4 GHz while
+  OLD-SEED exists. A guard stops it after 24 hours with new-generation clients
+  connected and zero old-generation clients; it restarts it if the new
+  generation has no clients.
+- Deploy the new secret to clients and APs in any order. l-portal initrd Wi-Fi
+  uses only SEED, so if it cannot associate, unlock with the LUKS passphrase or
+  the `manual-unlock` specialisation.
+- Remove `OLD-SEED` when the rollout is done to retire the old profiles/BSS.
+
+Keep old values out of commit messages and logs, and rotate the SOPS data key
+when a PSK is believed exposed.

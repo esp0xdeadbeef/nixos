@@ -45,8 +45,8 @@ in
         # (nixos-rebuild-ng elevates through /usr/bin/env over SSH).
         (
           umask 077
-          seed=$(${pkgs.yq-go}/bin/yq -r '.seed' "$seedFile")
-          psk=$(${pkgs.yq-go}/bin/yq -r '.cobalt-unlock.psk' "$seedFile")
+          seed=$(${pkgs.yq-go}/bin/yq -r '.generations.SEED.seed' "$seedFile")
+          psk=$(${pkgs.yq-go}/bin/yq -r '.generations.SEED["cobalt-unlock"].psk' "$seedFile")
           ssid=$(${deriveSsid} "$seed" cobalt-unlock ${ssidList} /dev/null)
           {
             echo 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=0'
