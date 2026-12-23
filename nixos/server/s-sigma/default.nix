@@ -185,9 +185,12 @@ in
     enable = true;
     sources = [
       {
+        # The accounting NAS spool: admin-app is pinned to s-k3s-sigma and
+        # mounts this node's /var/lib/rancher/k3s/storage as
+        # /var/lib/accounting-nas.  Do not make this optional: a missing
+        # source would otherwise silently skip the accounting archive.
         name = "s-k3s-sigma/k3s-storage";
         path = "/persist/vm-persists/s-k3s-sigma/var/lib/rancher/k3s/storage";
-        optional = true;
       }
     ];
   };

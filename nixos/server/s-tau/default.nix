@@ -136,11 +136,6 @@ in
         # consistent etcd snapshots under db/snapshots/, which stay included.
       }
       {
-        name = "s-k3s-tau/k3s-storage";
-        path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/storage";
-        optional = true;
-      }
-      {
         name = "s-k3s-tau/mail";
         path = "/persist/vm-persists/s-k3s-tau/var/vmail";
         optional = true;

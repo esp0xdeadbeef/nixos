@@ -42,8 +42,11 @@ running block device in the guest and is not rsynced live. The daily
 `authentik-postgresql-dump` CronJob writes compressed `pg_dump` files
 (`authentik-*.sql.gz`) to the `authentik-backup` Longhorn PVC (replicated across
 both VMs); it is not in the NAS mirror unless a Longhorn backup target is
-configured. The old optional `k3s-storage` NAS sources are legacy local-path
-paths and are empty after the Longhorn migration.
+configured. The `s-k3s-sigma/k3s-storage` source is used by the accounting NAS
+spool: admin-app is pinned to `s-k3s-sigma`, writes under
+`/var/lib/accounting-nas/autopersist/accounting`, and `s-sigma`'s
+`nas-backup` copies that tree to the NAS. The old `s-k3s-tau/k3s-storage`
+local-path source has been removed after the Longhorn migration.
 
 ## What is copied and where
 
@@ -53,7 +56,7 @@ at 03:20 (plus a random delay, `Persistent=true`):
 ```
 /mnt/nas/private/backups/k3s/s-k3s-tau/k3s-server     <- server/ including db/snapshots/etcd-*.db
 /mnt/nas/private/backups/k3s/s-k3s-tau/mail           <- /var/vmail
-/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage  <- legacy optional source, empty after Longhorn migration
+/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage  <- accounting NAS spool (autopersist/accounting)
 ```
 
 Behaviour worth knowing:
@@ -144,14 +147,17 @@ To restore the Authentik database after restoring the volume tree:
 
 ## Can the cluster start without one host, or after wiping `/persist`?
 
-**Without one k3s VM host: yes, with degraded capacity.** Both k3s guests are
-control-plane servers and etcd members; the third member is on the always-on
-`s-delta`. Losing `s-tau` (and therefore `s-k3s-tau`) leaves quorum on
-`s-k3s-sigma` + `s-delta`, and the workloads using Longhorn volumes reschedule
-to `s-k3s-sigma` from its local replica. Losing `s-sigma` leaves `s-k3s-tau` +
-`s-delta` in quorum and workloads reschedule to `s-k3s-tau`. `s-delta` is the
-public edge: losing it leaves the cluster control plane with two etcd voters
-(tau + sigma) but removes public ingress until the edge returns.
+**Without one k3s VM host: degraded, with a fixed dependency on s-sigma for
+admin-app.** Both k3s guests are control-plane servers and etcd members; the
+third member is on the always-on `s-delta`. Losing `s-tau` (and therefore
+`s-k3s-tau`) leaves quorum on `s-k3s-sigma` + `s-delta`, and workloads using
+Longhorn volumes can run on `s-k3s-sigma` from its local replica. Losing
+`s-sigma` leaves `s-k3s-tau` + `s-delta` in quorum, but admin-app is pinned to
+`s-k3s-sigma` for the accounting NAS spool, so the admin portal and accounting
+NAS-sync stay unavailable until `s-sigma` returns; other workloads can
+reschedule to `s-k3s-tau`. `s-delta` is the public edge: losing it leaves the
+cluster control plane with two etcd voters (tau + sigma) but removes public
+ingress until the edge returns.
 
 The VMs' `/persist-state` disks (`state.qcow2` under the host's
 `/persist/vm-persists/<guest>/`) are host-local and not in the NAS mirror; the
