@@ -23,3 +23,16 @@ domains happens to have an SPF record there that authorises the edge; the others
 do not, so no message from them can authenticate until the delegation moves to
 our own nameservers (or DS/NS is published by the registrar). Restoring those
 records in the old provider's zone is exactly what must not be done.
+
+## Delivery queue inspection (2026-12-25)
+
+Checking the testing relay queue with `postqueue -p` showed old notifications
+stuck with `Host or domain name not found ... type=MX`, caused by two
+independent DNS faults: CoreDNS forwarded through the node stub while the node
+resolved to CoreDNS, and Knot on s-delta bound the wildcard `0.0.0.0:53` so it
+captured `127.0.0.53` and prevented systemd-resolved's stub from starting.
+CoreDNS now forwards to explicit public resolvers and Knot binds only the public
+interface addresses. The mail pod also needed the rspamd user/group in its image
+and local hosted-domain delivery must be routed through the in-cluster mail
+service (`transport_maps` on the edge relay); the mail pod trusts only the
+s-delta relay flannel source for local-domain submission.

@@ -175,6 +175,7 @@ let
     cat > $out/etc/passwd <<'EOF'
     root:x:0:0:root:/root:/bin/sh
     postfix:x:13:13:Postfix mail server user:/var/empty:/bin/false
+    rspamd:x:${toString config.ids.uids.rspamd}:${toString config.ids.gids.rspamd}:rspamd:/var/empty:/bin/false
     dovecot2:x:46:46:Dovecot user:/var/empty:/bin/false
     dovenull:x:47:47:Dovecot user for untrusted logins:/var/empty:/bin/false
     virtualMail:x:${toString virtualMailUid}:${toString virtualMailUid}:Virtual Mail User:/var/vmail:/bin/false
@@ -184,6 +185,7 @@ let
     root:x:0:
     postfix:x:13:
     postdrop:x:14:
+    rspamd:x:${toString config.ids.gids.rspamd}:
     dovecot2:x:46:
     dovenull:x:47:
     virtualMail:x:${toString virtualMailUid}:
@@ -482,6 +484,15 @@ in
       systemd.services."${hostName}-mail-runtime-config".enable = lib.mkForce false;
       systemd.services."${hostName}-mail-shared-subscriptions".enable = lib.mkForce false;
 
+      # The edge relay (s-delta) reaches this pod from its flannel gateway
+      # 10.42.2.0; local hosted-domain mail delivered through that relay needs
+      # permit_mynetworks to pass the sender-domain guard. External ServiceLB
+      # traffic arrives from the svclb pod (10.42.2.16), never from the gateway,
+      # so it does not inherit trusted-relay privileges.
+      services.postfix.settings.main.mynetworks = lib.mkForce [
+        "127.0.0.0/8"
+        "10.42.2.0/32"
+      ];
       services.postfix.settings.main.smtpd_peername_lookup = lib.mkForce "no";
       services.postfix.settings.main.smtpd_milters = lib.mkForce "";
       services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";

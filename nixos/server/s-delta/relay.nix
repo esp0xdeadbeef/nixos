@@ -8,6 +8,16 @@
 # Port 25 on this host belongs to the ingress stream proxy (inbound MX), so the
 # relay listens on a separate port and is never exposed publicly.
 { config, lib, pkgs, relativeRepo, ... }:
+let
+  relayTransport = pkgs.writeShellScript "s-delta-relay-transport" ''
+    set -eu
+    host=$(${pkgs.coreutils}/bin/cat ${config.sops.secrets."mail/helo".path})
+    domain="''${host#mail.}"
+    test -n "$domain"
+    printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$domain" > /etc/postfix/transport
+    ${pkgs.postfix}/bin/postmap /etc/postfix/transport
+  '';
+in
 {
   services.postfix = {
     enable = true;
@@ -31,6 +41,7 @@
         # deliver over IPv4 only: this host has a reverse name on IPv4 and none
         # on IPv6, and receivers refuse the IPv6 path for that reason.
         inet_protocols = "ipv4";
+        transport_maps = [ "hash:/etc/postfix/transport" ];
       };
 
       # Exactly one listening service: the mesh relay. No smtp (25) here, that
@@ -75,6 +86,7 @@
 
   systemd.services.postfix-setup.serviceConfig.ExecStartPost = [
     "${pkgs.bash}/bin/bash -c 'postconf -e \"myhostname=$(${pkgs.coreutils}/bin/cat ${config.sops.secrets."mail/helo".path})\"'"
+    relayTransport
   ];
 
   networking.firewall.allowedTCPPorts = [ 2525 ];
