@@ -24,7 +24,7 @@ let
         reload
         loadbalance
         import /etc/coredns/custom/*.override
-        forward . /etc/resolv.conf
+        forward . 1.1.1.1 9.9.9.9
     }
     import /etc/coredns/custom/*.server
   '';

@@ -146,8 +146,15 @@
     script = ''
       set -euo pipefail
       out=/run/s-delta-network-addresses.env
-      v4=$(ip -4 -o addr show dev enp1s0 scope global | ${pkgs.gawk}/bin/awk '{print $4}' | cut -d/ -f1 | head -1)
-      v6=$(ip -6 -o addr show dev enp1s0 scope global | ${pkgs.gawk}/bin/awk '{print $4}' | cut -d/ -f1 | head -1)
+      v4=""
+      v6=""
+      for _ in $(seq 1 60); do
+        v4=$(ip -4 -o addr show dev enp1s0 scope global | ${pkgs.gawk}/bin/awk '{print $4}' | cut -d/ -f1 | head -1)
+        v6=$(ip -6 -o addr show dev enp1s0 scope global | ${pkgs.gawk}/bin/awk '{print $4}' | cut -d/ -f1 | head -1)
+        [ -n "$v4" ] && [ -n "$v6" ] && break
+        sleep 1
+      done
+      [ -n "$v4" ] || { echo "s-delta-network-addresses: no public IPv4 on enp1s0" >&2; exit 1; }
       printf 'PUBLIC_IPV4=%s\nWEB_IPV6=%s\n' "$v4" "$v6" > "$out"
     '';
   };

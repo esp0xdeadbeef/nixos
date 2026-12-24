@@ -343,6 +343,23 @@ in
     requires = [ networkAddressesUnit "knot-keystore.service" ];
     preStart = lib.mkBefore ''
       ${waitForReadableFiles "knot" [ inventory config.sops.secrets.dns_transfer_peers.path ]}
+      # Bind only the public addresses. A wildcard bind captures
+      # 127.0.0.53 as well and prevents systemd-resolved from starting its
+      # local stub, which breaks libc/Postfix resolution on this host.
+      v4_line=$(${pkgs.iproute2}/bin/ip -4 -o addr show dev enp1s0 scope global | ${pkgs.coreutils}/bin/head -n1)
+      set -- $v4_line
+      v4_addr="''${4%%/*}"
+      if [ -z "$v4_addr" ]; then
+        echo "knot: no public IPv4 address on enp1s0" >&2
+        exit 1
+      fi
+      v6_line=$(${pkgs.iproute2}/bin/ip -6 -o addr show dev enp1s0 scope global | ${pkgs.coreutils}/bin/head -n1)
+      set -- $v6_line
+      v6_addr="''${4%%/*}"
+      listen_args="--listen $v4_addr@53"
+      if [ -n "$v6_addr" ]; then
+        listen_args="$listen_args --listen $v6_addr@53"
+      fi
       ${lib.getExe prepareKnotRuntime}
       ${lib.getExe prepareInventory}
       ${lib.getExe renderKnotConfig} \
@@ -353,8 +370,7 @@ in
         --db-dir ${knotDatabaseDir} \
         --rundir /run/knot \
         --user knot \
-        --listen 0.0.0.0@53 \
-        --listen ::@53
+        $listen_args
     '';
     serviceConfig.TimeoutStartSec = "5min";
   };
