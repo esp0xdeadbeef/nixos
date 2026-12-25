@@ -46,20 +46,6 @@ let
   '';
 in
 {
-  systemd.user.services.i3lock-before-sleep = {
-    Unit = {
-      Description = "Lock i3 before system sleep";
-      Before = [ "sleep.target" ];
-    };
-
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${pkgs.i3lock}/bin/i3lock -c 202020";
-    };
-
-    Install.WantedBy = [ "sleep.target" ];
-  };
-
   local.tiling.generated.i3.autostart = ''
     exec --no-startup-id ${pkgs.dex}/bin/dex --autostart --environment i3
     exec --no-startup-id ${pkgs.xset}/bin/xset s off -dpms
@@ -79,8 +65,6 @@ in
 
   local.tiling.generated.sway.autostart = ''
     exec ${pkgs.mako}/bin/mako
-    # Keep sleep/hibernate locking, but do not lock after an idle timeout.
-    exec ${pkgs.swayidle}/bin/swayidle -w before-sleep '${pkgs.swaylock}/bin/swaylock -f -c 202020'
     ${lib.optionalString networkManagerEnabled "exec ${pkgs.networkmanagerapplet}/bin/nm-applet --indicator"}
     ${polkitAutostart "exec_always"}
     ${autotilingAutostart "exec_always"}
