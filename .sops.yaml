@@ -175,6 +175,63 @@ creation_rules:
           - *l-portal-deadbeef
           - *l-portal-deadbeef-5ce9cd91
 
+  # The testing mailbox (mailbox-001) is readable by the s-agents agent VM;
+  # it gets only that mailbox metadata and its client account credential. Keep
+  # this narrow: do not grant s-agents the generic/prod mailbox rules or the
+  # other mail-account files (those are shared by the other hosted domains).
+  - path_regex: '^(secrets/)*mailbox-001\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-k3s-tau
+          - *s-k3s-tau-07a52808
+          - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
+          - *s-k3s-sigma-key
+          - *l-envil-root
+          - *l-envil-root-e4d7460b
+          - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
+          - *l-esp-root
+          - *l-esp-root-971de738
+          - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
+          - *l-portal-root
+          - *l-portal-root-dc8c31fb
+          - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
+          - *s-gamma
+          - *s-gamma-31835aac
+          - *s-mail-classifier
+          - *s-agents-u-73f990a8
+          - *s-agents-r-596a8803
+  - path_regex: '^(secrets/)*mail-account-002\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-k3s-tau
+          - *s-k3s-tau-07a52808
+          - *s-k3s-sigma
+          - *s-k3s-sigma-95b6ee81
+          - *s-k3s-sigma-key
+          - *l-envil-root
+          - *l-envil-root-e4d7460b
+          - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
+          - *l-esp-root
+          - *l-esp-root-971de738
+          - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
+          - *l-portal-root
+          - *l-portal-root-dc8c31fb
+          - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
+          - *s-gamma
+          - *s-gamma-31835aac
+          - *s-mail-classifier
+          - *s-agents-u-73f990a8
+          - *s-agents-r-596a8803
+
   # The cluster serves the numbered sets for its three domains, so those files
   # are also encrypted to the cluster hosts. The generic rules below stay
   # without the cluster: it must not be able to read the other prod mailboxes.
