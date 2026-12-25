@@ -356,7 +356,7 @@ in
       v6_line=$(${pkgs.iproute2}/bin/ip -6 -o addr show dev enp1s0 scope global | ${pkgs.coreutils}/bin/head -n1)
       set -- $v6_line
       v6_addr="''${4%%/*}"
-      listen_args="--listen $v4_addr@53"
+      listen_args="--listen $v4_addr@53 --listen ${config.local.etcd.ip}@53"
       if [ -n "$v6_addr" ]; then
         listen_args="$listen_args --listen $v6_addr@53"
       fi
@@ -373,6 +373,14 @@ in
         $listen_args
     '';
     serviceConfig.TimeoutStartSec = "5min";
+    # The preStart helper queries interface addresses via netlink before knotd
+    # starts; the default sandbox only permits INET/INET6/UNIX.
+    serviceConfig.RestrictAddressFamilies = lib.mkForce [
+      "AF_INET"
+      "AF_INET6"
+      "AF_UNIX"
+      "AF_NETLINK"
+    ];
   };
 
   # The DS for the migration window, kept where an operator can read it without
