@@ -304,15 +304,17 @@ in
         head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'
       }
       cat > /run/secrets/cobalt-wifi <<EOF
-      seed: $(token)
-      cobalt-clients:
-        psk: $(token)
-      cobalt-clients-vpn:
-        psk: $(token)
-      cobalt-mgmt:
-        psk: $(token)
-      cobalt-unlock:
-        psk: $(token)
+      generations:
+        SEED:
+          seed: $(token)
+          cobalt-clients:
+            psk: $(token)
+          cobalt-clients-vpn:
+            psk: $(token)
+          cobalt-mgmt:
+            psk: $(token)
+          cobalt-unlock:
+            psk: $(token)
       EOF
       chmod 0640 /run/secrets/cobalt-wifi
     '';

@@ -64,6 +64,50 @@ in {
 }
 ' >"${out}"
 
+# Site FS-140 / platform FS-660, FS-982: the emulated cobalt SAT Wi-Fi fixture
+# must emit the current cobalt-wifi secret schema read by the rendered AP and
+# client modules (.generations.SEED.<plane>.psk), with valid WPA passphrases.
+# Evaluate the fixture module's real wifi-test-secret script, run it against a
+# private temp path, and read it back with the same yq expressions the AP uses.
+wifi_script="${out}.wifi-secret.sh"
+wifi_dir="$(mktemp -d)"
+trap 'rm -rf "${out}" "${wifi_script}" "${wifi_dir}"' EXIT
+NIXOS_SRC="${nixos_src}" nix eval --no-write-lock-file --impure --raw --expr '
+let
+  repo = builtins.getEnv "NIXOS_SRC";
+  flake = builtins.getFlake ("path:" + repo);
+  pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
+  lib = pkgs.lib;
+  fixture = import (repo + "/prod-network/testing/cobalt-sat-fixture.nix") {
+    config = { };
+    inherit lib pkgs;
+  };
+in fixture.systemd.services.wifi-test-secret.script
+' >"${wifi_script}"
+sed "s#/run/secrets#${wifi_dir}#g" "${wifi_script}" > "${wifi_script}.run"
+bash "${wifi_script}.run"
+yq_bin="$(NIXOS_SRC="${nixos_src}" nix eval --no-write-lock-file --impure --raw --expr '
+let
+  flake = builtins.getFlake ("path:" + builtins.getEnv "NIXOS_SRC");
+  pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
+in toString pkgs.yq-go
+')"
+yq_bin="${yq_bin}/bin/yq"
+[[ -x "${yq_bin}" ]] || { echo "FAIL cobalt-sat-nixos-fixes: cannot resolve yq to validate wifi secret schema" >&2; exit 1; }
+wifi_secret="${wifi_dir}/cobalt-wifi"
+seed="$(${yq_bin} -r '.generations.SEED.seed' "${wifi_secret}")"
+if [[ -z "${seed}" || "${seed}" == "null" ]]; then
+  echo "FAIL cobalt-sat-nixos-fixes: emulated cobalt-wifi secret lacks generations.SEED.seed" >&2
+  exit 1
+fi
+for plane in cobalt-clients cobalt-clients-vpn cobalt-mgmt cobalt-unlock; do
+  psk="$(${yq_bin} -r ".generations.SEED[\"${plane}\"].psk" "${wifi_secret}")"
+  if [[ -z "${psk}" || "${psk}" == "null" || ${#psk} -lt 8 || ${#psk} -gt 63 ]]; then
+    echo "FAIL cobalt-sat-nixos-fixes: emulated cobalt-wifi secret has no valid 8..63 char PSK at generations.SEED.${plane}.psk" >&2
+    exit 1
+  fi
+done
+
 python3 - "${out}" "${repo}" <<'PY'
 import json, pathlib, re, sys
 d = json.load(open(sys.argv[1]))
@@ -87,5 +131,5 @@ if not d["ok"]:
     print("FAIL cobalt-sat-nixos-fixes: " + ", ".join(d["failed"]), file=sys.stderr)
     print(json.dumps(d["checks"], indent=2), file=sys.stderr)
     raise SystemExit(1)
-print("PASS cobalt-sat-nixos-fixes: Wi-Fi anchor discovery/linking, ap-unlock anchor, no -new mkForce, renderer-owned ports, carrier off, trial sops manifest cobalt-only and readable by s-nodus")
+print("PASS cobalt-sat-nixos-fixes: Wi-Fi anchor discovery/linking, ap-unlock anchor, no -new mkForce, renderer-owned ports, carrier off, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
 PY
