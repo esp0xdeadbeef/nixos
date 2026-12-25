@@ -8,6 +8,27 @@
 # instead of importing the tree itself.
 { inputs }: final: prev:
 let
+  # nixpkgs-unstable's sphinx 9.2.0 is marked broken on Python 3.12
+  # (`disabled = pythonOlder "3.13"`), which aborts evaluation of every
+  # python312 package that pulls sphinxHook into its build inputs (e.g.
+  # typeguard -> netexec, mitm6). Keep Python 3.12 on 9.1.0 by reusing the
+  # stable nixpkgs source/patches in unstable's own python312 package set;
+  # Python >= 3.13 keeps unstable's 9.2.0.
+  python312SphinxCompat = _pythonFinal: pythonPrev:
+    if final.lib.versionAtLeast pythonPrev.python.version "3.13" then
+      { }
+    else
+      {
+        sphinx = pythonPrev.sphinx.overridePythonAttrs (
+          old: {
+            inherit (final.python312Packages.sphinx) version src patches;
+            meta = old.meta // {
+              problems = builtins.removeAttrs (old.meta.problems or { }) [ "unsupportedPython" ];
+            };
+          }
+        );
+      };
+
   pynfsclientMetadataVersion = _unstableFinal: unstablePrev: {
     pythonPackagesExtensions =
       (unstablePrev.pythonPackagesExtensions or [ ])
@@ -35,6 +56,7 @@ let
                   );
             }
         )
+        python312SphinxCompat
       ];
   };
 
