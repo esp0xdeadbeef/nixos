@@ -28,6 +28,7 @@ in
     profiles.nixos.backup.nas-mirror
 
     ./libvirt.nix
+    ../../pentest-lab/ludus-lab.nix
     ./k3s-guest-identity.nix
     ../k3s-guest-image-builder.nix
     ./nixos-shell-servers
@@ -177,6 +178,8 @@ in
   local.boot.lanzaboote = {
     enable = true;
   };
+
+  local.pentestLab.ludus.enable = true;
 
   # This host runs the s-k3s-sigma control-plane VM. Its Longhorn replica
   # image and etcd member data live on the VM state disk; the persisted k3s
