@@ -43,6 +43,20 @@ def expand_address(domain: str, value: str) -> str:
     return f"{value}@{domain}"
 
 
+def resolve_catchall(domain: str, first_domain: str, target: str,
+                     domain_local: bool) -> str:
+    if not target:
+        return ""
+    if not domain_local:
+        return expand_address(first_domain, target)
+    if "@" in target:
+        host = target.rpartition("@")[2]
+        if host.lower() != domain.lower():
+            die(f"catchall target for {domain} must stay inside its own domain")
+        return target
+    return f"{target}@{domain}"
+
+
 def write_address_domain(address: str, output: Path) -> None:
     domain = address.partition("@")[2]
     if domain and domain != address:
@@ -78,8 +92,7 @@ def account_address(domain: str, account_ref: str) -> str:
 def apply_mailbox_aliases(
     *,
     domain: str,
-    first_domain: str,
-    catchall_target: str,
+    catchall_address: str,
     catchall_password_hash: str,
     catchall_owner_home: str,
     mailbox_aliases: str,
@@ -107,9 +120,9 @@ def apply_mailbox_aliases(
 
         # Fall back to catchall if no explicit targets
         if not targets or targets == alias_spec:
-            if not catchall_password_hash:
+            if not catchall_password_hash or not catchall_address:
                 continue
-            catchall_addr = expand_address(first_domain, catchall_target)
+            catchall_addr = catchall_address
             write_address_domain(alias_address, valias_domains_raw)
             with open(valias, "a") as va, open(vaccounts_raw, "a") as vr:
                 va.write(f"{alias_address} {catchall_addr}\n")
@@ -151,6 +164,11 @@ def main() -> None:
         "--skip-public-bind",
         action="store_true",
         help="Do not bind outbound SMTP to PUBLIC_IPV4/WEB_IPV6 (overlay relay).",
+    )
+    parser.add_argument(
+        "--domain-local-catchall",
+        action="store_true",
+        help="Expand each domain catchall within that domain instead of the first hosted domain.",
     )
     args = parser.parse_args()
 
@@ -251,6 +269,9 @@ def main() -> None:
                     published_localparts.add(localpart)
             if not first_domain:
                 first_domain = domain
+            catchall_address = resolve_catchall(
+                domain, first_domain, catchall_target, args.domain_local_catchall
+            )
             if is_default_set and not canonical_domain:
                 canonical_domain = domain
                 canonical_mail_host = mail_host or f"mail.{domain}"
@@ -327,16 +348,14 @@ def main() -> None:
                         f"{owner_home}::mail=maildir:{owner_home}/mail",
                     )
 
-                if catchall_target:
-                    catchall_check = expand_address(first_domain, catchall_target)
-                    if address == catchall_check:
+                if catchall_address:
+                    if address == catchall_address:
                         catchall_password_hash = password_hash
                         catchall_owner_home = owner_home
 
             apply_mailbox_aliases(
                 domain=domain,
-                first_domain=first_domain,
-                catchall_target=catchall_target,
+                catchall_address=catchall_address,
                 catchall_password_hash=catchall_password_hash,
                 catchall_owner_home=catchall_owner_home,
                 mailbox_aliases=mailbox_aliases_str,
@@ -348,10 +367,9 @@ def main() -> None:
             )
 
             if catchall_target:
-                catchall_address = expand_address(first_domain, catchall_target)
                 with open(valias, "a") as f:
                     # Single inbox: every address in this domain is redirected to
-                    # the canonical account's mailbox (MAILBOX_CATCHALL).
+                    # its catchall mailbox (MAILBOX_CATCHALL).
                     f.write(f"@{domain} {catchall_address}\n")
 
     if not first_domain:

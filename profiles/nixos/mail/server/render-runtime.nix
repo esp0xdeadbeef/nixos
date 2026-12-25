@@ -8,6 +8,7 @@
 , mailTlsKeyPath
 , networkAddressEnvPath
 , outboundPublicBind ? true
+, domainLocalCatchall ? false
 , pkgs
 , postfixRuntimeDir
 , publishedLocalpartsFile
@@ -40,6 +41,7 @@ pkgs.writeShellApplication {
       --tls-key ${lib.escapeShellArg mailTlsKeyPath} \
       --shared-sender-login-map ${lib.escapeShellArg sharedSenderLoginMap} \
       --published-localparts ${lib.escapeShellArg publishedLocalpartsFile} \
-      ${lib.optionalString (!outboundPublicBind) "--skip-public-bind"}
+      ${lib.optionalString (!outboundPublicBind) "--skip-public-bind"} \
+      ${lib.optionalString domainLocalCatchall "--domain-local-catchall"}
   '';
 }

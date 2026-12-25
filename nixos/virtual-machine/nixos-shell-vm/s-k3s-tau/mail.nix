@@ -463,6 +463,7 @@ in
         # The pod relays via s-delta on the mesh, so it must not try to bind a
         # node's public address (the pod can move between tau and sigma).
         outboundPublicBind = false;
+        domainLocalCatchall = true;
       };
 
       # Pin the virtual mailbox uid to the value the existing /persist maildir

@@ -70,6 +70,7 @@ let
       sharedSenderLoginMap
       ;
     outboundPublicBind = cfg.outboundPublicBind;
+    domainLocalCatchall = cfg.domainLocalCatchall;
   };
 
   syncSharedMailSubscriptions = import ./shared-subscriptions.nix {
@@ -216,6 +217,16 @@ in
         Disable for workloads that relay over an overlay network (the k3s
         mail pod relays through s-delta and can be rescheduled between nodes,
         so binding a node's public address would break the surviving node).
+      '';
+    };
+
+    domainLocalCatchall = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Expand each hosted domain's catchall within that domain instead of
+        redirecting it to the first hosted domain. Leave off where the legacy
+        cross-domain catchall is still expected.
       '';
     };
 
