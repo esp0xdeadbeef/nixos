@@ -219,7 +219,7 @@ in
 
     bindsym $mod+Shift+c reload
     bindsym $mod+Shift+r reload
-    bindsym $mod+Shift+e exec ${pkgs.sway}/bin/swaymsg exit
+    bindsym $mod+Shift+e exec ${pkgs.sway}/bin/swaynag -t warning -m 'You pressed the exit shortcut. Do you really want to exit sway? This will end your Wayland session.' -B 'Yes, exit sway' '${pkgs.sway}/bin/swaymsg exit'
     bindsym $mod+Escape exec ${pkgs.swaylock}/bin/swaylock -f -c 202020
     bindsym Print exec ${editScreenshot}/bin/sway-edit-screenshot
     bindsym $mod+Shift+Print exec ${editScreenshot}/bin/sway-edit-screenshot
