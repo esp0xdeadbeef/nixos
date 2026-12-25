@@ -85,7 +85,7 @@ def main(argv: list[str]) -> int:
             "  listen [::]:80;",
             f'  server_name "~^{host_pattern}$";',
             "  location ^~ /.well-known/acme-challenge/ {",
-            "    proxy_pass http://admin-app.testing-admin.svc.cluster.local:8080;",
+            "    proxy_pass http://admin-app.testing-admin.svc.cluster.local:80;",
             "    proxy_set_header Host $host;",
             "    proxy_connect_timeout 5s;",
             "    proxy_read_timeout 30s;",
