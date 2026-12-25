@@ -4,6 +4,7 @@ let
 in
 {
   local.i3.statusCommand = "${pkgs.i3status-rust}/bin/i3status-rs ~/.config/i3status-rust/config.toml";
+  local.sway.statusCommand = "${pkgs.i3status-rust}/bin/i3status-rs ~/.config/i3status-rust/config.toml";
   local.desktop.legcord.enable = true;
 
   local.tilingManagerSettings.extraConfig = lib.mkAfter ''
