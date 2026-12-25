@@ -4,7 +4,7 @@
 # `library/03-window-manager-sway/default.nix`, a second bundle that this profile
 # merely imported -- so the WM was configured in two places and only one of them
 # was the profile. Folded here so there is one owner.
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 {
   environment.systemPackages = with pkgs; [
     grim # screenshot functionality
@@ -13,8 +13,10 @@
     mako # notification system developed by swaywm maintainer
     wdisplays
   ];
-  services.displayManager.defaultSession = "sway";
+  services.displayManager.defaultSession = lib.mkDefault "sway";
   services.displayManager.gdm.enable = true;
+  # Installs Xwayland in systemPackages; the sway wrapper gets it via
+  # programs.sway.xwayland.
   programs.xwayland.enable = true;
   # Enable the gnome-keyring secrets vault.
   # Will be exposed through DBus to programs willing to store secrets.
@@ -23,6 +25,7 @@
   programs.sway = {
     enable = true;
     wrapperFeatures.gtk = true;
+    xwayland.enable = true;
   };
 
   fonts = {

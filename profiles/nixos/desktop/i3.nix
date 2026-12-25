@@ -45,7 +45,9 @@
       variant = "";
     };
   };
-  services.displayManager.defaultSession = lib.mkDefault "none+i3";
+  # Lower priority than mkDefault (1000) so an explicitly enabled sway profile
+  # wins, but above the option default null (1500) so i3-only hosts still get it.
+  services.displayManager.defaultSession = lib.mkOverride 1100 "none+i3";
   services.displayManager.gdm.enable = true;
 
   services.gnome.gnome-keyring.enable = true;
