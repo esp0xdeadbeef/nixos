@@ -1,4 +1,4 @@
-# Emulated cobalt-new SAT: real rendered router containers, fake ISP/world,
+# Emulated cobalt-new HAT: real rendered router containers, fake ISP/world,
 # fake ephemeral SOPS material, and an emulated Wi-Fi AP + client path.
 #
 # The router is rendered from the testing intent/inventory through the real
@@ -38,7 +38,7 @@ let
     in if value == "" then "manual" else value;
 in
 pkgs.testers.nixosTest {
-  name = "cobalt-sat";
+  name = "cobalt-hat";
   nodes.machine = { config, lib, pkgs, ... }: {
     imports = [
       (siteRepo + "/GAMP/HAT/egress-chain/isp/cobalt.nix")
@@ -83,6 +83,8 @@ pkgs.testers.nixosTest {
         for ct in ["access-clients", "access-clients-vpn", "downstream-selector", "policy", "upstream-selector", "core", "core-vpn-onyx", "core-vpn-opal"]:
             cmd = "nixos-container run " + ct + " -- sh -c 'systemctl is-active unbound 2>&1 || true; systemctl --failed --no-pager --no-legend 2>&1 || true; ip -br a 2>&1 || true; ip route get " + PUBLIC4 + " 2>&1 || true; ip route show table all | head -60; ip rule; journalctl -u unbound --no-pager -n 10 2>&1 || true'"
             run("diag " + ct, cmd, 20)
+        for ct in ["upstream-selector", "core-vpn-onyx", "core-vpn-opal"]:
+            run("diag " + ct + " bfd", "nixos-container run " + ct + " -- sh -c 'vtysh -c \"show bfd peers brief\" 2>&1 || true; vtysh -c \"show running-config\" 2>&1 | head -80 || true; systemctl show frr -p ActiveState -p SubState -p Result 2>&1 || true; journalctl -u frr --no-pager -n 40 2>&1 || true'", 20)
         for vpn in ["onyx", "opal"]:
             run("diag core-vpn-" + vpn, "nixos-container run core-vpn-" + vpn + " -- sh -c 'ip -br a; ip route show table all | head -80; ip rule; wg show 2>&1 || true'", 20)
         print("DIAG END " + label)
@@ -91,40 +93,40 @@ pkgs.testers.nixosTest {
         rc, out = run(label, cmd, limit)
         if rc == 124:
             fail_diag(label)
-            raise RuntimeError("SAT FAIL timeout " + label)
+            raise RuntimeError("HAT FAIL timeout " + label)
         if rc != 0:
             fail_diag(label)
-            raise RuntimeError("SAT FAIL nonzero rc " + str(rc) + " " + label)
+            raise RuntimeError("HAT FAIL nonzero rc " + str(rc) + " " + label)
         for token in expect:
             if token not in out:
                 fail_diag(label)
-                raise RuntimeError("SAT FAIL missing '" + token + "' in " + label)
+                raise RuntimeError("HAT FAIL missing '" + token + "' in " + label)
         for token in forbid:
             if token in out:
                 fail_diag(label)
-                raise RuntimeError("SAT FAIL unexpected '" + token + "' in " + label)
+                raise RuntimeError("HAT FAIL unexpected '" + token + "' in " + label)
         print("PASS " + label)
         return out
 
     def check_nxdomain(label, cmd, limit=12):
         rc, out = run(label, cmd, limit)
         if rc == 124:
-            raise RuntimeError("SAT FAIL negative control hung (124): " + label)
+            raise RuntimeError("HAT FAIL negative control hung (124): " + label)
         if rc != 0:
-            raise RuntimeError("SAT FAIL negative control errored rc " + str(rc) + ": " + label)
+            raise RuntimeError("HAT FAIL negative control errored rc " + str(rc) + ": " + label)
         if "status: NXDOMAIN" not in out:
-            raise RuntimeError("SAT FAIL negative control did not return NXDOMAIN: " + label)
+            raise RuntimeError("HAT FAIL negative control did not return NXDOMAIN: " + label)
         print("PASS negative " + label)
         return out
 
     def check_denied(label, cmd, limit=12):
         rc, out = run(label, cmd, limit)
         if rc == 124:
-            raise RuntimeError("SAT FAIL negative control hung (124): " + label)
+            raise RuntimeError("HAT FAIL negative control hung (124): " + label)
         if rc == 0:
-            raise RuntimeError("SAT FAIL negative control unexpectedly succeeded: " + label)
+            raise RuntimeError("HAT FAIL negative control unexpectedly succeeded: " + label)
         if "100% packet loss" not in out and "0 received" not in out:
-            raise RuntimeError("SAT FAIL negative control did not show failed reachability: " + label)
+            raise RuntimeError("HAT FAIL negative control did not show failed reachability: " + label)
         print("PASS negative " + label)
         return out
 
@@ -133,10 +135,10 @@ pkgs.testers.nixosTest {
             machine.wait_until_succeeds(cmd, timeout=timeout)
         except Exception:
             fail_diag(label)
-            raise RuntimeError("SAT FAIL wait timeout: " + label)
+            raise RuntimeError("HAT FAIL wait timeout: " + label)
         print("PASS wait " + label)
 
-    print("SAT RUN_ID " + RUN_ID)
+    print("HAT RUN_ID " + RUN_ID)
     start_all()
     wait_for("boot multi-user", "systemctl is-active multi-user.target", 360)
     wait_for("world container", "systemctl is-active container@world-onyx.service", 120)
@@ -179,7 +181,7 @@ pkgs.testers.nixosTest {
     trace4 = check("wired traceroute4", "nixos-container run tenant-client -- timeout 20 traceroute -n -w 2 -q 1 -m 10 " + PUBLIC4,
       expect=(CLIENTS_GW4, PUBLIC4), limit=25)
     if len([line for line in trace4.splitlines() if line.strip() and line.strip()[0].isdigit()]) < 4:
-        raise RuntimeError("SAT FAIL wired traceroute did not cross multiple hops")
+        raise RuntimeError("HAT FAIL wired traceroute did not cross multiple hops")
     check_nxdomain("wired dns nxdomain", "nixos-container run tenant-client -- timeout 8 dig +time=3 +tries=1 @" + CLIENTS_GW4 + " nonexistent.sat.invalid A")
     check_denied("wired denied destination", "nixos-container run tenant-client -- timeout 6 ping -c1 -W1 10.2.10.1", limit=12)
     # Ordinary tenants have no modeled IPv6 WAN uplink in the cobalt intent.
@@ -187,6 +189,10 @@ pkgs.testers.nixosTest {
     check("wired ordinary has no modeled ipv6 default", "nixos-container run tenant-client -- sh -c '! ip -6 route show default | grep -q default'")
 
     # --- wired modeled-VPN tenant: IPv4 + IPv6 via rendered WireGuard/NAT ---
+    # BFD-gated ECMP must have loaded both members into every selector ingress
+    # table (1007/1008) before probing the VPN path; a missing BFD config leaves
+    # the tables without a default and blackholes every clients-vpn flow.
+    wait_for("vpn bfd ecmp ready", "nixos-container run upstream-selector -- sh -c 'vtysh -c \"show bfd peers brief\" 2>&1 | grep -q 10.1.0.20 && vtysh -c \"show bfd peers brief\" 2>&1 | grep -q 10.1.0.22 && ip route show table 1007 | grep -q \"^default\" && ip route show table 1007 | grep -q \"via 10.1.0.20\" && ip route show table 1007 | grep -q \"via 10.1.0.22\" && ip route show table 1008 | grep -q \"^default\" && ip route show table 1008 | grep -q \"via 10.1.0.20\" && ip route show table 1008 | grep -q \"via 10.1.0.22\"'", 180)
     wait_for("vpn internet4 ready", "nixos-container run tenant-client-vpn -- timeout 8 ping -c1 -W2 " + PUBLIC4, 240)
     wait_for("vpn internet6 ready", "nixos-container run tenant-client-vpn -- timeout 8 ping -6 -c1 -W2 " + PUBLIC6, 240)
     wait_for("vpn dns4 ready", "nixos-container run tenant-client-vpn -- timeout 10 getent ahostsv4 ifconfig.me", 180)
@@ -213,7 +219,7 @@ pkgs.testers.nixosTest {
       expect=(VPN_GW6, PUBLIC6), limit=25)
     for label, trace in [("vpn4", trace_vpn4), ("vpn6", trace_vpn6)]:
         if len([line for line in trace.splitlines() if line.strip() and line.strip()[0].isdigit()]) < 4:
-            raise RuntimeError("SAT FAIL " + label + " traceroute did not cross multiple hops")
+            raise RuntimeError("HAT FAIL " + label + " traceroute did not cross multiple hops")
     check_nxdomain("vpn dns nxdomain", "nixos-container run tenant-client-vpn -- timeout 8 dig +time=3 +tries=1 @" + VPN_GW4 + " nonexistent.sat.invalid A")
 
     # --- Wi-Fi AP + client, ordinary clients SSID ---
@@ -247,7 +253,7 @@ pkgs.testers.nixosTest {
     print("WIFI_LEASE " + lease)
     lease_parts = lease.strip().split(":")
     if len(lease_parts) != 4 or lease_parts[0] != "LEASE" or not lease_parts[1].startswith("10.2.30.") or lease_parts[2] != CLIENTS_GW4 or lease_parts[3] != CLIENTS_GW4:
-        raise RuntimeError("SAT FAIL wifi lease did not come from rendered clients gateway/DNS: " + lease)
+        raise RuntimeError("HAT FAIL wifi lease did not come from rendered clients gateway/DNS: " + lease)
     wait_for("wifi clients internet ready", "ip netns exec wclient timeout 8 ping -c1 -W2 " + PUBLIC4, 180)
     wait_for("wifi clients dns ready", "ip netns exec wclient timeout 10 dig +time=4 +tries=1 @" + CLIENTS_GW4 + " ifconfig.me A | grep -q " + PUBLIC4, 120)
     check("wifi ping4", "ip netns exec wclient timeout 8 ping -c2 -W2 " + PUBLIC4,
@@ -259,7 +265,7 @@ pkgs.testers.nixosTest {
     trace_wifi = check("wifi traceroute4", "ip netns exec wclient timeout 20 traceroute -n -w 2 -q 1 -m 10 " + PUBLIC4,
       expect=(CLIENTS_GW4, PUBLIC4), limit=25)
     if len([line for line in trace_wifi.splitlines() if line.strip() and line.strip()[0].isdigit()]) < 4:
-        raise RuntimeError("SAT FAIL wifi traceroute did not cross multiple hops")
+        raise RuntimeError("HAT FAIL wifi traceroute did not cross multiple hops")
     check_nxdomain("wifi dns nxdomain", "ip netns exec wclient timeout 8 dig +time=3 +tries=1 @" + CLIENTS_GW4 + " nonexistent.sat.invalid A")
     check_denied("wifi denied destination", "ip netns exec wclient timeout 6 ping -c1 -W1 10.2.10.1")
 
@@ -290,7 +296,7 @@ pkgs.testers.nixosTest {
     print("WIFI_VPN_LEASE " + vpn_lease)
     lease_parts = vpn_lease.strip().split(":")
     if len(lease_parts) != 4 or lease_parts[0] != "LEASE" or not lease_parts[1].startswith("10.2.31.") or lease_parts[2] != VPN_GW4 or lease_parts[3] != VPN_GW4:
-        raise RuntimeError("SAT FAIL wifi vpn lease did not come from rendered vpn gateway/DNS: " + vpn_lease)
+        raise RuntimeError("HAT FAIL wifi vpn lease did not come from rendered vpn gateway/DNS: " + vpn_lease)
     wait_for("wifi vpn internet4 ready", "ip netns exec wclient timeout 8 ping -c1 -W2 " + PUBLIC4, 240)
     wait_for("wifi vpn internet6 ready", "ip netns exec wclient timeout 8 ping -6 -c1 -W2 " + PUBLIC6, 240)
     wait_for("wifi vpn dns4 ready", "ip netns exec wclient timeout 10 dig +time=4 +tries=1 @" + VPN_GW4 + " ifconfig.me A | grep -q " + PUBLIC4, 180)
@@ -317,9 +323,9 @@ pkgs.testers.nixosTest {
       expect=(VPN_GW6, PUBLIC6), limit=25)
     for label, trace in [("wifi-vpn4", trace_wifi_vpn4), ("wifi-vpn6", trace_wifi_vpn6)]:
         if len([line for line in trace.splitlines() if line.strip() and line.strip()[0].isdigit()]) < 4:
-            raise RuntimeError("SAT FAIL " + label + " traceroute did not cross multiple hops")
+            raise RuntimeError("HAT FAIL " + label + " traceroute did not cross multiple hops")
     check_nxdomain("wifi vpn dns nxdomain", "ip netns exec wclient timeout 8 dig +time=3 +tries=1 @" + VPN_GW4 + " nonexistent.sat.invalid A")
 
-    print("SAT PASS: wired ordinary IPv4, wired modeled-VPN IPv4+IPv6, Wi-Fi ordinary IPv4, Wi-Fi modeled-VPN IPv4+IPv6; negative controls passed")
+    print("HAT PASS: wired ordinary IPv4, wired modeled-VPN IPv4+IPv6, Wi-Fi ordinary IPv4, Wi-Fi modeled-VPN IPv4+IPv6; negative controls passed")
   '';
 }

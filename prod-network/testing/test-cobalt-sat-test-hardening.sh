@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# Focused regression for the cobalt-new emulated SAT readiness/hardening fix.
-# The SAT must wait for the rendered resolver chain and the tenant DHCP DNS
+# Focused regression for the cobalt-new emulated HAT readiness/hardening fix.
+# The HAT must wait for the rendered resolver chain and the tenant DHCP DNS
 # configuration before asserting resolution, fail loudly with diagnostics on
 # timeout/nonzero/missing tokens, and keep negative controls for wired and
 # Wi-Fi paths.  Without these waits a slow DHCP/unbound convergence made the
-# SAT emit "wired dns4 rc=21" with no diagnostic and no proof of DNS state.
+# HAT emit "wired dns4 rc=21" with no diagnostic and no proof of DNS state.
 set -euo pipefail
 
 repo="${NIXOS_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -33,6 +33,7 @@ require_literal 'wait_for("tenant vpn default route"'
 require_literal 'wait_for("tenant vpn ipv6 default route"'
 require_literal 'ip -4 route show default | grep -q'
 require_literal 'ip -6 route show default | grep -q'
+require_literal 'wait_for("vpn bfd ecmp ready"'
 require_literal 'wait_for("vpn internet4 ready"'
 require_literal 'wait_for("vpn internet6 ready"'
 require_literal 'wait_for("wired internet ready"'
@@ -47,10 +48,10 @@ require_literal 'wait_for("wifi vpn dns6 ready"'
 # Failure diagnostics must run before any positive assertion raises.
 require_literal 'def fail_diag(label):'
 require_literal 'fail_diag(label)'
-require_literal 'raise RuntimeError("SAT FAIL wait timeout: " + label)'
+require_literal 'raise RuntimeError("HAT FAIL wait timeout: " + label)'
 require_literal 'diag tenant-client-vpn'
-require_literal 'raise RuntimeError("SAT FAIL timeout " + label)'
-require_literal 'raise RuntimeError("SAT FAIL nonzero rc " + str(rc) + " " + label)'
+require_literal 'raise RuntimeError("HAT FAIL timeout " + label)'
+require_literal 'raise RuntimeError("HAT FAIL nonzero rc " + str(rc) + " " + label)'
 
 # Negative controls for both wired and Wi-Fi paths must remain.
 for control in \
@@ -67,4 +68,4 @@ done
 require_literal 'lease_parts[2] != CLIENTS_GW4 or lease_parts[3] != CLIENTS_GW4'
 require_literal 'lease_parts[2] != VPN_GW4 or lease_parts[3] != VPN_GW4'
 
-echo "PASS cobalt-sat-test-hardening: resolver-chain/DHCP-DNS readiness waits, failure diagnostics, strict lease checks, and wired+Wi-Fi negative controls present"
+echo "PASS cobalt-sat-test-hardening: HAT resolver-chain/DHCP-DNS readiness waits, failure diagnostics, strict lease checks, and wired+Wi-Fi negative controls present"

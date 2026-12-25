@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# Focused regressions for the deterministic cobalt-new SAT runner:
+# Focused regressions for the deterministic cobalt-new HAT runner:
 #   * every invocation must supply a fresh run id that changes the nixosTest
 #     derivation, otherwise a store-cache hit produces no VM log and the runner
 #     either falsely fails or accepts a stale result;
-#   * a log without this run's SAT RUN_ID marker must fail and emit a clear
-#     report/feedback item instead of passing;
-#   * build failure/timeouts must fail loudly with report/feedback/status.
+#   * a log without this run's HAT RUN_ID marker must fail and emit a clear
+#     report/status instead of passing;
+#   * build failure/timeouts must fail loudly with report/status and must not
+#     append failure entries to operator feedback.md.
 set -euo pipefail
 
 repo="${NIXOS_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -14,7 +15,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 # Behavioral tests use a fake nix so no VM is built; the real test derivation
-# still comes from cobalt-sat-test.nix and is passed the runner's env.
+# still comes from cobalt-sat-test.nix (VM-emulated HAT) and is passed the runner's env.
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/nix" <<'SH'
 #!/bin/sh
@@ -32,9 +33,9 @@ if [ "${1:-}" = "build" ]; then
     exit 1
   fi
   if [ "$mode" = "pass" ] && [ -n "${COBALT_SAT_RUN_ID:-}" ]; then
-    echo "vm-test-run-cobalt-sat> SAT RUN_ID ${COBALT_SAT_RUN_ID}"
+    echo "vm-test-run-cobalt-hat> HAT RUN_ID ${COBALT_SAT_RUN_ID}"
   fi
-  echo "vm-test-run-cobalt-sat> SAT PASS: mocked"
+  echo "vm-test-run-cobalt-hat> HAT PASS: mocked"
   exit 0
 fi
 exit 0
@@ -44,8 +45,8 @@ chmod +x "$tmp/bin/nix"
 # Source contract: test script must carry the run id into its log.
 grep -Fq 'COBALT_SAT_RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" \
   || { echo "FAIL cobalt-sat-runner: test script does not read COBALT_SAT_RUN_ID" >&2; exit 1; }
-grep -Fq 'SAT RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" \
-  || { echo "FAIL cobalt-sat-runner: test script does not emit SAT RUN_ID marker" >&2; exit 1; }
+grep -Fq 'HAT RUN_ID' "${repo}/prod-network/testing/cobalt-sat-test.nix" \
+  || { echo "FAIL cobalt-sat-runner: test script does not emit HAT RUN_ID marker" >&2; exit 1; }
 # The runner must stage the site egress-chain fixture and point its model intent
 # symlinks at the STAGED nixos source, not at a machine-local checkout.
 grep -Fq 'site_fixture="$work/site-fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
@@ -55,12 +56,13 @@ grep -Fq 'cp -a "$SITE_REPO/GAMP/HAT/dnsperf/hatdns" "$site_fixture/GAMP/HAT/dns
 grep -Fq 'ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
   || { echo "FAIL cobalt-sat-runner: staged site model intent does not point at staged nixos source" >&2; exit 1; }
 grep -Fq 'SITE_REPO="$site_fixture"' "${repo}/prod-network/testing/run-cobalt-sat.sh" \
-  || { echo "FAIL cobalt-sat-runner: SAT build does not consume staged site fixture" >&2; exit 1; }
+  || { echo "FAIL cobalt-sat-runner: HAT build does not consume staged site fixture" >&2; exit 1; }
 
 run_case() {
   local mode="$1" tag="$2"
   local case_dir="$tmp/$tag"
   mkdir -p "$case_dir"
+  printf '# Operator feedback sentinel\n' >"$case_dir/feedback.md"
   set +e
   PATH="$tmp/bin:$PATH" \
   CAPTURE_FILE="$case_dir/captured-run-id" \
@@ -88,15 +90,15 @@ if [[ "$CASE_RC" -ne 0 ]]; then
 fi
 [[ -s "$tmp/ok/captured-run-id" ]] || { echo "FAIL cobalt-sat-runner: runner did not pass COBALT_SAT_RUN_ID to nix build" >&2; exit 1; }
 run_id="$(cat "$tmp/ok/captured-run-id")"
-grep -Fq "SAT RUN_ID $run_id" "$tmp/ok/report/nix-build.log" \
+grep -Fq "HAT RUN_ID $run_id" "$tmp/ok/report/nix-build.log" \
   || { echo "FAIL cobalt-sat-runner: report log missing run marker" >&2; exit 1; }
 grep -Fq 'Verdict: PASS' "$tmp/ok/report/report.md" \
   || { echo "FAIL cobalt-sat-runner: success report not PASS" >&2; exit 1; }
-[[ ! -e "$tmp/ok/feedback.md" ]] || { echo "FAIL cobalt-sat-runner: success appended feedback" >&2; exit 1; }
+[[ "$(cat "$tmp/ok/feedback.md")" = "# Operator feedback sentinel" ]] || { echo "FAIL cobalt-sat-runner: success modified feedback" >&2; exit 1; }
 [[ "$(cat "$tmp/ok/report/status")" = success ]] || { echo "FAIL cobalt-sat-runner: success status not success" >&2; exit 1; }
 
-# 2. Stale/cached result: SAT PASS without this run's marker must fail, write a
-# failure report, status=failed-goal, and a clear feedback item.
+# 2. Stale/cached result: HAT PASS without this run's marker must fail, write a
+# failure report and status=failed-goal, and leave operator feedback untouched.
 run_case stale stale
 if [[ "$CASE_RC" -eq 0 ]]; then
   echo "FAIL cobalt-sat-runner: stale/cached result accepted as PASS" >&2
@@ -104,14 +106,14 @@ if [[ "$CASE_RC" -eq 0 ]]; then
 fi
 grep -Fq 'Verdict: FAIL' "$tmp/stale/report/report.md" \
   || { echo "FAIL cobalt-sat-runner: stale report not FAIL" >&2; exit 1; }
-grep -Fq 'SAT RUN_ID' "$tmp/stale/report/report.md" \
+grep -Fq 'HAT RUN_ID' "$tmp/stale/report/report.md" \
   || { echo "FAIL cobalt-sat-runner: stale report does not name missing run marker" >&2; exit 1; }
-grep -Fq 'cobalt-new emulated SAT FAILed' "$tmp/stale/feedback.md" \
-  || { echo "FAIL cobalt-sat-runner: stale failure did not append feedback" >&2; exit 1; }
+[[ "$(cat "$tmp/stale/feedback.md")" = "# Operator feedback sentinel" ]] \
+  || { echo "FAIL cobalt-sat-runner: stale failure modified feedback.md" >&2; exit 1; }
 [[ "$(cat "$tmp/stale/report/status")" = failed-goal ]] \
   || { echo "FAIL cobalt-sat-runner: stale status not failed-goal" >&2; exit 1; }
 
-# 3. Build timeout must fail loudly with report/feedback.
+# 3. Build timeout must fail loudly with report and leave feedback untouched.
 run_case timeout timeout
 if [[ "$CASE_RC" -eq 0 ]]; then
   echo "FAIL cobalt-sat-runner: timeout accepted as PASS" >&2
@@ -119,7 +121,7 @@ if [[ "$CASE_RC" -eq 0 ]]; then
 fi
 grep -Fq 'timed out' "$tmp/timeout/report/report.md" \
   || { echo "FAIL cobalt-sat-runner: timeout report does not say timed out" >&2; exit 1; }
-grep -Fq 'cobalt-new emulated SAT FAILed' "$tmp/timeout/feedback.md" \
-  || { echo "FAIL cobalt-sat-runner: timeout failure did not append feedback" >&2; exit 1; }
+[[ "$(cat "$tmp/timeout/feedback.md")" = "# Operator feedback sentinel" ]] \
+  || { echo "FAIL cobalt-sat-runner: timeout failure modified feedback.md" >&2; exit 1; }
 
-echo "PASS cobalt-sat-runner: unique run id forces execution, stale cache fails, failure/timeout report+feedback clear"
+echo "PASS cobalt-sat-runner: unique run id forces execution, stale cache fails, failure/timeout report+status clear and feedback untouched (HAT wording)"

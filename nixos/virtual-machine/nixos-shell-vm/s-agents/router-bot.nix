@@ -334,10 +334,11 @@ in
   # Weekly spec refresh and full GAMP validation. The updater updates
   # network-codex-agent/GAMP and ~/github/GAMP-for-agents, rebuilds the
   # content-addressed prelude, and validates every GAMP trace/test/SMS/SMT row.
-  # Emulated cobalt-new SAT with a Wi-Fi client. Production/current surfaces
-  # stay untouched; fake SOPS material and the fake ISP are test-only.
-  systemd.services.router-cobalt-new-sat = {
-    description = "Run deterministic emulated cobalt-new SAT and report verdict";
+  # Emulated cobalt-new HAT (VM emulation; live SAT stays operator-owned on
+  # the real host) with a Wi-Fi client. Production/current surfaces stay
+  # untouched; fake SOPS material and the fake ISP are test-only.
+  systemd.services.router-cobalt-new-hat = {
+    description = "Run deterministic emulated cobalt-new HAT and report verdict";
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     unitConfig.RequiresMountsFor = "/persist/home/deadbeef/router-bot";
@@ -362,7 +363,7 @@ in
     };
   };
 
-  systemd.timers.router-cobalt-new-sat = {
+  systemd.timers.router-cobalt-new-hat = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnCalendar = "*-*-* 06:30:00";
