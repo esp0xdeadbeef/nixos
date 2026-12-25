@@ -12,6 +12,7 @@ in
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     ./router-bot.nix
+    ./agent-chat.nix
     profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
