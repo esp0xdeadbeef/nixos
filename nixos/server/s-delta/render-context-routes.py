@@ -77,13 +77,13 @@ def main(argv: list[str]) -> int:
         custom_nested = f"[A-Za-z0-9-]+\\.{hex32}"
         host_pattern = f"(?:{one_label}|{custom_nested})\\.{escaped}"
         stream.append(
-            f"  ~^{host_pattern}$ 127.0.0.1:{int(tls_port)};"
+            f'  "~^{host_pattern}$" 127.0.0.1:{int(tls_port)};'
         )
         http.extend([
             "server {",
             "  listen 80;",
             "  listen [::]:80;",
-            f"  server_name ~^{host_pattern}$;",
+            f'  server_name "~^{host_pattern}$";',
             "  location / {",
             f"    proxy_pass http://127.0.0.1:{int(http_port)};",
             "    proxy_http_version 1.1;",
