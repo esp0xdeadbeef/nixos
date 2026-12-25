@@ -13,6 +13,7 @@
     profiles.nixos.boot.secure-boot-tools
     profiles.nixos.boot.usb-removable
     profiles.nixos.desktop.i3
+    profiles.nixos.desktop.sway
     profiles.nixos.hardware.clock-sync
     profiles.nixos.hardware.memory
     profiles.nixos.home-manager.deadbeef

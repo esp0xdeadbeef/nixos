@@ -5,7 +5,7 @@
 # merely imported -- so the WM was configured in two places and only one of them
 # was the profile. Folded here so there is one owner; the jail VM that imported
 # the library bundle directly now imports this profile.
-{ pkgs, relativeRepo, ... }:
+{ pkgs, lib, relativeRepo, ... }:
 {
   imports = [
     (relativeRepo.module "profiles/nixos/packages/window-managers/X-org/packages.nix")
@@ -45,7 +45,7 @@
       variant = "";
     };
   };
-  services.displayManager.defaultSession = "none+i3";
+  services.displayManager.defaultSession = lib.mkDefault "none+i3";
   services.displayManager.gdm.enable = true;
 
   services.gnome.gnome-keyring.enable = true;
