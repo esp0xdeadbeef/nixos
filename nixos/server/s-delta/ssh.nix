@@ -5,7 +5,7 @@ let
 in
 {
   users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" "admin" ];
 
   sops.age.sshKeyPaths = [
     "/persist/etc/ssh/ssh_host_ed25519_key"
