@@ -1196,6 +1196,99 @@ Do not centralize secret names too early; centralize only repeated mechanics.
 Any host rename in the plan above rewrites SOPS keys, so do renames and secret
 path changes as one deliberate change, never interleaved with unrelated cleanup.
 
+## VM secret ownership and rekeying (proposal, 2026-12-25)
+
+### Problem
+
+The current split is inconsistent. `s-k3s-sigma` and `s-k3s-tau` already get
+their guest SOPS identity injected by the hypervisor from
+`secrets/s-sigma-k3s-guests.yaml` / `secrets/s-tau-k3s-guests.yaml`, but most
+other guests still have per-guest `.sops.yaml` recipients and/or keys inside a
+host-level bundle. Moving a guest to another hypervisor then touches either a
+second host bundle or every secret of the guest. The hypervisor is already the
+trust boundary for its guests (it can attach to the QEMU console/memory), so
+treating it as a second SOPS identity for all guest secrets buys little and
+makes rekeying/migration noisy.
+
+### Decision: per-VM bootstrap file, VM-owned secrets
+
+Use one small bootstrap SOPS file per VM, owned by the hypervisor, and keep the
+VM's application-secret SOPS file encrypted to the VM's own identity:
+
+- `secrets/vm-<vm>-bootstrap.yaml`
+  - Contains only the VM's SSH identity private key (for example
+    `id_ed25519`, plus its public key/fingerprints), not application secrets.
+  - Encrypted to the hypervisor host key(s) plus operator/recovery keys, never
+    to the guest.
+  - The hypervisor's pre-start service (`install-<vm>-secrets.service`, ordered
+    before `<vm>-vm.service`) decrypts this file and writes the private key
+    root-only (`0600`) to the guest's persistent disk path before the VM starts.
+    It is idempotent and never logs key material.
+- `secrets/<vm>.yaml` (the existing per-VM SOPS file)
+  - Contains the VM's actual secrets (application tokens, certificates, cluster
+    material, Wi-Fi/AP credentials where applicable).
+  - Encrypted to the VM's own SSH public key (age derived via `ssh-to-age`), not
+    to the hypervisor.
+  - The VM decrypts it itself using the private key injected on disk
+    (`sops.age.sshKeyPaths` / `sops.age.keyFile`).
+
+The hypervisor therefore only decrypts the bootstrap key needed to let the VM
+unlock its own secrets. It does not need to decrypt or hold the VM's
+application-secret file in normal operation.
+
+### Host migration and rekeying
+
+- **Migrating a VM to another hypervisor:** update the recipients of only
+  `secrets/vm-<vm>-bootstrap.yaml` (`sops updatekeys`), inject/start the VM on
+  the new host, verify, then remove the old host recipient. `secrets/<vm>.yaml`
+  and the VM's SSH/app identities stay untouched. During the transition both
+  host recipients may be present in the bootstrap rule; do not keep the old one
+  after verification.
+- **Rotating a VM identity:** generate the new VM private key, put it in the
+  per-VM bootstrap file, re-encrypt `secrets/<vm>.yaml` to the new public key,
+  deploy/verify the VM, then prune the old bootstrap generation. Use staged
+  active/pending/previous generations as with `scripts/rekey ssh`.
+- **Rotating a hypervisor key:** re-encrypt only the per-VM bootstrap files
+  encrypted to that host; VM application secrets are not rekeyed.
+- **SSH user/operator keys:** remain in `ssh-keys/manifest.json` and
+  `scripts/rekey ssh` (machines and humans authenticate each other; this is
+  separate from VM bootstrap identities).
+- **Wi-Fi SSID/PSK material:** belongs in the relevant VM/AP secret files
+  encrypted to those VM identities (or a shared guest recipient set), not in a
+  hypervisor bundle. `scripts/rekey wifi rotate` refreshes that secret; a host
+  migration only re-encrypts the VM bootstrap files.
+
+### Cleanup and implementation steps
+
+1. Replace `secrets/s-sigma-k3s-guests.yaml` and
+   `secrets/s-tau-k3s-guests.yaml` with per-VM bootstrap files for
+   `s-k3s-sigma` and `s-k3s-tau`; keep `secrets/s-k3s-sigma.yaml` and
+   `secrets/s-k3s-tau.yaml` as the VM secrets they unlock.
+2. Extract the duplicated seeding logic in `s-sigma/k3s-guest-identity.nix` and
+   `s-tau/k3s-guest-identity.nix` into one reusable pre-start module taking
+   `guest`, `bootstrapSecret`, destination path, mode and owner.
+3. Extend `scripts/rekey` with a `vm` flow (or document the VM bootstrap
+   stage/verify/promote/prune sequence) so rotating a VM identity updates only
+   that VM's bootstrap and secret recipients. Keep `scripts/rekey ssh` for user
+   identities and `scripts/rekey wifi` for the Wi-Fi seed/PSKs.
+4. Add checks (and wire them into the pre-commit/pre-push checks):
+   - every guest has either a per-VM bootstrap secret or an explicit documented
+     exception;
+   - no host-level guest bundle remains as the source for a VM identity;
+   - the pre-start service works from an empty guest `/persist` and writes the
+     key with `0600`/root ownership without logging it;
+   - a host migration test re-encrypts only the bootstrap file and proves the
+     VM still starts and decrypts its own secret file;
+   - `scripts/rekey wifi check` and the SSH identity checks still pass.
+
+### Security boundary
+
+A compromised hypervisor can already read guest memory and attach to its
+console; giving it the bootstrap key does not make a compromised guest-host
+pair worse. Keep the hypervisor bundle scoped to that host, keep operator keys
+separate from host keys, and do not give hypervisor bootstrap secrets to
+unrelated guests such as `s-agents`.
+
 ## Profile Boundary Notes From 2026-06-29 Audit
 
 These were noticed while moving GUI applications out of NixOS package sets and
