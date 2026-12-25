@@ -27,7 +27,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ];
       # An upgrade or a server crash can leave a default-socket server behind.
       # It belongs to the old process tree, not to this unit, so clear it before
@@ -58,7 +58,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ] ++ environment ++ [
         "ROUTER_MAX_ATTEMPTS=1"
         # Measured, not guessed: network-control-plane-model run 47498162281 took
@@ -111,7 +111,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
@@ -147,7 +147,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
@@ -183,7 +183,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
@@ -250,7 +250,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ] ++ environment ++ [
         "ROUTER_AGENT_TIMEOUT=86400"
       ];
@@ -277,7 +277,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
       ] ++ environment ++ [
         "ROUTER_TXN_TEST_TIMEOUT=7200"
       ];
@@ -317,7 +317,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
         "ROUTER_REPAIR_SUPERVISOR_INTERVAL=60"
       ];
       StandardInput = "null";
@@ -348,7 +348,7 @@ in
       WorkingDirectory = "/persist/home/deadbeef/router-bot";
       Environment = [
         "HOME=/home/deadbeef"
-        "PATH=/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/wrappers/bin:/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:/usr/bin:/bin"
         "ROUTER_ROOT=/persist/home/deadbeef/router-bot"
         "NIXOS_REPO=/home/deadbeef/github/nixos"
         "SITE_REPO=/home/deadbeef/github/network-site-esp"
