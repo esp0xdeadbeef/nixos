@@ -43,6 +43,8 @@ in
         mydestination = "";
         mynetworks = [ "100.64.0.0/16" "100.66.0.0/16" "127.0.0.0/8" ];
         inet_interfaces = "all";
+        # Peer reverse lookup blocks mesh relays without PTR; skip it.
+        smtpd_peername_lookup = "no";
         smtpd_relay_restrictions = [ "permit_mynetworks" "reject_unauth_destination" ];
         smtpd_helo_required = true;
         message_size_limit = 52428800;
