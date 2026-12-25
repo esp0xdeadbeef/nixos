@@ -63,11 +63,11 @@ Safety rules enforced by the script:
   those files explicitly with the required permission before relying on
   revocation.
 
-Identities without `sshTarget`/`keyPath` metadata (for example `admin` or
+Identities without `sshTarget`/`keyPath` metadata (for example `s-agents` or
 `l-esp-alt`) need `--ssh-target` and `--key-path` on `stage`/`verify`/`promote`.
 
-`admin` is also the SSH identity of the `s-agents` user and its GitHub
-account. After rotating `admin`, add the new public key to GitHub
+`s-agents` is also the SSH identity of the `s-agents` user and its GitHub
+account. After rotating `s-agents`, add the new public key to GitHub
 (`gh ssh-key add ~/.ssh/id_ed25519.pub --title 's-agents rekey ...'`) before
 relying on pushes from `s-agents`; the old `previous` key remains valid on
 GitHub during the grace period. Do not revert the host symlink to the old key

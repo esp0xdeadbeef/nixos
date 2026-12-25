@@ -20,6 +20,6 @@ in
       }
     ];
   };
-  users.users.root.openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "admin";
-  users.users.deadbeef.openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "admin";
+  users.users.root.openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "s-agents";
+  users.users.deadbeef.openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "s-agents";
 }

@@ -97,7 +97,7 @@ in
   };
 
   users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "admin" "l-portal" "l-esp" ];
+    sshKeys.trustedKeysForAll [ "s-agents" "l-portal" "l-esp" ];
 
   networking.firewall.allowedTCPPorts = [ 22 ];
   networking.firewall.checkReversePath = lib.mkForce false;

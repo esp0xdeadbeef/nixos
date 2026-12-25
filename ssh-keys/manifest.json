@@ -1,11 +1,6 @@
 {
   "version": 1,
   "identities": {
-    "admin": {
-      "active": "17c45873-c567-48c9-8bdd-70bf18829a41",
-      "pending": null,
-      "previous": "v1"
-    },
     "l-envil-llm-jail": {
       "active": "v1",
       "pending": null,
@@ -126,6 +121,11 @@
       "role": "remote-builder",
       "sshTarget": "root@s-tau",
       "keyPath": "/root/.ssh/id_remote-builder"
+    },
+    "s-agents": {
+      "active": "17c45873-c567-48c9-8bdd-70bf18829a41",
+      "pending": null,
+      "previous": "v1"
     }
   }
 }
