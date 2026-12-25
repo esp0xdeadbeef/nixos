@@ -14,7 +14,21 @@ let
     host=$(${pkgs.coreutils}/bin/cat ${config.sops.secrets."mail/helo".path})
     domain="''${host#mail.}"
     test -n "$domain"
-    printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$domain" > /etc/postfix/transport
+    {
+      printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$domain"
+      for env_file in ${lib.concatMapStringsSep " " (name: lib.escapeShellArg config.sops.secrets.${name}.path) [ "mailbox-001-env" "mailbox-002-env" "mailbox-003-env" ]}; do
+        [ -r "$env_file" ] || continue
+        while IFS='=' read -r key value; do
+          [ "$key" = "MAILBOX_DOMAIN" ] || continue
+          [ -n "$value" ] || continue
+          value="''${value#\'}"
+          value="''${value%\'}"
+          value="''${value#\"}"
+          value="''${value%\"}"
+          printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$value"
+        done < "$env_file"
+      done
+    } | ${pkgs.coreutils}/bin/sort -u > /etc/postfix/transport
     ${pkgs.postfix}/bin/postmap /etc/postfix/transport
   '';
 in
@@ -76,6 +90,33 @@ in
 
   sops.secrets."mail/helo" = {
     sopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+    restartUnits = [ "postfix-setup.service" "postfix.service" ];
+  };
+
+  sops.secrets."mailbox-001-env" = {
+    sopsFile = relativeRepo.sourcePath "secrets/mailbox-001.yaml";
+    key = "mailbox/env";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+    restartUnits = [ "postfix-setup.service" "postfix.service" ];
+  };
+
+  sops.secrets."mailbox-002-env" = {
+    sopsFile = relativeRepo.sourcePath "secrets/mailbox-002.yaml";
+    key = "mailbox/env";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+    restartUnits = [ "postfix-setup.service" "postfix.service" ];
+  };
+
+  sops.secrets."mailbox-003-env" = {
+    sopsFile = relativeRepo.sourcePath "secrets/mailbox-003.yaml";
+    key = "mailbox/env";
     owner = "root";
     group = "root";
     mode = "0400";
