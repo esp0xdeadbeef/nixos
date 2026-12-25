@@ -16,21 +16,15 @@ let
     test -n "$domain"
     {
       printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$domain"
-      for env_file in ${lib.concatMapStringsSep " " (name: lib.escapeShellArg config.sops.secrets.${name}.path) [ "mailbox-001-env" "mailbox-002-env" "mailbox-003-env" ]}; do
-        [ -r "$env_file" ] || continue
-        while IFS='=' read -r key value; do
-          [ "$key" = "MAILBOX_DOMAIN" ] || continue
-          [ -n "$value" ] || continue
-          value="''${value#\'}"
-          value="''${value%\'}"
-          value="''${value#\"}"
-          value="''${value%\"}"
-          printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$value"
-        done < "$env_file"
-      done
+      ${pkgs.python3}/bin/python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(sorted(d.get("zones", {}).keys())))' ${config.sops.secrets.dns_inventory.path} |
+        while IFS= read -r hosted_domain; do
+          [ -n "$hosted_domain" ] || continue
+          printf '%s smtp:[mail.mail.svc.cluster.local]:25\n' "$hosted_domain"
+        done
     } | ${pkgs.coreutils}/bin/sort -u > /etc/postfix/transport
     ${pkgs.postfix}/bin/postmap /etc/postfix/transport
   '';
+
 in
 {
   services.postfix = {
@@ -90,33 +84,6 @@ in
 
   sops.secrets."mail/helo" = {
     sopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "postfix-setup.service" "postfix.service" ];
-  };
-
-  sops.secrets."mailbox-001-env" = {
-    sopsFile = relativeRepo.sourcePath "secrets/mailbox-001.yaml";
-    key = "mailbox/env";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "postfix-setup.service" "postfix.service" ];
-  };
-
-  sops.secrets."mailbox-002-env" = {
-    sopsFile = relativeRepo.sourcePath "secrets/mailbox-002.yaml";
-    key = "mailbox/env";
-    owner = "root";
-    group = "root";
-    mode = "0400";
-    restartUnits = [ "postfix-setup.service" "postfix.service" ];
-  };
-
-  sops.secrets."mailbox-003-env" = {
-    sopsFile = relativeRepo.sourcePath "secrets/mailbox-003.yaml";
-    key = "mailbox/env";
     owner = "root";
     group = "root";
     mode = "0400";
