@@ -272,7 +272,7 @@ let
           # runtime fact. The DNS renderer materializes this file into unbound's
           # forwarding zones at boot (`dns-provider-forwarders.service`), so the
           # model names WHERE the upstream is published, never the address.
-          # The FAT fake ISP writes it (fat/egress-chain/isp/cobalt.nix);
+          # The FAT fake ISP writes it (GAMP/HAT/egress-chain/isp/cobalt.nix);
           # production writes it from the provider's DHCP answer.
           dnsFile = "/run/secrets/isp-dns";
           allowFrom = [

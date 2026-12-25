@@ -2,7 +2,7 @@
 # fake ephemeral SOPS material, and an emulated Wi-Fi AP + client path.
 #
 # The router is rendered from the testing intent/inventory through the real
-# renderer pipeline (via fat/egress-chain/isp/cobalt.nix). Only the ISP,
+# renderer pipeline (via GAMP/HAT/egress-chain/isp/cobalt.nix). Only the ISP,
 # the public test endpoints, and the ephemeral boot secrets are fixtures.
 #
 # Run with:
@@ -41,7 +41,7 @@ pkgs.testers.nixosTest {
   name = "cobalt-sat";
   nodes.machine = { config, lib, pkgs, ... }: {
     imports = [
-      (siteRepo + "/fat/egress-chain/isp/cobalt.nix")
+      (siteRepo + "/GAMP/HAT/egress-chain/isp/cobalt.nix")
       (nixosRepo + "/prod-network/testing/cobalt-sat-fixture.nix")
       ({ config, lib, pkgs, ... }:
         import (nixosRepo + "/nixos/server/s-nodus/wifi-ap.nix") {

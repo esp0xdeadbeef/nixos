@@ -6,7 +6,7 @@ set -euo pipefail
 # overlay at once (measured three times: 2026-11-09/10).
 #
 # s-nodus derives its age key from /persist/root/.ssh/id_ed25519.
-S_NODUS_KEY="age1ckvpq7sghs608vhwhkl7cha77f4fjc9zacy6s58phrtppfyatsfqknj9gs"
+S_NODUS_KEY="age15m0funarzswmyw98ut3yt49pd885rzdkswu6ael08506y3eladjqvj92q6"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"

@@ -98,12 +98,18 @@ fi
 # test deterministic even if the working tree or checkout location differs
 # from the committed HEAD being tested.
 site_fixture="$work/site-fixture"
-mkdir -p "$site_fixture/fat"
-cp -a "$SITE_REPO/fat/egress-chain" "$site_fixture/fat/"
-mkdir -p "$site_fixture/fat/dnsperf"
-cp -a "$SITE_REPO/fat/dnsperf/hatdns" "$site_fixture/fat/dnsperf/"
-ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/fat/egress-chain/model/intent-cobalt.nix"
-ln -sfn "$work/prod-network/testing/intent-neon.nix" "$site_fixture/fat/egress-chain/model/intent-neon.nix"
+mkdir -p "$site_fixture/GAMP/HAT"
+cp -a "$SITE_REPO/GAMP/HAT/egress-chain" "$site_fixture/GAMP/HAT/"
+mkdir -p "$site_fixture/GAMP/HAT/dnsperf"
+cp -a "$SITE_REPO/GAMP/HAT/dnsperf/hatdns" "$site_fixture/GAMP/HAT/dnsperf/"
+ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"
+ln -sfn "$work/prod-network/testing/intent-neon.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-neon.nix"
+
+if ! bash "$work/scripts/check-sops-recipients.sh" \
+  >"$REPORT_DIR/sops-recipients.log" 2>&1; then
+  write_report_header "FAIL"
+  fail_and_feedback "trial sops recipients check failed (see $REPORT_DIR/sops-recipients.log)"
+fi
 
 # Point the three owned renderer/model flake inputs at local main checkouts.
 python3 - "$work/flake.nix" "$NETWORK_REPO_DIR" <<'PY'

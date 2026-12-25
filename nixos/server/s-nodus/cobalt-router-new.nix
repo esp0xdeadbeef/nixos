@@ -169,6 +169,13 @@ let
   prodInstance = "s-router-cobalt-prod";
   newInstance = "s-router-cobalt-new";
 
+  # Only this site's reservations have device secrets; materialising every
+  # testing device file makes an unrelated unreadable secret abort the whole
+  # sops manifest and takes the trial offline.
+  cobaltDeviceIds = lib.attrNames (
+    import (relativeRepo.sourceModule "prod-network/testing/cobalt-reservations.nix")
+  );
+
   # Guest exec comes from the nixos-shell-vm-manager flake input, not from a
   # privately built helper: the module already exports its operator commands
   # (vm-exec, vm-status, vm-logs, ...) as system.build, and vm-exec resolves the
@@ -482,13 +489,7 @@ in
           //
           (
             let
-              deviceDir = relativeRepo.sourceModule "prod-network/testing/secrets/devices";
               deviceSopsDir = relativeRepo.sourcePath "prod-network/testing/secrets/devices";
-              deviceIds = map
-                (name: lib.removeSuffix ".sops.yaml" name)
-                (builtins.filter
-                  (name: lib.hasSuffix ".sops.yaml" name)
-                  (builtins.attrNames (builtins.readDir deviceDir)));
             in
             (lib.listToAttrs (
               map
@@ -501,7 +502,7 @@ in
                     path = "/run/secrets/devices/${id}";
                   };
                 })
-                deviceIds
+                cobaltDeviceIds
             ))
             // (lib.listToAttrs (
               builtins.concatMap
@@ -605,11 +606,7 @@ in
                     isReadOnly = true;
                   };
                 })
-                (map
-                  (fname: lib.removeSuffix ".sops.yaml" fname)
-                  (builtins.filter
-                    (fname: lib.hasSuffix ".sops.yaml" fname)
-                    (builtins.attrNames (builtins.readDir (relativeRepo.sourceModule "prod-network/testing/secrets/devices")))))
+                cobaltDeviceIds
             );
           }))
         ];
