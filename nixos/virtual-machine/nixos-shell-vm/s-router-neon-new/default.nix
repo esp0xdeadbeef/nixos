@@ -39,7 +39,8 @@ in
     productionSelector = hostName;
   };
 
-  networking.hostName = lib.mkForce hostName;
+  # networking.hostName is supplied by profiles/nixos/nixos-shell-host/common.nix
+  # from the flake registry name, which is the same hostName value.
 
   # Network diagram (nix-topology, profiles.nixos.topology).
   #
@@ -96,7 +97,7 @@ in
     })
   ];
 
-  system.stateVersion = lib.mkForce "26.05";
+  system.stateVersion = "26.05";
 
   # Per-device protected DHCP reservations (MACs). Encrypted to l-esp and
   # s-router-neon-new; bound into the access containers so kea can serve the

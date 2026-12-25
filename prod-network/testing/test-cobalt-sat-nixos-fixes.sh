@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # Focused NixOS host/specialization regressions found while bringing up the
-# cobalt-new SAT: Wi-Fi AP plane anchoring and veth discovery, no host VLAN
-# shadowing of the renderer's container-shaped ports, no mkForce in -new
-# prefixes, and carrier controls disabled in the container specialization.
+# emulated cobalt-new HAT: Wi-Fi AP plane anchoring and veth discovery, no host
+# VLAN shadowing of the renderer's container-shaped ports, no mkForce in -new
+# prefixes, carrier controls disabled in the container specialization, and the
+# renderer-owned WAN veth attachment (no obsolete local anchor fallback).
 set -euo pipefail
 
 repo="${NIXOS_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -11,18 +12,34 @@ nixos_src="${NIXOS_SRC:-$repo}"
 out="$(mktemp)"
 trap 'rm -f "${out}"' EXIT
 
-# The router-cobalt-new-sat service must invoke the deterministic SAT runner.
+# The emulated cobalt-new HAT service/timer must invoke the deterministic HAT
+# runner and must not carry the old SAT service/timer wording.
 if ! grep -q 'run-cobalt-sat\.sh' "${repo}/nixos/virtual-machine/nixos-shell-vm/s-agents/router-bot.nix"; then
-  echo "FAIL cobalt-sat-nixos-fixes: router-cobalt-new-sat service is not wired to run-cobalt-sat.sh" >&2
+  echo "FAIL cobalt-sat-nixos-fixes: router-cobalt-new-hat service is not wired to run-cobalt-sat.sh" >&2
+  exit 1
+fi
+grep -q 'systemd.services.router-cobalt-new-hat' "${repo}/nixos/virtual-machine/nixos-shell-vm/s-agents/router-bot.nix" \
+  || { echo "FAIL cobalt-sat-nixos-fixes: emulated HAT service is not named router-cobalt-new-hat" >&2; exit 1; }
+grep -q 'systemd.timers.router-cobalt-new-hat' "${repo}/nixos/virtual-machine/nixos-shell-vm/s-agents/router-bot.nix" \
+  || { echo "FAIL cobalt-sat-nixos-fixes: emulated HAT timer is not named router-cobalt-new-hat" >&2; exit 1; }
+if grep -q 'router-cobalt-new-sat' "${repo}/nixos/virtual-machine/nixos-shell-vm/s-agents/router-bot.nix"; then
+  echo "FAIL cobalt-sat-nixos-fixes: old emulated SAT service/timer name remains in router-bot.nix" >&2
+  exit 1
+fi
+# The renderer owns the WAN veth attachment (FS-770); the obsolete local
+# fallback injection service must stay removed (alert-only module).
+if grep -q 'systemd.services.wan-anchor' "${repo}/nixos/server/s-nodus/wan-anchor.nix"; then
+  echo "FAIL cobalt-sat-nixos-fixes: obsolete local wan-anchor fallback service returned" >&2
   exit 1
 fi
 
-# No lib.mkForce may remain in the touched -new / shared cobalt host modules.
+# No lib.mkForce may remain in -new router fixtures or shared cobalt host modules.
 if grep -n 'lib\.mkForce' \
   "${repo}/nixos/server/s-nodus/cobalt-router-new.nix" \
   "${repo}/nixos/server/s-nodus/wifi-ap.nix" \
-  "${repo}/nixos/server/s-nodus/cobalt-bridges.nix"; then
-  echo "FAIL cobalt-sat-nixos-fixes: lib.mkForce returned to a -new/shared cobalt host module" >&2
+  "${repo}/nixos/server/s-nodus/cobalt-bridges.nix" \
+  "${repo}/nixos/virtual-machine/nixos-shell-vm/s-router-neon-new/default.nix"; then
+  echo "FAIL cobalt-sat-nixos-fixes: lib.mkForce returned to a -new/shared cobalt or neon host module" >&2
   exit 1
 fi
 
@@ -31,7 +48,12 @@ let
   flake = builtins.getFlake ("path:" + builtins.getEnv "NIXOS_SRC");
   base = flake.nixosConfigurations.s-nodus.config;
   new = base.specialisation.cobalt-router-new.configuration;
+  neonNew = flake.nixosConfigurations.s-router-neon-new.config;
   anchorScript = new.systemd.services.ap-plane-anchors.script;
+  wanNet = new.systemd.network.networks."40-cor-wan-eca" or {};
+  wanWarnings = builtins.filter (
+    w: builtins.isString w && lib.hasInfix "CONTAINER_WAN_VETH" w
+  ) new.warnings;
   planeScript = new.systemd.services.ap-planes.script;
   lib = flake.inputs.nixpkgs.lib;
   repo = builtins.getEnv "NIXOS_SRC";
@@ -55,6 +77,15 @@ let
     newNoHostMxl = !(new.systemd.network.networks ? "10-mxl_lan0");
     newTrunkBridge = new.local.sNodusWifi.trunkBridge == "br-lan-trunk";
     newDeviceSecretsOnlyCobaltReservations = actualDeviceSecrets == expectedDeviceSecrets;
+    neonNewHostName = neonNew.networking.hostName == "s-router-neon-new";
+    neonNewStateVersion = neonNew.system.stateVersion == "26.05";
+    cobaltSpecialisationHostName = new.networking.hostName == "s-nodus";
+    cobaltSpecialisationStateVersion = new.system.stateVersion == "26.05";
+    newWanAttachedByRenderer =
+      (wanNet.matchConfig.Name or null) == "cor-wan-eca"
+      && (wanNet.networkConfig.Bridge or null) == "br-cobalt-wan";
+    newNoWanFallbackService = !(new.systemd.services ? wan-anchor);
+    newNoWanAnchorWarnings = wanWarnings == [];
   };
 in {
   ok = builtins.all (name: checks.${name}) (builtins.attrNames checks);
@@ -131,5 +162,5 @@ if not d["ok"]:
     print("FAIL cobalt-sat-nixos-fixes: " + ", ".join(d["failed"]), file=sys.stderr)
     print(json.dumps(d["checks"], indent=2), file=sys.stderr)
     raise SystemExit(1)
-print("PASS cobalt-sat-nixos-fixes: Wi-Fi anchor discovery/linking, ap-unlock anchor, no -new mkForce, renderer-owned ports, carrier off, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
+print("PASS cobalt-sat-nixos-fixes: emulated HAT service/timer naming, Wi-Fi anchor discovery/linking, ap-unlock anchor, no -new mkForce, preserved hostName/stateVersion, renderer-owned WAN veth attachment without obsolete fallback, renderer-owned ports, carrier off, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
 PY

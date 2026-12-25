@@ -52,7 +52,7 @@ in
 
       users.users.deadbeef.extraGroups = [ "wheel" ];
 
-      system.stateVersion = "24.11";
+      system.stateVersion = lib.mkDefault "24.11";
     }
 
     (lib.mkIf cfg.secrets.enable {
