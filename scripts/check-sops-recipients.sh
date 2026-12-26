@@ -10,41 +10,57 @@ set -euo pipefail
 # neon-new host age key is missing sops-install-secrets aborts setupSecrets in
 # initrd and every container fails (measured 2026-12-25 on s-sigma).
 #
-# Hosts derive their age keys from /persist/root/.ssh/id_ed25519.
-S_NODUS_KEY="age15m0funarzswmyw98ut3yt49pd885rzdkswu6ael08506y3eladjqvj92q6"
-S_ROUTER_NEON_NEW_KEY="age1wdlf7w9hfjwjt9xggf7pd9vd24rj50m6yq8wayfkdqflkgscuuxq8rsrds"
-
+# Hosts derive their age keys from /persist/root/.ssh/id_ed25519. The active
+# key anchors live in .sops.yaml, and a rotation adds a new anchor while the
+# old grace anchor remains; derive the required recipients from .sops.yaml so
+# a rotation does not need a hardcoded key update in this script.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-check_recipient() {
-  local key="$1" label="$2"
+missing=0
+
+check_family() {
+  local label="$1" prefix="$2"
   shift 2
-  local f
+  local key f line
+  local -a keys=()
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && keys+=("$line")
+  done < <(
+    grep -E "^[[:space:]]*-[[:space:]]+&${prefix}(-[0-9a-f]{8})?[[:space:]]+age1" .sops.yaml \
+      | awk '{print $3}' | sort -u
+  )
+  if (( ${#keys[@]} == 0 )); then
+    echo "[hook] sops: no .sops.yaml age anchor found for $label" >&2
+    exit 1
+  fi
   for f in "$@"; do
     [ -f "$f" ] || continue
-    if ! grep -q "$key" "$f"; then
-      echo "[hook] sops: $label is not a recipient of $f" >&2
-      echo "[hook] sops: run: sops updatekeys -y $f" >&2
-      missing=1
-    fi
+    for key in "${keys[@]}"; do
+      if ! grep -q "$key" "$f"; then
+        echo "[hook] sops: $label key $key is not a recipient of $f" >&2
+        echo "[hook] sops: run: sops updatekeys -y $f" >&2
+        missing=1
+      fi
+    done
   done
 }
 
-missing=0
 # shellcheck disable=SC2046
-check_recipient "$S_NODUS_KEY" s-nodus \
+check_family s-nodus s-nodus \
   prod-network/testing/secrets/devices/*.sops.yaml \
   secrets/s-router-cobalt*.yaml \
   secrets/s-router-cobalt*.yml
+
 # shellcheck disable=SC2046
-check_recipient "$S_ROUTER_NEON_NEW_KEY" s-router-neon-new \
+check_family s-router-neon-new s-router-neon \
   prod-network/testing/secrets/runtime.yaml \
   prod-network/testing/secrets/vlan2-reservations.json.age \
   prod-network/testing/secrets/vlan3-reservations.json.age \
   prod-network/testing/secrets/vlan2-reservation-names.json.age \
   secrets/s-router-neon-new*.yaml \
-  secrets/s-router-neon-new*.yml
+  secrets/s-router-neon-new*.yml \
+  secrets/s-router-neon-nebula-garnet.yaml
 
 if [ "$missing" -ne 0 ]; then
   echo "[hook] sops: fix the recipients above and re-stage the files" >&2

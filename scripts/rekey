@@ -352,9 +352,10 @@ def sops_anchor_lines(lines: list[str], age: str) -> list[tuple[int, str]]:
 def warn_uncovered_sops_rules(anchor: str, lines: list[str]) -> None:
     """Warn when an anchor also appears in rules outside secrets/.*.
 
-    secrets/update-sops-keys.sh only re-encrypts secrets/*.yaml and
-    secrets/*.json.age.  Protected prod-network paths are deliberately not
-    touched by this script; the operator must re-encrypt them explicitly.
+    secrets/update-sops-keys.sh re-encrypts secrets/* plus the non-protected
+    prod-network/testing/secrets runtime/vlan/device files. Protected
+    prod-network/{prod,current} paths are deliberately not touched by this
+    script; the operator must re-encrypt them explicitly.
     """
     current_rule: str | None = None
     referenced: list[str] = []
@@ -368,6 +369,16 @@ def warn_uncovered_sops_rules(anchor: str, lines: list[str]) -> None:
             if current_rule not in referenced:
                 referenced.append(current_rule)
     def rule_is_covered(rule: str) -> bool:
+        if "prod-network/prod/" in rule or "prod-network/current/" in rule:
+            return False
+        if "prod-network/testing/secrets/" in rule:
+            # update-sops-keys.sh covers the testing runtime yaml, the vlan
+            # json.age files and the per-device .sops.yaml files.
+            return (
+                "runtime" in rule
+                or "vlan" in rule
+                or ("devices/" in rule and ".sops" in rule)
+            )
         if "prod-network/" in rule:
             return False
         if rule.startswith("^(secrets/)"):

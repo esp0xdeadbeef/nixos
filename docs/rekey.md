@@ -56,10 +56,13 @@ Safety rules enforced by the script:
   was actually compromised, also rotate the SOPS data key with
   `sops rotate --in-place <file>` and rotate the underlying secret values. Git
   history retains old ciphertext encrypted under the old data key.
-- `secrets/update-sops-keys.sh` only re-encrypts `secrets/*.yaml` and
-  `secrets/*.json.age`. If the rotated identity backs an age anchor that is
-  also used by rules outside `secrets/` (for example the protected
-  `prod-network/current/secrets/` rule), the script prints a warning; update
+- `secrets/update-sops-keys.sh` re-encrypts `secrets/*.yaml`,
+  `secrets/*.json.age`, and the non-protected
+  `prod-network/testing/secrets/{runtime.yaml,vlan*.json.age,devices/*.sops.yaml}`
+  files (the `s-router-neon-new` / `s-router-cobalt-new` boot secrets). If the
+  rotated identity backs an age anchor that is also used by rules outside
+  those paths (for example the protected `prod-network/prod/` or
+  `prod-network/current/secrets/` rules), the script prints a warning; update
   those files explicitly with the required permission before relying on
   revocation.
 
