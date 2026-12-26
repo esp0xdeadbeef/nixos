@@ -66,11 +66,7 @@ def main(argv: list[str]) -> int:
         "  default 127.0.0.1:4443;",
     ]
     http: list[str] = []
-    portal: list[str] = [
-        "map $host $portal_upstream {",
-        "  hostnames;",
-        "  default 127.0.0.1:8080;",
-    ]
+    portal: list[str] = []
     for domain in sorted(routes):
         domain = str(domain).strip().lower().rstrip(".")
         if not DOMAIN_RE.fullmatch(domain) or ".." in domain:
@@ -128,7 +124,6 @@ def main(argv: list[str]) -> int:
         for label in ("www", "admin", "auth", "client", "registry", "git"):
             portal.append(f"  {label}.{domain} {portal_host}:{portal_port};")
     stream.append("}")
-    portal.append("}")
     write(os.path.join(outdir, "context-edge-stream.conf"), "\n".join(stream) + "\n")
     write(os.path.join(outdir, "context-edge-http.conf"), "\n".join(http) + "\n")
     write(os.path.join(outdir, "portal-map.inc"), "\n".join(portal) + "\n")
