@@ -8,6 +8,7 @@
       autoRolloutSchedule = "*-*-* 01,05,09,13,17,21:00:00";
       startOnBootInstances = [
         "s-k3s-tau"
+        "s-k3s-tau-prod"
         "s-llm-inference"
         "s-mail-classifier"
         "s-test"

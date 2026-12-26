@@ -143,6 +143,12 @@ in
         # avatar and TOTP QR code; admin-app sends its own stricter CSP; and the
         # proxied application UIs (ARTEX Next.js inline bootstrap, PentAGI) own
         # their response policy. None of those hosts may inherit the catch-all.
+        map $host $portal_upstream {
+          hostnames;
+          default 127.0.0.1:8080;
+          include /run/s-delta/portal-map.inc;
+        }
+
         map $host $ingress_csp {
           default "default-src 'self'; frame-ancestors 'none'";
           "~^auth\." "";
@@ -212,7 +218,7 @@ in
         # stale "OK". `x-cache: HIT|MISS|EXPIRED` is the answer to "was this
         # answered from here", `x-origin` to "what did the cluster say".
         locations."= /status" = {
-          proxyPass = "http://mesh/";
+          proxyPass = "http://$portal_upstream/";
           extraConfig = ''
             proxy_next_upstream error timeout http_502 http_503 http_504;
             proxy_next_upstream_tries 3;
@@ -258,7 +264,7 @@ in
           # Reflect the real backend health instead of answering 200 from nginx
           # regardless of whether the ingress route has a live pod. No cache:
           # a health check must never be served stale.
-          proxyPass = "http://mesh/healthz";
+          proxyPass = "http://$portal_upstream/healthz";
           extraConfig = ''
             proxy_next_upstream error timeout http_502 http_503 http_504;
             proxy_next_upstream_tries 1;
@@ -276,7 +282,7 @@ in
         };
 
         locations."/" = {
-          proxyPass = "http://mesh";
+          proxyPass = "http://$portal_upstream";
           proxyWebsockets = true;
           extraConfig = ''
             # Retry the next upstream on a connect failure or a 502/504, so a

@@ -28,6 +28,14 @@ in
     mode = "0400";
   };
 
+  sops.secrets."s-k3s-tau-prod-age-identity" = {
+    sopsFile = relativeRepo.sourcePath "secrets/s-tau-k3s-prod-guests.yaml";
+    key = "s-k3s-tau-prod-age-identity";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
   systemd.services.install-s-k3s-tau-age-identity = {
     description = "Seed the k3s control-plane guest's SOPS identity";
     wantedBy = [ "s-k3s-tau-vm.service" ];
@@ -52,6 +60,28 @@ in
       fi
       install -m 0600 "$src" "$dst"
       echo "seeded k3s guest SOPS identity"
+    '';
+  };
+
+  systemd.services.install-s-k3s-tau-prod-age-identity = {
+    description = "Seed the production k3s worker guest's SOPS identity";
+    wantedBy = [ "s-k3s-tau-prod-vm.service" ];
+    before = [ "s-k3s-tau-prod-vm.service" ];
+    wants = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
+    serviceConfig.Type = "oneshot";
+    serviceConfig.RemainAfterExit = true;
+    path = [ pkgs.coreutils ];
+    script = ''
+      set -euo pipefail
+      dst=/persist/vm-persists/s-k3s-tau-prod/root/.config/sops/age/keys.txt
+      src=${config.sops.secrets."s-k3s-tau-prod-age-identity".path}
+      install -d -m 0700 "$(dirname "$dst")"
+      if [ -s "$dst" ]; then
+        exit 0
+      fi
+      install -m 0600 "$src" "$dst"
+      echo "seeded s-k3s-tau-prod SOPS identity"
     '';
   };
 }

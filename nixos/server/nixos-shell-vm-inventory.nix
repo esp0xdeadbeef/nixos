@@ -227,6 +227,18 @@ let
       stopGraceSeconds = 30;
     }
     {
+      name = "s-k3s-sigma-prod";
+      description = "Dedicated production k3s server VM (nixos-shell)";
+      storageSize = "40G";
+      stopGraceSeconds = 30;
+    }
+    {
+      name = "s-k3s-tau-prod";
+      description = "Dedicated production k3s worker VM (nixos-shell)";
+      storageSize = "40G";
+      stopGraceSeconds = 30;
+    }
+    {
       name = "s-nebula";
       description = "Nebula VM (nixos-shell)";
     }

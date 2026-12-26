@@ -23,6 +23,7 @@ in
   imports = [
     inputs.disko.nixosModules.disko
     profiles.nixos.network.nebula-cluster
+    profiles.nixos.network.nebula-prod-cluster
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
@@ -59,6 +60,15 @@ in
     (_: {
       sopsFile = nebulaSopsFile;
     })
+  // lib.genAttrs [
+    "nebula-prod-ca-crt"
+    "nebula-prod-host-crt"
+    "nebula-prod-host-key"
+    "nebula-prod-lighthouse-endpoint"
+  ]
+    (_: {
+      sopsFile = relativeRepo.sourcePath "secrets/s-delta-prod-nebula.yaml";
+    })
   // {
     "s-delta-k3s-token" = {
       sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
@@ -72,6 +82,11 @@ in
 
   local.ingress.enable = true;
   local.network.nebula-cluster.isLighthouse = true;
+  local.network.nebula-prod-cluster = {
+    enable = true;
+    isLighthouse = true;
+    listenPort = 4246;
+  };
 
   # Third etcd voter, on its own always-on failure domain, plus a tainted
   # ingress-only k3s agent: no ordinary workloads run on this 1 GB VPS, only

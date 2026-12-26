@@ -18,12 +18,10 @@ let
   # Each environment deploys from its own branch of the service repository.
   # Promote a tested commit by moving the target branch forward.
   envBranches = {
-    prod = "prod";
     staging = "staging";
     testing = "main";
   };
   envOrder = [
-    "prod"
     "staging"
     "testing"
   ];
@@ -33,15 +31,6 @@ let
   envOrderString = lib.concatStringsSep " " envOrder;
 
   envSecretSpecs = {
-    prod = {
-      sopsFile = "secrets/k3s-cluster-prod.yaml";
-      domains = { name = "prod_domains"; key = "domains"; };
-      secret_key = { name = "authentik_secret_key"; key = "authentik/secret_key"; };
-      postgres_password = { name = "authentik_postgres_password"; key = "authentik/postgres_password"; };
-      bootstrap_hash = { name = "authentik_bootstrap_password_hash"; key = "authentik/bootstrap_password_hash"; };
-      oidc_client_secret = { name = "authentik_admin_app_oidc_client_secret"; key = "authentik/admin_app_oidc_client_secret"; };
-      api_token = { name = "authentik_admin_app_api_token"; key = "authentik/admin_app_api_token"; };
-    };
     staging = {
       sopsFile = "secrets/k3s-cluster-staging.yaml";
       domains = { name = "staging_domains"; key = "domains"; };
@@ -373,7 +362,6 @@ in
     {
       echo 'mirrors:'
       for spec in \
-        ${lib.escapeShellArg "admin:${config.sops.secrets.prod_domains.path}"} \
         ${lib.escapeShellArg "staging-admin:${config.sops.secrets.staging_domains.path}"} \
         ${lib.escapeShellArg "testing-admin:${config.sops.secrets.testing_domains.path}"}; do
         namespace="''${spec%%:*}"

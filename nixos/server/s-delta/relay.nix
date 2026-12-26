@@ -41,7 +41,7 @@ in
         # and write it after the generated main.cf, so it survives rebuilds.
         myhostname = "localhost.invalid";
         mydestination = "";
-        mynetworks = [ "100.64.0.0/16" "100.66.0.0/16" "127.0.0.0/8" ];
+        mynetworks = [ "100.64.0.0/16" "100.66.0.0/16" "100.67.0.0/16" "127.0.0.0/8" ];
         inet_interfaces = "all";
         # Peer reverse lookup blocks mesh relays without PTR; skip it.
         smtpd_peername_lookup = "no";

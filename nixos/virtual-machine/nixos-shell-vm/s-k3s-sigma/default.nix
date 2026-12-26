@@ -54,6 +54,11 @@ in
     LinkLocalAddressing = lib.mkForce "ipv6";
   };
 
+  # s-k3s-sigma and s-k3s-tau share the same NAT/VPN egress IP. With both
+  # Nebula instances bound to UDP 4242, the lighthouse cannot demultiplex the
+  # replies and only one tunnel survives. Use a distinct listen port here.
+  local.network.nebula-cluster.listenPort = 4243;
+
   local.k3s = {
     enable = true;
     role = "server";

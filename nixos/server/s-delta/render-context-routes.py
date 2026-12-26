@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Render nginx stream/HTTP context routing from a SOPS JSON map.
+"""Render nginx stream/HTTP context routing and portal upstreams from SOPS JSON.
 
 Input is a JSON object keyed by the environment primary domain, e.g.
-``{"<domain>": {"tls_port": 9445, "http_port": 9082}}``.  Context hostnames are
-the one-label portal/app hosts (``<prefix>-<32-hex-client-id>.<domain>``) and
-explicit custom rules (``<label>.<32-hex-client-id>.<domain>``); everything
-else keeps the existing nginx TLS vhost on 127.0.0.1:4443.  Context TLS is
-passed raw to the per-context edge filter (no termination here); context HTTP
-goes to that environment's edge filter HTTP listener, which still enforces the
-exact hostname registry and fails closed.
+``{"<domain>": {"tls_port": 9445, "http_port": 9082, "host": "127.0.0.1",
+"admin_app_upstream": "127.0.0.1:8080", "portal_upstream": "127.0.0.1:8080"}}``.
+Context hostnames are the one-label portal/app hosts and explicit custom rules;
+everything else reaches the default nginx TLS vhost. Context TLS is passed raw
+to the owning environment's edge filter, while portal hostnames go to the
+environment's Traefik ingress (the production cluster uses its own probes).
 """
 from __future__ import annotations
 
@@ -20,6 +19,8 @@ import tempfile
 
 DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 PORT_RE = re.compile(r"^[0-9]{1,5}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$")
+UPSTREAM_RE = re.compile(r"^([A-Za-z0-9](?:[A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?):([0-9]{1,5})$")
 
 
 def write(path: str, text: str) -> None:
@@ -38,6 +39,17 @@ def write(path: str, text: str) -> None:
             pass
 
 
+def parse_upstream(raw: object, label: str) -> tuple[str, int]:
+    value = str(raw or "").strip()
+    match = UPSTREAM_RE.fullmatch(value)
+    if not match:
+        raise SystemExit(f"invalid {label} upstream: {value!r}")
+    port = int(match.group(2))
+    if not (1 <= port <= 65535):
+        raise SystemExit(f"invalid {label} upstream port: {value!r}")
+    return match.group(1), port
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print("usage: render-context-routes.py <routes-json> <outdir>", file=sys.stderr)
@@ -45,10 +57,7 @@ def main(argv: list[str]) -> int:
     secret_path, outdir = argv[1], argv[2]
     with open(secret_path, encoding="utf-8") as handle:
         raw = json.load(handle)
-    if isinstance(raw, str):
-        routes = json.loads(raw)
-    else:
-        routes = raw
+    routes = json.loads(raw) if isinstance(raw, str) else raw
     if not isinstance(routes, dict) or not routes:
         raise SystemExit("context_edge_routes is empty or not an object")
     stream = [
@@ -57,7 +66,11 @@ def main(argv: list[str]) -> int:
         "  default 127.0.0.1:4443;",
     ]
     http: list[str] = []
-    domains: list[str] = []
+    portal: list[str] = [
+        "map $host $portal_upstream {",
+        "  hostnames;",
+        "  default 127.0.0.1:8080;",
+    ]
     for domain in sorted(routes):
         domain = str(domain).strip().lower().rstrip(".")
         if not DOMAIN_RE.fullmatch(domain) or ".." in domain:
@@ -71,13 +84,22 @@ def main(argv: list[str]) -> int:
             raise SystemExit(f"invalid context edge TLS port for {domain}")
         if not PORT_RE.fullmatch(http_port) or not (1 <= int(http_port) <= 65535):
             raise SystemExit(f"invalid context edge HTTP port for {domain}")
+        edge_host = str(entry.get("host") or "127.0.0.1").strip()
+        if not HOST_RE.fullmatch(edge_host):
+            raise SystemExit(f"invalid context edge host for {domain}")
+        admin_host, admin_port = parse_upstream(
+            entry.get("admin_app_upstream") or "127.0.0.1:8080", "admin_app"
+        )
+        portal_host, portal_port = parse_upstream(
+            entry.get("portal_upstream") or "127.0.0.1:8080", "portal"
+        )
         escaped = re.escape(domain)
         hex32 = "[0-9a-fA-F]{32}"
         one_label = f"(?:admin|client|artex|pentagi|openwebui|shell)-{hex32}"
         custom_nested = f"[A-Za-z0-9-]+\\.{hex32}"
         host_pattern = f"(?:{one_label}|{custom_nested})\\.{escaped}"
         stream.append(
-            f'  "~^{host_pattern}$" 127.0.0.1:{int(tls_port)};'
+            f'  "~^{host_pattern}$" {edge_host}:{int(tls_port)};'
         )
         http.extend([
             "server {",
@@ -85,13 +107,13 @@ def main(argv: list[str]) -> int:
             "  listen [::]:80;",
             f'  server_name "~^{host_pattern}$";',
             "  location ^~ /.well-known/acme-challenge/ {",
-            "    proxy_pass http://admin-app.testing-admin.svc.cluster.local:80;",
+            f"    proxy_pass http://{admin_host}:{admin_port};",
             "    proxy_set_header Host $host;",
             "    proxy_connect_timeout 5s;",
             "    proxy_read_timeout 30s;",
             "  }",
             "  location / {",
-            f"    proxy_pass http://127.0.0.1:{int(http_port)};",
+            f"    proxy_pass http://{edge_host}:{int(http_port)};",
             "    proxy_http_version 1.1;",
             "    proxy_set_header Host $host;",
             "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
@@ -102,13 +124,14 @@ def main(argv: list[str]) -> int:
             "  }",
             "}",
         ])
-        domains.append(escaped)
+        portal.append(f"  {domain} {portal_host}:{portal_port};")
+        for label in ("www", "admin", "auth", "client", "registry", "git"):
+            portal.append(f"  {label}.{domain} {portal_host}:{portal_port};")
     stream.append("}")
+    portal.append("}")
     write(os.path.join(outdir, "context-edge-stream.conf"), "\n".join(stream) + "\n")
-    # HTTP regex server blocks are per domain+port; the stream map above is the
-    # authoritative list and each block is independently fail-closed by SNI/Host
-    # filtering in the edge filter.
     write(os.path.join(outdir, "context-edge-http.conf"), "\n".join(http) + "\n")
+    write(os.path.join(outdir, "portal-map.inc"), "\n".join(portal) + "\n")
     return 0
 
 

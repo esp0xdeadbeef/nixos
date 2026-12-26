@@ -161,6 +161,48 @@ in
       description = "Extra SANs for the API certificate. The nebula address is what clients dial.";
     };
 
+    datastore = lib.mkOption {
+      type = lib.types.enum [ "external-etcd" "embedded" ];
+      default = "external-etcd";
+      description = "Use the shared external etcd datastore or the server's embedded SQLite datastore.";
+    };
+
+    flannelInterface = lib.mkOption {
+      type = lib.types.str;
+      default = "nebula.cluster";
+      description = "Underlay interface for flannel VXLAN traffic.";
+    };
+
+    storageNode = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Prepare Longhorn host prerequisites on this node (defaults to server nodes).";
+    };
+
+    tokenSecretFile = lib.mkOption {
+      type = lib.types.path;
+      default = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      description = "SOPS file containing the cluster token.";
+    };
+
+    tokenSecretKey = lib.mkOption {
+      type = lib.types.str;
+      default = "k3s/token";
+      description = "Key of the cluster token in tokenSecretFile.";
+    };
+
+    encryptionConfigSecretFile = lib.mkOption {
+      type = lib.types.path;
+      default = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
+      description = "SOPS file containing the k3s secrets encryption configuration.";
+    };
+
+    encryptionConfigSecretKey = lib.mkOption {
+      type = lib.types.str;
+      default = "k3s/encryption_config";
+      description = "Key of the encryption configuration in encryptionConfigSecretFile.";
+    };
+
     registryMirrors = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -176,18 +218,20 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    local.k3s.storageNode = lib.mkDefault (cfg.role == "server");
+
     # Longhorn v1 data engine needs the host iSCSI initiator and a writable
     # ext4/XFS filesystem backing its replica store. The k3s VM's root is an
     # overlay and /persist-state is btrfs, so carve a small ext4 image there
     # and mount it at Longhorn's default data path before k3s starts. Only
     # control-plane servers store Longhorn replicas; an agent (the ingress-only
     # s-delta node) must not create or mount a replica store.
-    boot.kernelModules = lib.optionals (cfg.role == "server") [ "iscsi_tcp" "dm_mod" "dm_crypt" "ext4" "xfs" ];
+    boot.kernelModules = lib.optionals cfg.storageNode [ "iscsi_tcp" "dm_mod" "dm_crypt" "ext4" "xfs" ];
     services.openiscsi = {
-      enable = cfg.role == "server";
+      enable = cfg.storageNode;
       name = "iqn.2026-12.nl.autopersist:${config.networking.hostName}";
     };
-    environment.systemPackages = lib.optionals (cfg.role == "server") [
+    environment.systemPackages = lib.optionals cfg.storageNode [
       pkgs.openiscsi
       pkgs.util-linux
       pkgs.e2fsprogs
@@ -197,7 +241,7 @@ in
       pkgs.lvm2
       pkgs.kmod
     ];
-    systemd.services.longhorn-data = lib.mkIf (cfg.role == "server") {
+    systemd.services.longhorn-data = lib.mkIf cfg.storageNode {
       description = "Prepare the local Longhorn replica filesystem";
       wantedBy = [ "k3s.service" ];
       before = [ "k3s.service" ];
@@ -270,8 +314,8 @@ in
     # changes with every new data-dir and the agent then fails CA validation.
     sops.secrets = lib.optionalAttrs (cfg.role == "server") {
       "k3s-cluster-token" = {
-        sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-        key = "k3s/token";
+        sopsFile = cfg.tokenSecretFile;
+        key = cfg.tokenSecretKey;
         owner = "root";
         group = "root";
         mode = "0400";
@@ -279,8 +323,8 @@ in
       };
 
       "k3s_encryption_config" = {
-        sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
-        key = "k3s/encryption_config";
+        sopsFile = cfg.encryptionConfigSecretFile;
+        key = cfg.encryptionConfigSecretKey;
         owner = "root";
         group = "root";
         mode = "0400";
@@ -299,7 +343,7 @@ in
 
     # The etcd members are one per failure domain: s-delta + the two k3s
     # server VMs. Every server uses the same external etcd datastore.
-    local.etcd.enable = lib.mkDefault (cfg.role == "server");
+    local.etcd.enable = lib.mkDefault (cfg.role == "server" && cfg.datastore == "external-etcd");
     local.etcd.name = lib.mkDefault config.networking.hostName;
     local.etcd.ip = lib.mkDefault (if cfg.tlsSans != [ ] then lib.head cfg.tlsSans else "");
     local.etcd.dataDir = lib.mkDefault "${cfg.stateRoot}/etcd";
@@ -308,7 +352,7 @@ in
       "d /persist/var/lib/rancher 0700 root root -"
       "d ${cfg.stateRoot}/k3s/containerd 0700 root root -"
     ]
-    ++ lib.optionals (cfg.role == "server") (
+    ++ lib.optionals cfg.storageNode (
       [
         "d /usr/bin 0755 root root -"
         "d /usr/sbin 0755 root root -"
@@ -345,7 +389,7 @@ in
     # NAS snapshot picks it up. etcdctl snapshot save requires one endpoint;
     # try the members in turn so a snapshot still succeeds during a member
     # outage.
-    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server") {
+    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server" && cfg.datastore == "external-etcd") {
       description = "Snapshot the external etcd datastore";
       after = [ "etcd.service" "sops-install-secrets.service" ];
       path = with pkgs; [ coreutils findutils etcd ];
@@ -372,7 +416,7 @@ in
       '';
     };
 
-    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server") {
+    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server" && cfg.datastore == "external-etcd") {
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "*-*-* 03:00:00";
@@ -405,7 +449,7 @@ in
           # on VLAN 2), while every node shares the nebula mesh. Pin the VXLAN
           # underlay to the mesh so cross-node pod traffic stays on one common
           # routed interface (and inherits the mesh MTU).
-          "--flannel-iface=nebula.cluster"
+          "--flannel-iface=${cfg.flannelInterface}"
           # ServiceLB stays enabled so the mail LoadBalancer Service can use
           # k3s's built-in load balancer (Klipper) on the ingress node pool.
           # traefik off: k3s's addon is a one-shot Helm job whose manifest is
@@ -419,18 +463,6 @@ in
           "--disable=traefik"
           "--disable=coredns"
           "--disable=local-storage"
-          # Each server's API/controller client uses its own local etcd plus
-          # the s-delta member only. Including the other k3s VM in this list
-          # makes every client stall on a dead peer when that VM is down, which
-          # can make the controller-manager lose its lease and take the whole
-          # surviving k3s server down with it.
-          "--datastore-endpoint=${lib.concatStringsSep "," (lib.unique [
-            "https://${lib.head cfg.tlsSans}:2379"
-            "https://100.66.0.20:2379"
-          ])}"
-          "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
-          "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"
-          "--datastore-keyfile=${config.sops.secrets."etcd_${safeHostName}_key".path}"
           "--secrets-encryption"
           # A single peer restart can briefly make etcd leader election slow;
           # keep the controller-manager and cloud-controller-manager leases long
@@ -443,6 +475,19 @@ in
           "--kube-cloud-controller-manager-arg=leader-elect-lease-duration=60s"
           "--kube-cloud-controller-manager-arg=leader-elect-renew-deadline=40s"
           "--kube-cloud-controller-manager-arg=leader-elect-retry-period=5s"
+        ] ++ lib.optionals (cfg.role == "server" && cfg.datastore == "external-etcd") [
+          # Each server's API/controller client uses its own local etcd plus
+          # the s-delta member only. Including the other k3s VM in this list
+          # makes every client stall on a dead peer when that VM is down, which
+          # can make the controller-manager lose its lease and take the whole
+          # surviving k3s server down with it.
+          "--datastore-endpoint=${lib.concatStringsSep "," (lib.unique [
+            "https://${lib.head cfg.tlsSans}:2379"
+            "https://100.66.0.20:2379"
+          ])}"
+          "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
+          "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"
+          "--datastore-keyfile=${config.sops.secrets."etcd_${safeHostName}_key".path}"
         ] ++ lib.optionals (cfg.role == "server") (map (san: "--tls-san=${san}") cfg.tlsSans);
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is

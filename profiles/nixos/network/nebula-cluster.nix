@@ -27,11 +27,16 @@ in
       default = true;
     };
     isLighthouse = lib.mkEnableOption "act as the dedicated lighthouse/relay on s-delta";
+    listenPort = lib.mkOption {
+      type = lib.types.port;
+      default = 4242;
+      description = "UDP listen port for the cluster overlay (distinct per host behind shared NAT).";
+    };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ pkgs.nebula ];
-    networking.firewall.allowedUDPPorts = [ 4242 ];
+    networking.firewall.allowedUDPPorts = [ cfg.listenPort ];
 
     sops.secrets = {
       ${caSecret} = {
@@ -93,7 +98,7 @@ in
         };
         listen = {
           host = "[::]";
-          port = 4242;
+          port = cfg.listenPort;
         };
         tun = {
           disabled = false;

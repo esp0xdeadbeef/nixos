@@ -9,6 +9,7 @@
       autoRolloutSchedule = "*-*-* 00,04,08,12,16,20:00:00";
       startOnBootInstances = [
         "s-k3s-sigma"
+        "s-k3s-sigma-prod"
         "s-infra"
         "s-nebula"
         "s-agents"
