@@ -116,6 +116,25 @@ in
     }
   ];
 
+  # The isolated Ludus libvirt network on s-sigma (virbr0) is reached over the
+  # LAN gateway address of s-sigma. Only s-agents is explicitly allowed through
+  # s-sigma's libvirt FORWARD rules; this route does not grant host SSH access.
+  systemd.services.ludus-lab-route = {
+    description = "Route the isolated Ludus lab network via s-sigma";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      ${pkgs.iproute2}/bin/ip route replace 192.168.122.0/24 via 192.168.1.98
+      ${pkgs.iproute2}/bin/ip route replace 10.1.0.0/16 via 192.168.1.98
+      ${pkgs.iproute2}/bin/ip route replace 10.2.0.0/16 via 192.168.1.98
+    '';
+  };
+
   environment.systemPackages = with pkgs; [
     btop
     conntrack-tools
