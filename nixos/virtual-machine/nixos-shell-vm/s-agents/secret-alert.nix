@@ -38,8 +38,4 @@ in
       key = "mailbox/env";
     };
   };
-
-  systemd.tmpfiles.rules = [
-    "f /persist/agent-queue/secret-audit.jsonl 0600 deadbeef users -"
-  ];
 }
