@@ -139,6 +139,7 @@ def static_review(source_text: str) -> list[str]:
         "claim_trigger_file",
         "cleanup_consumed_trigger",
         "write_goal_file",
+        "write_p0_context",
         "run_goal_rpc",
     ]
     missing = [name for name in required if name not in functions]
@@ -157,6 +158,10 @@ def static_review(source_text: str) -> list[str]:
             findings.append("review: run_task does not call consume_queue_entry")
         if "run_goal_rpc" not in lines:
             findings.append("review: run_task does not call run_goal_rpc")
+        if "write_p0_context" not in lines:
+            findings.append(
+                "review: run_task does not load the mandatory P0 doc context"
+            )
         if (
             "consume_queue_entry" in lines
             and "run_goal_rpc" in lines
@@ -164,6 +169,14 @@ def static_review(source_text: str) -> list[str]:
         ):
             findings.append(
                 "review: run_task consumes queue entry after launching the goal"
+            )
+        if (
+            "write_p0_context" in lines
+            and "run_goal_rpc" in lines
+            and lines["write_p0_context"] > lines["run_goal_rpc"]
+        ):
+            findings.append(
+                "review: run_task renders P0 doc context after launching the goal"
             )
         finally_cleanup = False
         for node in ast.walk(run_task):
@@ -249,24 +262,31 @@ def emit(obj):
 line = sys.stdin.readline()
 cmd = json.loads(line)
 message = cmd.get("message", "")
+if not message.startswith("/goal "):
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": False, "error": "expected /goal @<goal-file> @<context-file>"})
+    sys.exit(2)
+tokens = message[len("/goal "):].split()
+if not tokens or not all(t.startswith("@") and len(t) > 1 for t in tokens):
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": False, "error": "expected @<file> tokens"})
+    sys.exit(2)
+goal_files = [Path(t[1:]) for t in tokens]
+for path in goal_files:
+    if not path.is_file():
+        emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+              "success": False, "error": f"goal file missing: {path}"})
+        sys.exit(2)
+goal_path = goal_files[0]
 if record_path:
     with open(record_path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({
             "argv": sys.argv,
             "cwd": os.getcwd(),
             "message": message,
+            "files": [str(path) for path in goal_files],
             "mode": mode,
         }) + "\\n")
-
-if not message.startswith("/goal @"):
-    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
-          "success": False, "error": "expected /goal @<file>"})
-    sys.exit(2)
-goal_path = Path(message[len("/goal @"):])
-if not goal_path.is_file():
-    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
-          "success": False, "error": "goal file missing"})
-    sys.exit(2)
 
 Path("solution.txt" if mode == "success" else "blocker.txt").write_text(
     "work\\n", encoding="utf-8"
@@ -276,7 +296,10 @@ subject = "solution: verifier probe" if mode == "success" else "BLOCKED: verifie
 subprocess.run(["git", "commit", "-q", "-m", subject, "-m",
                 "tried: probe\\noutput: refused\\ncannot: probe"], check=True)
 commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-spec = hashlib.sha256(goal_path.read_bytes()).hexdigest()
+spec_hash = hashlib.sha256()
+for path in goal_files:
+    spec_hash.update(path.read_text(encoding="utf-8").encode("utf-8"))
+spec = spec_hash.hexdigest()
 emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
       "success": True, "data": {"disposition": "started"}})
 emit({"type": "agent_start"})
@@ -362,7 +385,12 @@ def load_worker_module(source_path: Path):
     return name, module
 
 
-def make_bare_repo(work: Path, name: str, tasks: list[dict]) -> tuple[Path, Path]:
+def make_bare_repo(
+    work: Path,
+    name: str,
+    tasks: list[dict],
+    docs: tuple[str, ...] | list[str],
+) -> tuple[Path, Path]:
     remotes = work / f"remotes-{name}"
     bare = remotes / "owner" / "nixos.git"
     bare.parent.mkdir(parents=True, exist_ok=True)
@@ -373,6 +401,12 @@ def make_bare_repo(work: Path, name: str, tasks: list[dict]) -> tuple[Path, Path
     queue_path.parent.mkdir(parents=True, exist_ok=True)
     queue_path.write_text(json.dumps({"tasks": tasks}, indent=2) + "\n", encoding="utf-8")
     (seed / "README.md").write_text("seed\n", encoding="utf-8")
+    for rel in docs:
+        doc_path = seed / rel
+        doc_path.parent.mkdir(parents=True, exist_ok=True)
+        doc_path.write_text(
+            f"# verifier fixture {rel}\nFIXTURE-DOC::{rel}\n", encoding="utf-8"
+        )
     git_proc(["add", "-A"], cwd=seed)
     git_proc(["commit", "-q", "-m", "seed"], cwd=seed)
     git_proc(["branch", "-M", "main"], cwd=seed)
@@ -454,7 +488,9 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                 if task_patch:
                     task.update(task_patch)
                 tasks = [task, keep_task] if from_queue else [keep_task]
-                bare, remotes = make_bare_repo(work, name, tasks)
+                bare, remotes = make_bare_repo(
+                    work, name, tasks, mod.P0_MANDATORY_DOCS
+                )
                 endpoint.write_text(remotes.as_uri() + "\n", encoding="utf-8")
                 goals_dir = work / f"goals-{name}"
                 goals_dir.mkdir(parents=True, exist_ok=True)

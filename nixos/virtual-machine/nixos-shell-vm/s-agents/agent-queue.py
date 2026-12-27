@@ -2,10 +2,11 @@
 """Long-running P0 agent queue worker on s-agents.
 
 Polls agent-queue/queue.json from the operator-owned internal Git service,
-writes an immutable goal file outside the repo, runs `pi --mode rpc` in a fresh
-clone of the target repository, sends `/goal @<goal-file>` over RPC stdin, and
-enforces a verified push before recording the task done in
-/persist/agent-queue/state.json.
+writes an immutable goal file plus a snapshot of the mandatory P0 operating docs
+outside the repo, runs `pi --mode rpc` in a fresh clone of the target
+repository, sends `/goal @<goal-file> @<context-file>` over RPC stdin (the goal
+extension inlines both into the system prompt every turn), and enforces a
+verified push before recording the task done in /persist/agent-queue/state.json.
 
 Endpoint URL and PSK/token are read only from runtime secret files materialized
 from SOPS. There is deliberately no public-GitHub fallback: if the internal
@@ -89,6 +90,15 @@ GOALS_DIR = Path(os.environ.get("AGENT_QUEUE_GOALS_DIR", str(STATE_DIR / "goals"
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 MIN_GOAL_COMPACT_CHARS = 20
 GOAL_PROMPT_ID = "goal-prompt-1"
+# Mandatory P0 operating docs copied from the fresh job checkout every run.
+# AGENTS.md is already loaded by pi as project context (system prompt section
+# project_context), so it is not duplicated here. Keep this list in sync with
+# agent-queue/README.md.
+P0_MANDATORY_DOCS = (
+    "docs/p0-breakglass.md",
+    "docs/agent-watchers.md",
+    "agent-queue/README.md",
+)
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 QUERY_RE = re.compile(r"\?[^\s'\"<>]+")
@@ -117,6 +127,10 @@ class GoalRPCError(RuntimeError):
 
 class GoalTimeoutError(RuntimeError):
     """The RPC goal run exceeded the worker timeout."""
+
+
+class MandatoryDocsError(RuntimeError):
+    """A mandatory P0 operating doc is missing or unusable in the checkout."""
 
 
 @dataclass
@@ -383,6 +397,59 @@ def write_goal_file(job_dir: Path, task: dict) -> tuple[Path, str, str]:
     return goal_path, content, digest
 
 
+def build_p0_context(repo_dir: Path) -> tuple[str, list[dict[str, object]]]:
+    """Render the mandatory P0 docs from the fresh checkout into one snapshot."""
+    parts = [
+        "# Mandatory P0 operating docs (snapshot from this run's fresh checkout)\n\n"
+        "These documents are part of the P0 goal session context and are inlined "
+        "in full into the system prompt on every turn. Do not skip or assume any "
+        "of them is unavailable.\n\n"
+    ]
+    manifest: list[dict[str, object]] = []
+    missing: list[str] = []
+    for rel in P0_MANDATORY_DOCS:
+        path = repo_dir / rel
+        if not path.is_file():
+            missing.append(rel)
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise MandatoryDocsError(
+                f"mandatory P0 doc unreadable: {rel} ({exc.__class__.__name__})"
+            ) from None
+        if not text.strip():
+            missing.append(f"{rel} (empty)")
+            continue
+        data = text.encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        manifest.append({"path": rel, "bytes": len(data), "sha256": digest})
+        parts.append(f"===== BEGIN MANDATORY P0 DOC {rel} sha256={digest} =====\n")
+        parts.append(text)
+        if not text.endswith("\n"):
+            parts.append("\n")
+        parts.append(f"===== END MANDATORY P0 DOC {rel} =====\n\n")
+    if missing:
+        raise MandatoryDocsError(
+            "mandatory P0 doc(s) missing from fresh job checkout: "
+            + ", ".join(missing)
+        )
+    return "".join(parts), manifest
+
+
+def write_p0_context(
+    job_dir: Path, repo_dir: Path
+) -> tuple[Path, str, list[dict[str, object]]]:
+    """Write the per-run mandatory docs context snapshot into the job directory."""
+    content, manifest = build_p0_context(repo_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    context_path = job_dir / "p0-context.md"
+    tmp = job_dir / ".p0-context.md.tmp"
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(context_path)
+    return context_path, content, manifest
+
+
 def task_timeout_seconds(task: dict) -> float:
     raw = task.get("timeout_seconds")
     if raw is None:
@@ -469,6 +536,7 @@ def terminate_process(proc: subprocess.Popen) -> None:
 
 def run_goal_rpc(
     goal_file: Path,
+    context_file: Path,
     expected_spec: str,
     task: dict,
     repo_dir: Path,
@@ -477,7 +545,7 @@ def run_goal_rpc(
     timeout: float,
     task_env: dict[str, str] | None = None,
 ) -> GoalRunResult:
-    """Run pi --mode rpc, dispatch /goal @<goal-file>, and wait for settle."""
+    """Run pi --mode rpc, dispatch /goal @<goal> @<context>, and wait for settle."""
     cmd = [
         PI,
         "--mode",
@@ -528,7 +596,7 @@ def run_goal_rpc(
 
         thread = threading.Thread(target=reader, daemon=True)
         thread.start()
-        prompt = f"/goal @{goal_file}"
+        prompt = f"/goal @{goal_file} @{context_file}"
         command = {"id": GOAL_PROMPT_ID, "type": "prompt", "message": prompt}
         assert proc.stdin is not None
         proc.stdin.write(json.dumps(command).encode("utf-8") + b"\n")
@@ -1167,10 +1235,25 @@ def run_task(
             log.write(f"[{now()}] consumed task {task_id}\n")
             log.flush()
 
-            goal_path, _goal_text, spec_hash = write_goal_file(job_dir, task)
+            goal_path, goal_text, _goal_sha = write_goal_file(job_dir, task)
+            context_path, context_text, context_docs = write_p0_context(
+                job_dir, repo_dir
+            )
+            spec_hash = hashlib.sha256(
+                (goal_text + context_text).encode("utf-8")
+            ).hexdigest()
+            state["tasks"][task_id].update(
+                {
+                    "goal_file": str(goal_path),
+                    "context_file": str(context_path),
+                    "context_docs": context_docs,
+                }
+            )
             timeout = task_timeout_seconds(task)
             log.write(
-                f"[{now()}] goal file {goal_path} spec={spec_hash} timeout={timeout:g}s\n"
+                f"[{now()}] goal file {goal_path} context file {context_path} "
+                f"docs={','.join(str(d['path']) for d in context_docs)} "
+                f"spec={spec_hash} timeout={timeout:g}s\n"
             )
             log.flush()
 
@@ -1179,6 +1262,7 @@ def run_task(
             task_env.update(git_env(cfg, askpass, cfg.psk_file))
             result = run_goal_rpc(
                 goal_path,
+                context_path,
                 spec_hash,
                 task,
                 repo_dir,
@@ -1494,24 +1578,32 @@ def emit(obj):
 line = sys.stdin.readline()
 cmd = json.loads(line)
 message = cmd.get("message", "")
+if not message.startswith("/goal "):
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": False, "error": "expected /goal @<goal-file> @<context-file>"})
+    sys.exit(2)
+tokens = message[len("/goal "):].split()
+if not tokens or not all(t.startswith("@") and len(t) > 1 for t in tokens):
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": False, "error": "expected @<file> tokens"})
+    sys.exit(2)
+goal_files = [Path(t[1:]) for t in tokens]
+for path in goal_files:
+    if not path.is_file():
+        emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+              "success": False, "error": f"goal file missing: {path}"})
+        sys.exit(2)
+goal_path = goal_files[0]
 if record_path:
     with open(record_path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({
             "argv": sys.argv,
             "cwd": os.getcwd(),
             "message": message,
+            "files": [str(path) for path in goal_files],
+            "file_texts": {str(path): path.read_text(encoding="utf-8") for path in goal_files},
             "mode": mode,
         }) + "\\n")
-
-if not message.startswith("/goal @"):
-    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
-          "success": False, "error": "expected /goal @<file>"})
-    sys.exit(2)
-goal_path = Path(message[len("/goal @"):])
-if not goal_path.is_file():
-    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
-          "success": False, "error": "goal file missing"})
-    sys.exit(2)
 
 if mode == "timeout":
     emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
@@ -1529,7 +1621,10 @@ if mode in ("success", "blocked"):
     subprocess.run(["git", "commit", "-q", "-m", subject, "-m",
                     "tried: probe\\noutput: refused\\ncannot: no route"], check=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    spec = hashlib.sha256(goal_path.read_bytes()).hexdigest()
+    spec_hash = hashlib.sha256()
+    for path in goal_files:
+        spec_hash.update(path.read_text(encoding="utf-8").encode("utf-8"))
+    spec = spec_hash.hexdigest()
     emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
           "success": True, "data": {"disposition": "started"}})
     emit({"type": "agent_start"})
@@ -1557,6 +1652,11 @@ if mode in ("success", "blocked"):
         PI = str(fake_pi)
         GOALS_DIR = work / "goals"
         GOALS_DIR.mkdir(parents=True, exist_ok=True)
+        selftest_docs = {
+            rel: f"# selftest mandatory doc {rel}\n"
+            f"DOC-SENTINEL::{rel}::must-be-loaded\n"
+            for rel in P0_MANDATORY_DOCS
+        }
 
         goal_task_base = {
             "id": "goal-selftest-task",
@@ -1616,7 +1716,11 @@ if mode in ("success", "blocked"):
                 check=True,
             ).stdout.strip()
 
-        def make_goal_repo(name: str, tasks: list[dict]) -> tuple[Path, Path]:
+        def make_goal_repo(
+            name: str,
+            tasks: list[dict],
+            docs: dict[str, str] | None = None,
+        ) -> tuple[Path, Path]:
             root = work / f"goal-remotes-{name}"
             bare_path = root / "owner" / "nixos.git"
             bare_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1636,6 +1740,10 @@ if mode in ("success", "blocked"):
             qpath.parent.mkdir(parents=True, exist_ok=True)
             qpath.write_text(json.dumps({"tasks": tasks}, indent=2) + "\n", encoding="utf-8")
             (seed_dir / "README.md").write_text("seed\n", encoding="utf-8")
+            for rel, text in (selftest_docs if docs is None else docs).items():
+                doc_path = seed_dir / rel
+                doc_path.parent.mkdir(parents=True, exist_ok=True)
+                doc_path.write_text(text, encoding="utf-8")
             subprocess.run(["git", "-C", str(seed_dir), "add", "-A"], env=bare_env, check=True)
             subprocess.run(
                 ["git", "-C", str(seed_dir), "commit", "-q", "-m", "seed"],
@@ -1675,6 +1783,7 @@ if mode in ("success", "blocked"):
             trigger_source: Path | None = None,
             trigger_archive: Path | None = None,
             extra_tasks: list[dict] | None = None,
+            docs: dict[str, str] | None = None,
         ):
             task = dict(goal_task_base)
             task["id"] = f"goal-{name}"
@@ -1683,7 +1792,7 @@ if mode in ("success", "blocked"):
             tasks = [task, keep_task]
             if extra_tasks is not None:
                 tasks = [task, *extra_tasks]
-            bare_path, _root = make_goal_repo(name, tasks)
+            bare_path, _root = make_goal_repo(name, tasks, docs=docs)
             if setup is not None:
                 setup(bare_path)
             os.environ["FAKE_PI_MODE"] = mode
@@ -1713,7 +1822,20 @@ if mode in ("success", "blocked"):
         assert job_ok in goal_file_ok.parents, "goal file must live in the job directory"
         goal_text_ok = goal_file_ok.read_text(encoding="utf-8")
         assert task_ok["task"] in goal_text_ok and task_ok["acceptance"] in goal_text_ok
-        expected_spec = hashlib.sha256(goal_text_ok.encode("utf-8")).hexdigest()
+        context_file_ok = Path(entry_ok["context_file"])
+        assert context_file_ok == job_ok / "p0-context.md"
+        assert context_file_ok.is_file(), "mandatory P0 context file was not written"
+        assert job_ok in context_file_ok.parents
+        context_text_ok = context_file_ok.read_text(encoding="utf-8")
+        assert [d["path"] for d in entry_ok["context_docs"]] == list(
+            P0_MANDATORY_DOCS
+        )
+        for rel, text in selftest_docs.items():
+            assert text in context_text_ok, f"context missing exact doc content: {rel}"
+            assert f"DOC-SENTINEL::{rel}::must-be-loaded" in context_text_ok
+        expected_spec = hashlib.sha256(
+            (goal_text_ok + context_text_ok).encode("utf-8")
+        ).hexdigest()
         assert entry_ok["spec_hash"] == expected_spec
         records_ok = [
             json.loads(line)
@@ -1722,7 +1844,14 @@ if mode in ("success", "blocked"):
         ]
         assert len(records_ok) == 1, "fake pi should be launched exactly once"
         assert "--mode" in records_ok[0]["argv"] and "rpc" in records_ok[0]["argv"]
-        assert records_ok[0]["message"] == f"/goal @{goal_file_ok}"
+        assert records_ok[0]["message"] == (
+            f"/goal @{goal_file_ok} @{context_file_ok}"
+        )
+        assert records_ok[0]["files"] == [
+            str(goal_file_ok),
+            str(context_file_ok),
+        ]
+        assert records_ok[0]["file_texts"][str(context_file_ok)] == context_text_ok
         solution_ok = entry_ok["commit"]
         assert bare_head(bare_ok) == solution_ok, "verified remote should be at solution commit"
         remote_queue_ok = json.loads(
@@ -1731,6 +1860,7 @@ if mode in ("success", "blocked"):
         assert [t["id"] for t in remote_queue_ok["tasks"]] == [keep_task["id"]]
         assert remote_queue_ok["tasks"][0] == keep_task
         assert "endpoint" not in goal_text_ok and "psk" not in goal_text_ok
+        assert "endpoint" not in context_text_ok and "psk" not in context_text_ok
         status_ok_local = subprocess.run(
             ["git", "-C", str(job_ok / "repo"), "status", "--porcelain"],
             env=bare_env,
@@ -1842,6 +1972,52 @@ if mode in ("success", "blocked"):
         except GoalRejected:
             pass
 
+        # Mandatory docs snapshot is refreshed from the checkout on every run.
+        refresh_dir = work / "refresh-context-repo"
+        for rel, text in selftest_docs.items():
+            doc_path = refresh_dir / rel
+            doc_path.parent.mkdir(parents=True, exist_ok=True)
+            doc_path.write_text(text, encoding="utf-8")
+        first_context, first_manifest = build_p0_context(refresh_dir)
+        assert all(text in first_context for text in selftest_docs.values())
+        assert [d["path"] for d in first_manifest] == list(P0_MANDATORY_DOCS)
+        refreshed_rel = P0_MANDATORY_DOCS[0]
+        refreshed_path = refresh_dir / refreshed_rel
+        refreshed_path.write_text(
+            "# refreshed\nDOC-SENTINEL::refreshed::v2\n", encoding="utf-8"
+        )
+        second_context, _second_manifest = build_p0_context(refresh_dir)
+        assert "DOC-SENTINEL::refreshed::v2" in second_context
+        assert selftest_docs[refreshed_rel] not in second_context
+
+        # Missing any mandatory doc fails closed before pi is launched.
+        for missing_rel in P0_MANDATORY_DOCS:
+            partial_docs = {
+                rel: text
+                for rel, text in selftest_docs.items()
+                if rel != missing_rel
+            }
+            case_name = "missing-" + missing_rel.replace("/", "-").replace(".", "-")
+            bare_md, task_md, state_md, record_md, job_md = run_case(
+                case_name, "success", docs=partial_docs
+            )
+            entry_md = state_md["tasks"][task_md["id"]]
+            assert entry_md["status"] == "failed", (
+                f"missing doc {missing_rel} did not fail closed: {entry_md}"
+            )
+            assert "mandatory P0 doc" in entry_md.get("error", "")
+            assert missing_rel in entry_md.get("error", "")
+            assert record_count(record_md) == 0, (
+                f"pi launched despite missing doc {missing_rel}"
+            )
+            assert not (job_md / "p0-context.md").exists()
+            remote_queue_md = json.loads(
+                read_bare_text(bare_md, "agent-queue/queue.json")
+            )
+            assert [t["id"] for t in remote_queue_md["tasks"]] == [
+                keep_task["id"]
+            ]
+
         # Trigger file single-consumption and idempotent atomic cleanup.
         trigger_task = dict(goal_task_base)
         trigger_task["id"] = "goal-trigger-selftest"
@@ -1927,7 +2103,8 @@ if mode in ("success", "blocked"):
 
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
-            "local bare git, unreachable fail-closed, goal RPC dispatch, "
+            "local bare git, unreachable fail-closed, mandatory P0 doc context "
+            "snapshot with missing-doc fail-closed, goal RPC dispatch, "
             "verified push, missing-push, remote-mismatch, timeout, "
             "trivial-goal rejection, single-consumption and atomic cleanup"
         )

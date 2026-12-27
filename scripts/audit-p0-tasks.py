@@ -21,6 +21,7 @@ from pathlib import Path
 TASK_ID_RE = re.compile(r"\bp0-[a-z0-9][a-z0-9-]*\b")
 URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 GOAL_SELFTEST = "goal-selftest"
+AGENT_QUEUE_REL = "nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py"
 
 
 def git(repo: Path, args: list[str], *, check: bool = False, timeout: int = 30) -> subprocess.CompletedProcess:
@@ -146,8 +147,37 @@ def goal_file_check(path: Path, task: dict) -> tuple[bool, str]:
     return True, f"{path} sha256={digest}"
 
 
+def mandatory_p0_docs(repo: Path) -> list[str]:
+    source = repo / AGENT_QUEUE_REL
+    if not source.is_file():
+        return []
+    text = source.read_text(encoding="utf-8")
+    match = re.search(r"P0_MANDATORY_DOCS\s*=\s*\((.*?)\)", text, re.DOTALL)
+    if not match:
+        return []
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def context_snapshot_check(path: Path, required_docs: list[str]) -> tuple[bool, str]:
+    if not path.is_file():
+        return False, f"context snapshot missing: {path}"
+    text = path.read_text(encoding="utf-8")
+    if not required_docs:
+        return False, "mandatory P0 doc list not found in worker source"
+    missing = [
+        rel
+        for rel in required_docs
+        if f"BEGIN MANDATORY P0 DOC {rel} " not in text or f"END MANDATORY P0 DOC {rel} " not in text
+    ]
+    if missing:
+        return False, "context snapshot missing docs: " + ", ".join(missing)
+    if "://" in text or re.search(r"(?i)(psk|token|password|secret)\s*[:=]", text):
+        return False, "context snapshot contains URL or credential-like material"
+    return True, f"{path} docs={','.join(required_docs)}"
+
+
 def rpc_path_check(repo: Path, commit: str) -> tuple[bool, str]:
-    source_path = "nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py"
+    source_path = AGENT_QUEUE_REL
     proc = git(repo, ["show", f"{commit}:{source_path}"])
     if proc.returncode != 0:
         return False, "agent-queue.py not present at commit"
@@ -156,6 +186,10 @@ def rpc_path_check(repo: Path, commit: str) -> tuple[bool, str]:
         '"--mode"',
         '"rpc"',
         '"/goal @',
+        "@{context_file}",
+        "P0_MANDATORY_DOCS",
+        "write_p0_context",
+        "p0-context.md",
         "spec_hash",
         "verify_remote_branch_contains",
         "claim_trigger_file",
@@ -163,8 +197,8 @@ def rpc_path_check(repo: Path, commit: str) -> tuple[bool, str]:
     ]
     missing = [token for token in required if token not in text]
     if missing:
-        return False, "missing RPC/goal/push markers: " + ", ".join(missing)
-    return True, "pi --mode rpc + /goal @<goal-file> + spec hash + push verification present"
+        return False, "missing RPC/goal/context/push markers: " + ", ".join(missing)
+    return True, "pi --mode rpc + /goal @<goal> @<context> + mandatory doc context + spec hash + push verification present"
 
 
 def acceptance_evidence(
@@ -218,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--task-id", default="", help="current task id to audit explicitly")
     parser.add_argument("--current-commit", default="", help="commit for the current task")
     parser.add_argument("--goal-file", default="", help="goal spec file for the current task")
+    parser.add_argument("--context-file", default="", help="mandatory P0 doc context snapshot for the current task")
     parser.add_argument("--acceptance-evidence", default="", help="recorded acceptance output file for the current task")
     parser.add_argument("--main-ref", default="main")
     parser.add_argument("--strict", action="store_true", help="exit 1 if any task has a gap")
@@ -257,6 +292,8 @@ def main(argv: list[str] | None = None) -> int:
     remote_tip = remote_main_tip(repo)
     explicit_acceptance = Path(args.acceptance_evidence) if args.acceptance_evidence else None
     goal_file = Path(args.goal_file) if args.goal_file else None
+    context_file = Path(args.context_file) if args.context_file else None
+    required_context_docs = mandatory_p0_docs(repo)
 
     lines: list[str] = []
     gaps = 0
@@ -353,6 +390,27 @@ def main(argv: list[str] | None = None) -> int:
             emit(
                 "  goal-spec: GAP task predates goal-file/RPC runner; "
                 "no goal file or verified spec hash recorded (not fabricated)"
+            )
+            task_gap = True
+
+        candidate_context = None
+        if tid == current_task_id and context_file is not None:
+            candidate_context = context_file
+        elif entry.get("context_file"):
+            candidate_context = Path(str(entry["context_file"]))
+        elif entry.get("job_dir") and (Path(str(entry["job_dir"])) / "p0-context.md").is_file():
+            candidate_context = Path(str(entry["job_dir"])) / "p0-context.md"
+        if candidate_context is not None:
+            ctx_ok, ctx_note = context_snapshot_check(candidate_context, required_context_docs)
+            if ctx_ok:
+                emit(f"  p0-context: PASS {ctx_note}")
+            else:
+                emit(f"  p0-context: FAIL {ctx_note}")
+                task_fail = True
+        else:
+            emit(
+                "  p0-context: GAP task predates mandatory P0 doc context snapshot; "
+                "no per-run p0-context.md recorded (not rewritten)"
             )
             task_gap = True
 

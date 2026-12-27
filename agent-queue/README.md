@@ -8,14 +8,36 @@ The long-running `agent-queue` service on `s-agents` polls
 and runs one task at a time with `pi --mode rpc --approve`.
 
 For each task the worker writes an immutable goal file under
-`/persist/agent-queue/jobs/<task>/goal.md` (outside the repo), sends
-`/goal @<goal-file>` as an RPC `prompt` message, and consumes RPC events until
-the goal extension verifies the spec hash plus a new solution commit and the run
-settles. The worker then enforces a mandatory push, verifies the remote branch
+`/persist/agent-queue/jobs/<task>/goal.md` plus a fresh snapshot of the
+mandatory P0 operating docs at `/persist/agent-queue/jobs/<task>/p0-context.md`
+(both outside the repo), sends `/goal @<goal-file> @<context-file>` as an RPC
+`prompt` message, and consumes RPC events until the goal extension verifies the
+spec hash plus a new solution commit and the run settles. The goal extension
+inlines both files in full into the system prompt on every turn, so the
+mandatory docs are always loaded without relying on the model choosing to read
+them. The worker then enforces a mandatory push, verifies the remote branch
 contains the solution commit and the working tree is clean, and only then marks
 the task `done`; otherwise it leaves the task failed with the job artifacts.
 The worker timeout aligns with the 24 h goal loop cap (default 25 h including
 grace) and can be overridden per task with `timeout_seconds`.
+
+## Mandatory P0 context
+
+Every P0 goal run snapshots these files from the fresh job checkout before
+launching `pi`, and fails closed (no `pi` launch, clear task failure) if any of
+them is missing, unreadable or empty:
+
+- `docs/p0-breakglass.md`
+- `docs/agent-watchers.md`
+- `agent-queue/README.md` (this file)
+
+Keep this list in sync with `P0_MANDATORY_DOCS` in
+`nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py` when a mandatory
+P0 operating doc is added. `AGENTS.md` is already loaded by pi itself as the
+`project_context` system-prompt section, so it is not duplicated in the
+snapshot. The snapshot is rebuilt per run from the new job checkout; it is not
+cached across tasks, and no private URLs or credentials may be placed in these
+docs, the snapshot, tests or logs.
 
 Tasks are consumed exactly once: a claimed trigger file under
 `/persist/agent-queue/goals/` is atomically moved into the job directory, and the
@@ -97,7 +119,8 @@ scripts/rekey agent-git rotate --rotate-data-key   # if the PSK was exposed
 `rotate` re-encrypts the file and runs `sops updatekeys -y` automatically.
 
 Hermetic worker test (mock HTTP on loopback + temporary bare repository,
-including the unreachable-endpoint fail-closed path, goal-file/RPC dispatch,
+including the unreachable-endpoint fail-closed path, mandatory P0 doc context
+snapshot content/refresh plus missing-doc fail-closed, goal-file/RPC dispatch,
 verified push, missing-push, remote-mismatch, timeout, trivial-goal rejection,
 and single-consumption/atomic cleanup):
 
