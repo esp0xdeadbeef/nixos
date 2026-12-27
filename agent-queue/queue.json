@@ -13,6 +13,13 @@
       "priority": "P0",
       "task": "Add one concise mandatory safety/stability reasoning instruction to the P0 worker prompt in nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py and document it in agent-queue/README.md. Before every P0 worker task edits files or pushes, it must briefly think about how the work could harm the operator or their privacy, secrets, data, machines, or services, and choose the least harmful, reversible path. This is only a short reasoning instruction, not a full PvA, checklist, or heavy process; do not add rollout gates or change the existing P0 push-first rule. Keep it generic so it applies to every future P0 task. Commit and push the change immediately; run checks afterwards.",
       "acceptance": "Show the task_prompt diff and README update; run python3 -m py_compile on agent-queue.py; verify the instruction is short, applies to every P0 task, and does not introduce a full PvA or alter push-first semantics; push to main."
+    },
+    {
+      "id": "p0-internal-git-psk-rotation",
+      "repo": "nixos",
+      "priority": "P0",
+      "task": "Move the P0 agent git/queue backend toward the operator-owned fake-prod internal Git/Forgejo service. The service endpoint URL and its PSK/token must come only from the SOPS/runtime secret store (never hardcode domains, URLs, query strings or credentials in source, docs, tests, git remotes, argv, logs or audit). Add the PSK to the rotation flow with old/new grace and SOPS updatekeys, restricted recipients. Use local temporary bare repositories and mock HTTP with loopback/example.invalid for tests. The fake-prod endpoint is currently dead/unreachable: do not block implementation on it, do not fall back to public GitHub for the worker queue/git path, and make the worker fail closed/pause when the configured internal endpoint is unreachable. Add a hermetic test for the unreachable-endpoint fail-closed path. Attempt live fake-prod integration once with a short timeout; if it is still unreachable, record the exact blocker and evidence in the commit/report and do not claim live validation passed. Keep P0 push-first; do not modify the queue file itself.",
+      "acceptance": "Show the config/worker/rotation diff; run python3 -m py_compile and hermetic tests including the unreachable-endpoint fail-closed test; verify the diff, history and logs contain no internal URLs, PSK values or auth query params, and tests use only example.invalid/loopback; attempt the live fake-prod check once with a short timeout and report it as BLOCKED with exact evidence if unreachable; push to main."
     }
   ]
 }
