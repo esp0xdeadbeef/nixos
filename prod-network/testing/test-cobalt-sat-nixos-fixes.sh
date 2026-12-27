@@ -143,10 +143,13 @@ python3 - "${out}" "${repo}" <<'PY'
 import json, pathlib, re, sys
 d = json.load(open(sys.argv[1]))
 repo = pathlib.Path(sys.argv[2])
-script = (repo / "scripts/check-sops-recipients.sh").read_text()
-m = re.search(r'^S_NODUS_KEY="([^"]+)"$', script, re.M)
+# Site FS-030/FS-140, platform FS-970: the trial secrets must be readable by
+# the active s-nodus key anchor in .sops.yaml (the same source
+# scripts/check-sops-recipients.sh rotates), not a stale script constant.
+sops_yaml = (repo / ".sops.yaml").read_text()
+m = re.search(r'^\s*-\s*&s-nodus\s+(age1\S+)\s*$', sops_yaml, re.M)
 if not m:
-    raise SystemExit("FAIL cobalt-sat-nixos-fixes: scripts/check-sops-recipients.sh has no S_NODUS_KEY")
+    raise SystemExit("FAIL cobalt-sat-nixos-fixes: .sops.yaml has no active s-nodus age anchor")
 key = m.group(1)
 bad_recipient = []
 for path in d.get("sopsFiles", []):
