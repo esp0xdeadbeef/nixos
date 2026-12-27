@@ -11,6 +11,7 @@ let
 in
 {
   imports = [
+    profiles.nixos.ssh.s-agents-authorized-keys
     ./ap.nix
 
     profiles.nixos.nixos-shell-host.common

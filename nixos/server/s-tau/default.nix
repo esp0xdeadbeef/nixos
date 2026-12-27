@@ -15,6 +15,7 @@ let
 in
 {
   imports = [
+    profiles.nixos.ssh.s-agents-authorized-keys
     profiles.nixos.boot.lanzaboote
     profiles.nixos.nix.prebuild-authority
     profiles.nixos.server.dell-vm-host

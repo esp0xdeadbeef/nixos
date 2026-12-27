@@ -71,6 +71,7 @@
     };
     ssh = {
       deadbeef-authorized-keys = import ./nixos/ssh/deadbeef-authorized-keys.nix;
+      s-agents-authorized-keys = import ./nixos/ssh/s-agents-authorized-keys.nix;
       password-login = import ./nixos/ssh/password-login.nix;
     };
     network = {

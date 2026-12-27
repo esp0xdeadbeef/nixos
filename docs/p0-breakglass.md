@@ -27,11 +27,16 @@ until then all paths, hostnames, SOPS files and service names keep the
 - Identity: `s-agents` in `ssh-keys/manifest.json`
   (`ssh-keys/deadbeef/s-agents/`). Keys are rotated through `scripts/rekey`;
   consumer hosts read the manifest via `library/ssh-keys.nix`.
-- Shared profile: `profiles/nixos/ssh/deadbeef-authorized-keys.nix` trusts
-  `s-agents` in addition to the operator identities. This covers every host
-  importing `profiles.nixos.nixos-shell-host.common` (all `nixos-shell` VMs,
-  including their `deadbeef` sudo-NOPASSWD setup) and the `nixos-shell-host`
-  host profile used by `s-sigma` and `s-tau`.
+- Shared profile `profiles/nixos/ssh/deadbeef-authorized-keys.nix`
+  intentionally does **not** include `s-agents`: it is imported indirectly by
+  protected prod router shapes through `nixos-shell-host.common`. Do not add
+  `s-agents` or other experimental keys there.
+- Non-protected hosts get the break-glass grant from the explicit
+  `profiles/nixos/ssh/s-agents-authorized-keys.nix` profile: `s-sigma`,
+  `s-tau`, `s-ap-alfa`, `s-ap-nighthawk` and `s-nebula-cobalt` import it
+  directly; the remaining hosts use the explicit host lists below. `nixos-shell`
+  host-config router shapes already declare their own `s-agents` key set and
+  are not changed by this profile.
 - Explicit host authorizations:
   - `nixos/laptop/l-esp/default.nix` (`deadbeef` and `root`)
   - `nixos/laptop/l-envil/default.nix`
@@ -110,6 +115,44 @@ until then all paths, hostnames, SOPS files and service names keep the
    paths to reach the remaining hosts; the break-glass box is intentionally
    single-host today, so protect its `/persist` and SOPS identity like any
    other operator credential.
+
+## Change-safety gate: protected routers, boot, Nix-store decryption and bare-metal fallback
+
+Auth, SOPS-identity and shared-profile changes can alter protected prod
+routers even when no protected file was edited (for example through
+`nixos-shell-host.common`, `library/10-vms/.../host-config*`, `ssh-auth.nix`
+or `library/ssh-keys.nix`). Treat those as protected-surface changes:
+
+1. **Isolate the change first.** Keep break-glass grants in
+   `s-agents-authorized-keys.nix` or explicit non-protected host modules;
+   never widen a shared profile consumed by prod routers. If a protected
+   router genuinely must change, obtain explicit operator approval naming the
+   exact protected files before touching it.
+2. **Build and inspect on a canary.** Build the host closure
+   (`nix build .#nixosConfigurations.<host>.config.system.build.toplevel`)
+   and render the changed SSH/SOPS settings. Do not `switch` yet.
+3. **Boot first.** Apply the candidate with `nixos-rebuild boot`, reboot into
+   that generation, and verify boot success, SSH login with every expected
+   key, no lockout, `systemctl is-system-running`, failed units, and rollback
+   entry availability.
+4. **Verify decryption from the Nix store.** After the boot, check the sops-nix
+   activation/manifest for the built closure: every expected secret must be
+   decrypted and materialized under `/run/secrets` (or the user secret path)
+   from the encrypted store sources using the host's persisted age identity.
+   Check the sops-nix unit/journal for failures and do not substitute manual
+   secret copies. If any secret fails, roll back before touching other hosts.
+5. **Verify independent bare-metal fallback.** Repeat the build/boot/decrypt/
+   SSH check from a separate real bare-metal machine that does not depend on
+   `s-sigma` or `s-agents` (for example `s-tau`, with operator laptops as the
+   independent control path). Confirm operator keys (`l-esp`, `l-portal`,
+   `l-envil`) and any required SOPS recipients can still build, decrypt and
+   access the fleet if `s-sigma` or `s-agents` is down. A change may not make
+   `s-sigma` or `s-agents` the sole recovery path.
+6. **Only then switch.** Keep the previous system generation and old key
+   generation during grace; deploy the remaining hosts one at a time, record
+   the commands/generations/evidence (without secret values or private URLs),
+   and roll back on any failure. Never prune old keys or remove the old boot
+   entry until every host and the bare-metal fallback have passed.
 
 ## Guardrails and non-goals
 
