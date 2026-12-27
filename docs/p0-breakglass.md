@@ -104,14 +104,20 @@ until then all paths, hostnames, SOPS files and service names keep the
    `/persist/agent-queue/state.json` and the latest job/session files.
 3. Update/deploy the VM: first update the hypervisor checkout to the intended
    main revision and pause/drain the queue. On the hypervisor `s-sigma`
-   (deadbeef has passwordless sudo) run
-   `sudo vm-update s-agents /home/deadbeef/github/nixos` (or the equivalent
-   manager command) and `sudo vm-status s-agents`; if `s-sigma` is unavailable,
-   use the `s-tau` bare-metal fallback after verifying its repo/closure. Never
-   run `nixos-rebuild switch`/`boot` inside `s-agents` or any nixos-shell VM.
-   `s-agents` may invoke `vm-update` itself only after the hypervisor's
-   declarative s-agents SSH grant is deployed and the boot/decryption/fallback
-   gate below has passed.
+   (deadbeef has passwordless sudo), activate the host generation so the
+   manager admits the new `s-agents` image as a candidate, then run
+   `sudo vm-rollout s-agents` and `sudo vm-status s-agents`; `vm-rollout` is
+   preferred (it rolls out the already-admitted host-generation candidate
+   without a local-flake `vm-update` build). If `s-sigma` is unavailable, use
+   the `s-tau` bare-metal fallback after verifying its repo/closure. Never run
+   `nixos-rebuild switch`/`boot` inside `s-agents` or any nixos-shell VM.
+   `vm-update` and `vm-rollout` both call `authorize_start`, which clears the
+   explicit-stop marker; if the VM must end stopped, issue/queue
+   `systemctl stop <vm>-vm.service` after the action is authorized (a stop
+   during rollout revokes the rollout and leaves the candidate pending), not
+   before the manager command. `s-agents` may invoke `vm-rollout` itself only
+   after the hypervisor's declarative s-agents SSH grant is deployed and the
+   boot/decryption/fallback gate below has passed.
 4. If the VM will not boot or the worker is wedged: use the hypervisor's
    `vm-status`/`vm-rollout`/`vm-attach` controls to fall back to the previous
    image or inspect the guest, then repair from the repo; keep `/persist`

@@ -90,11 +90,17 @@ runs `agentctl resume`.
   or services, and chooses the least harmful, reversible path. This is short
   reasoning only, not a gate, checklist, or full PvA.
 - Never run `nixos-rebuild switch` or `nixos-rebuild boot` inside `s-agents` (or
-  any nixos-shell VM). Update the box with the hypervisor's `vm-update <vm>
-  <repo>` from a current repo checkout on `s-sigma`, or `s-tau` as bare-metal
-  fallback, after pausing/draining the queue and passing the boot/decryption/
-  fallback gate. s-agents may call `vm-update` itself only after the
-  hypervisor's declarative s-agents SSH grant is deployed.
+  any nixos-shell VM). Update the box by activating the hypervisor host
+  generation to admit the `s-agents` image candidate, then run
+  `sudo vm-rollout s-agents` (preferred over a local-flake `vm-update`), from a
+  current repo checkout on `s-sigma`, or `s-tau` as bare-metal fallback, after
+  pausing/draining the queue and passing the boot/decryption/fallback gate.
+  `vm-rollout`/`vm-update` call `authorize_start`, which clears the explicit
+  stop marker; if the VM must end stopped, issue/queue `systemctl stop
+  <vm>-vm.service` after the action is authorized (or during rollout to leave
+  candidate pending), not before the manager command. s-agents may call
+  `vm-rollout` itself only after the hypervisor's declarative s-agents SSH
+  grant is deployed.
 - Do not edit the queue file from a worker task.
 
 ## Control
