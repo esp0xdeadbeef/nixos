@@ -250,7 +250,7 @@ let
     }
     {
       name = "s-agents";
-      description = "Agent workbench VM (nixos-shell)";
+      description = "P0 autonomous worker and break-glass box (nixos-shell)";
     }
     {
       name = "s-mail-classifier";

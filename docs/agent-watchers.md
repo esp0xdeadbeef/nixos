@@ -1,6 +1,8 @@
 # s-agents repo watcher and secret-access guard
 
-Two good-faith P0 autonomy controls live on `s-agents`:
+Two good-faith P0 autonomy controls live on `s-agents` (see
+`docs/p0-breakglass.md` for the box's role, declarative access,
+break-glass recovery and naming):
 
 ## Repository sync watcher
 

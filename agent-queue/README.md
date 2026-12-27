@@ -1,5 +1,8 @@
 # Agent queue
 
+This worker runs on the P0/break-glass box; see `docs/p0-breakglass.md` for
+its declarative access, SOPS identity, recovery and naming.
+
 The long-running `agent-queue` service on `s-agents` polls
 `agent-queue/queue.json` on `main` from the operator-owned internal Git service
 and runs one task at a time with `pi --mode rpc --approve`.

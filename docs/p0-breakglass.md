@@ -1,0 +1,141 @@
+# P0 worker and break-glass box (currently `s-agents`)
+
+`s-agents` is the single P0 autonomous worker and the fleet break-glass box.
+The hostname is historical: the box's current role is closer to
+"break-glass/P0" than to a general agent workbench. A future rename (for
+example `s-breakglass` or `s-p0`) is tracked at the bottom of this document;
+until then all paths, hostnames, SOPS files and service names keep the
+`s-agents` spelling.
+
+## Role and placement
+
+- Runs as a `nixos-shell` VM on `s-sigma` at Nebula mesh address
+  `100.64.0.19`; persisted state lives under `/persist` on the hypervisor's
+  `s-agents` VM persist directory.
+- Runs the serial P0 queue worker (`agent-queue.service`), the Pi agent chat
+  and helpers, router-bot services, and the repo/secret watchers.
+- Has declarative SSH access to the fleet as a break-glass host: the
+  `s-agents` identity in `ssh-keys/manifest.json` is trusted on the machines
+  that import the shared SSH authorization profile or list it explicitly.
+  This is declared in Nix, never by hand-editing `authorized_keys`.
+- Break-glass SSH access does not bypass repository policy: the protected
+  production paths (`prod-network/prod/`, `prod-network/current/`, protected
+  prod router configs/secrets) still require explicit operator approval.
+
+## Declarative access model
+
+- Identity: `s-agents` in `ssh-keys/manifest.json`
+  (`ssh-keys/deadbeef/s-agents/`). Keys are rotated through `scripts/rekey`;
+  consumer hosts read the manifest via `library/ssh-keys.nix`.
+- Shared profile: `profiles/nixos/ssh/deadbeef-authorized-keys.nix` trusts
+  `s-agents` in addition to the operator identities. This covers every host
+  importing `profiles.nixos.nixos-shell-host.common` (all `nixos-shell` VMs,
+  including their `deadbeef` sudo-NOPASSWD setup) and the `nixos-shell-host`
+  host profile used by `s-sigma` and `s-tau`.
+- Explicit host authorizations:
+  - `nixos/laptop/l-esp/default.nix` (`deadbeef` and `root`)
+  - `nixos/laptop/l-envil/default.nix`
+  - `nixos/laptop/l-portal/default.nix`,
+    `nixos/laptop/l-portal-unstable/default.nix`
+  - `nixos/server/s-gamma/ssh.nix`, `nixos/server/s-delta/ssh.nix`
+    (`deadbeef` and `root`)
+  - `nixos/server/s-nodus/default.nix`,
+    `nixos/server/s-nodus-nixos-hardware/default.nix`
+  - `nixos/virtual-machine/nixos-shell-vm/s-test-l-esp/default.nix`
+  - `nixos/virtual-machine/dedicated-vm/l-envil-llm-jail/default.nix`
+- On hosts with `sudo-nopasswd`, logging in as `deadbeef` is root-equivalent.
+  On hosts where root SSH is enabled, `s-agents` is also in the root key list.
+  `s-agents` itself keeps `PermitRootLogin = "no"` and empty root
+  authorized keys; operators and the break-glass identity log in as
+  `deadbeef` and use passwordless sudo inside the VM.
+- All host changes are declarative Nix: do not add keys manually to
+  `authorized_keys` files or `/persist` on a live host.
+
+## SOPS and identity
+
+- `s-agents` root age identity is
+  `/persist/root/.ssh/id_ed25519` (corresponding to the `s-agents-r` anchors
+  in `.sops.yaml`); the user identity is `/home/deadbeef/.ssh/id_ed25519`
+  (`s-agents-u` anchors). Keep both current in `.sops.yaml` and update
+  affected files with `sops updatekeys -y <file>`.
+- Host secrets use `secrets/s-agents.yaml` as the default SOPS file; the
+  per-box DeepSeek key is `secrets/deepseek-s-agents.yaml`; the internal Git
+  endpoint/PSK is `secrets/agent-git.yaml` (restricted to the s-agents
+  recipients, rotated with `scripts/rekey agent-git rotate`). The worker
+  fails closed while the endpoint is empty or the runtime secret files are
+  missing.
+- Secret-access guard and alerting are documented in
+  `docs/agent-watchers.md`; the operator mail credentials come from the
+  existing SOPS mail account/mailbox entries and are materialized only as
+  `/run/secrets/agent-git-*`/mail env files. Never print decrypted values or
+  embed private URLs/credentials in repo files, tests, logs or audit output.
+- Key rotation: follow `docs/rekey.md`. For the `s-agents` user key, the
+  GitHub account key must be updated after rotation before relying on pushes;
+  the old `previous` key remains trusted during grace.
+
+## Services and control paths
+
+- `agent-queue.service`: serial P0 queue worker. State is under
+  `/persist/agent-queue/` (`state.json`, `jobs/`, `sessions/`, `current.pid`,
+  `PAUSE`); operator controls are `agentctl status|pause|resume|kill`.
+  The queue file is `agent-queue/queue.json`; queue tasks are consumed and
+  deleted after completion by the planned RPC goal runner.
+- `agent-chat` + `agent-chrome`: persistent Pi tmux chat and headless
+  Chromium debugging endpoint on loopback.
+- `repo-watch.timer`: periodic fetch/sync of the owner's repositories into
+  `/persist/home/deadbeef/github`; dirty/diverged worktrees are preserved.
+- Router-bot services/timers (`router-*`) and the P0/secret watchers; see
+  `agent-queue/README.md` and `docs/agent-watchers.md`.
+- Runtime logs: `sudo journalctl -u agent-queue -u repo-watch -u router-loop`
+  on the VM; per-job logs under `/persist/agent-queue/jobs/<id>/worker.log`.
+
+## Break-glass procedures
+
+1. Normal operator access: `ssh deadbeef@100.64.0.19` from an operator host
+   with a trusted key, then `sudo -i` if needed. The root account itself has
+   no authorized keys.
+2. Inspect/control the worker: `agentctl status`, `agentctl pause`,
+   `agentctl resume`, `agentctl kill`; inspect
+   `/persist/agent-queue/state.json` and the latest job/session files.
+3. Update/deploy the VM: on the hypervisor `s-sigma` (deadbeef has
+   passwordless sudo) run
+   `sudo vm-update s-agents /home/deadbeef/github/nixos` (or the equivalent
+   manager command) and `sudo vm-status s-agents`. Do not use
+   `nixos-rebuild` inside the nixos-shell VM.
+4. If the VM will not boot or the worker is wedged: use the hypervisor's
+   `vm-status`/`vm-rollout`/`vm-attach` controls to fall back to the previous
+   image or inspect the guest, then repair from the repo; keep `/persist`
+   intact and never discard the queue/session/job state.
+5. If the hypervisor or mesh is unavailable: use the operator laptop/portal
+   paths to reach the remaining hosts; the break-glass box is intentionally
+   single-host today, so protect its `/persist` and SOPS identity like any
+   other operator credential.
+
+## Guardrails and non-goals
+
+- The P0 worker is good-faith automation, not a security boundary between
+  operator and bot; full host access is deliberate for break-glass work.
+- Push-first applies to normal P0 tasks, but workers must still respect
+  protected-path approval, SOPS encryption/recipient checks and the pre-push
+  privacy scan.
+- Do not use the break-glass access to perform SAT or to add other agent
+  hosts to authorizations; SAT remains an explicit operator step.
+
+## Rename checklist (future)
+
+Renaming `s-agents` to `s-breakglass`/`s-p0` is a cross-cutting migration and
+is intentionally not done in this document change. It touches:
+- VM inventory `nixos/server/nixos-shell-vm-inventory.nix` and the
+  `nixosConfigurations`/`nixos-shell-servers` host name;
+- persist state and VM manager cache directories on `s-sigma`
+  (`/persist/vm-persists/s-agents`, manager records);
+- `secrets/s-agents.yaml`, `secrets/deepseek-s-agents.yaml` and any
+  `.sops.yaml` path rules/anchors (`s-agents-u`, `s-agents-r`);
+- `ssh-keys/deadbeef/s-agents/` + `ssh-keys/manifest.json` identity name and
+  all `trustedKeysFor`/`trustedKeysForAll "s-agents"` consumers;
+- `agent-queue`/service names (`s-agents-repo-watch`), docs, and the
+  `esp0xdeadbeef/s-agents` references;
+- GitHub/deploy identities before rotating the old key out.
+Do the rename in one staged change: add the new identity/name as an alias,
+deploy every consumer, switch the VM state and paths, verify SSH/SOPS/builds,
+then remove the old name.

@@ -6,6 +6,10 @@
 , profiles
 , ...
 }:
+
+# P0 autonomous worker and fleet break-glass box. Role, declarative access,
+# SOPS identity, recovery and the future rename checklist are documented in
+# docs/p0-breakglass.md.
 let
   cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
 in
