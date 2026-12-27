@@ -88,6 +88,8 @@ CURRENT_PID_FILE = STATE_DIR / "current.pid"
 LOCK_FILE = STATE_DIR / ".lock"
 GOALS_DIR = Path(os.environ.get("AGENT_QUEUE_GOALS_DIR", str(STATE_DIR / "goals")))
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+PRIORITY_RE = re.compile(r"^[Pp](\d{1,3})$")
+MAIN_BRANCH = "main"
 MIN_GOAL_COMPACT_CHARS = 20
 GOAL_PROMPT_ID = "goal-prompt-1"
 # Mandatory P0 operating docs copied from the fresh job checkout every run.
@@ -131,6 +133,10 @@ class GoalTimeoutError(RuntimeError):
 
 class MandatoryDocsError(RuntimeError):
     """A mandatory P0 operating doc is missing or unusable in the checkout."""
+
+
+class PushPolicyError(ValueError):
+    """Task priority/branch violates the protected-main push policy."""
 
 
 @dataclass
@@ -350,9 +356,43 @@ def task_is_valid(task: dict) -> bool:
     )
 
 
+def parse_task_priority(task: dict) -> tuple[str, int]:
+    """Parse and normalize P<n> priorities; missing or malformed is fail-closed."""
+    raw = task.get("priority")
+    if not isinstance(raw, str) or not raw.strip():
+        raise PushPolicyError(
+            "task priority is missing or empty; only an explicit P0 may push directly to main"
+        )
+    match = PRIORITY_RE.fullmatch(raw.strip())
+    if not match:
+        raise PushPolicyError(
+            f"task priority {raw!r} is malformed; expected P<n> such as P0, P1, P2 or P000-P099"
+        )
+    number = int(match.group(1))
+    return f"P{number}", number
+
+
+def is_protected_main_branch(branch: str) -> bool:
+    return str(branch).strip() in (MAIN_BRANCH, f"refs/heads/{MAIN_BRANCH}")
+
+
+def validate_task_push_policy(task: dict) -> tuple[str, str]:
+    """Only explicit P0 may target main; non-P0 must use a separate task branch."""
+    priority, number = parse_task_priority(task)
+    branch = str(task.get("branch") or BRANCH).strip()
+    if not branch:
+        raise PushPolicyError("task target branch is empty")
+    if is_protected_main_branch(branch) and number != 0:
+        raise PushPolicyError(
+            f"non-P0 priority {priority} may not push directly to main; "
+            "route the task to a separate non-main task branch/PR"
+        )
+    return priority, branch
+
+
 def validate_goal_task(task: dict) -> tuple[str, str]:
     if not task_is_valid(task):
-        raise GoalRejected("invalid task metadata (id, repo, and task are required)")
+        raise GoalRejected("malformed task metadata (id, repo, and task are required)")
     task_text = task.get("task")
     acceptance = task.get("acceptance")
     if not isinstance(task_text, str) or not isinstance(acceptance, str):
@@ -370,19 +410,30 @@ def validate_goal_task(task: dict) -> tuple[str, str]:
 
 def build_goal_document(task: dict) -> str:
     task_text, acceptance = validate_goal_task(task)
-    branch = str(task.get("branch") or BRANCH)
+    priority, branch = validate_task_push_policy(task)
+    if is_protected_main_branch(branch):
+        push_rule = (
+            "- P0 issues and fixes must be pushed directly to `main`: commit and push every "
+            "coherent change to main immediately (push-first), never leave work local or on a "
+            "side branch, and validate/fix forward after pushing.\n"
+        )
+    else:
+        push_rule = (
+            f"- Non-P0 priority {priority} (or an explicitly branched task) must not push "
+            f"directly to `main`: commit and push only to the task branch `{branch}`, then "
+            "route it through a pull request/review before any merge to `main`.\n"
+        )
     return (
         "# Immutable P0 goal\n\n"
         f"task_id: {task['id']}\n"
         f"repository: {task['repo']}\n"
+        f"priority: {priority}\n"
         f"base_branch: {branch}\n\n"
         f"## Task (immutable)\n{task_text}\n\n"
         f"## Acceptance (immutable)\n{acceptance}\n\n"
         "## Execution rules (immutable)\n"
-        "- P0 issues and fixes must be pushed directly to `main`: commit and push every "
-        "coherent change to main immediately (push-first), never leave work local or on a "
-        "side branch, and validate/fix forward after pushing.\n"
-        "- Never run `nixos-rebuild` (`switch` or `boot`) inside the `s-agents` nixos-shell "
+        + push_rule
+        + "- Never run `nixos-rebuild` (`switch` or `boot`) inside the `s-agents` nixos-shell "
         "VM. Update the box by activating the hypervisor host generation to admit the "
         "new image candidate, then run `vm-rollout <vm>` (preferred over local-flake "
         "`vm-update <vm> <repo>`) from a current repo checkout on `s-sigma`, or `s-tau` "
@@ -831,7 +882,15 @@ def push_branch(
     branch: str,
     cfg: GitConfig,
     askpass: Path,
+    *,
+    priority: str,
 ) -> None:
+    normalized_priority, number = parse_task_priority({"priority": priority})
+    if is_protected_main_branch(branch) and number != 0:
+        raise PushPolicyError(
+            f"non-P0 priority {normalized_priority} may not push directly to main; "
+            "route the task to a separate non-main task branch/PR"
+        )
     last: subprocess.CompletedProcess | None = None
     for psk_file in psk_attempts(cfg):
         p = run_git(
@@ -950,6 +1009,7 @@ def consume_queue_entry(
     askpass: Path,
     *,
     required: bool,
+    priority: str,
 ) -> str | None:
     queue_path = queue_repo_dir / QUEUE_PATH
     if not queue_path.is_file():
@@ -982,7 +1042,7 @@ def consume_queue_entry(
         raise RuntimeError(
             f"git commit queue consumption failed: {git_failure_detail(p, cfg) or 'unknown error'}"
         )
-    push_branch(queue_repo_dir, branch, cfg, askpass)
+    push_branch(queue_repo_dir, branch, cfg, askpass, priority=priority)
     commit = rev_parse(queue_repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
     verify_remote_branch_contains(queue_repo_dir, branch, commit, cfg, askpass)
     return commit
@@ -1030,7 +1090,7 @@ def claim_trigger_file(
                     pass
                 archive.write_text(raw, encoding="utf-8")
             (rejected / "rejection.log").write_text(
-                f"[{now()}] rejected invalid trigger {entry.name}\n",
+                f"[{now()}] rejected malformed trigger {entry.name}\n",
                 encoding="utf-8",
             )
             continue
@@ -1206,7 +1266,6 @@ def run_task(
 ) -> None:
     task_id = task["id"]
     task_repo = task["repo"]
-    branch = str(task.get("branch") or BRANCH)
     started = now()
     if job_dir is None:
         job_dir = STATE_DIR / "jobs" / f"{task_id}-{int(time.time())}"
@@ -1227,6 +1286,7 @@ def run_task(
         log.write(f"[{now()}] starting task {task_id} repo {task_repo}\n")
         log.flush()
         try:
+            priority, branch = validate_task_push_policy(task)
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
             ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
@@ -1242,6 +1302,7 @@ def run_task(
                 cfg,
                 askpass,
                 required=from_queue,
+                priority=priority,
             )
             log.write(f"[{now()}] consumed task {task_id}\n")
             log.flush()
@@ -1292,7 +1353,7 @@ def run_task(
             if bool(task.get("push", True)) is False:
                 raise RuntimeError("mandatory git push missing: task disabled push")
             ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
-            push_branch(repo_dir, branch, cfg, askpass)
+            push_branch(repo_dir, branch, cfg, askpass, priority=priority)
             ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
             verify_remote_branch_contains(repo_dir, branch, solution, cfg, askpass)
             if result.kind == "blocked":
@@ -1326,6 +1387,16 @@ def run_task(
                 log.write(
                     f"[{now()}] task done commit={solution} spec={result.spec_hash}\n"
                 )
+        except PushPolicyError as exc:
+            reason = sanitize_reason(str(exc))
+            state["tasks"][task_id].update(
+                {
+                    "status": "failed",
+                    "finished_at": now(),
+                    "error": f"push policy rejected: {reason}",
+                }
+            )
+            log.write(f"[{now()}] push policy rejected: {reason}\n")
         except GoalRejected as exc:
             reason = sanitize_reason(str(exc))
             state["tasks"][task_id].update(
@@ -1484,7 +1555,7 @@ def selftest() -> int:
             check=True,
         )
         selftest_commit = rev_parse(clone, "HEAD", cfg, askpass, cfg.psk_file)
-        push_branch(clone, "main", cfg, askpass)
+        push_branch(clone, "main", cfg, askpass, priority="P0")
         verify_remote_branch_contains(clone, "main", selftest_commit, cfg, askpass)
         subject = subprocess.run(
             ["git", "--git-dir", str(bare), "log", "-1", "--pretty=%s"],
@@ -1708,15 +1779,18 @@ if mode in ("success", "blocked"):
                 check=True,
             )
 
-        def read_bare_text(bare_path: Path, path: str) -> str:
+        def read_bare_ref_text(bare_path: Path, ref: str, path: str) -> str:
             proc = subprocess.run(
-                ["git", "--git-dir", str(bare_path), "show", f"main:{path}"],
+                ["git", "--git-dir", str(bare_path), "show", f"{ref}:{path}"],
                 env=bare_env,
                 text=True,
                 capture_output=True,
                 check=True,
             )
             return proc.stdout
+
+        def read_bare_text(bare_path: Path, path: str) -> str:
+            return read_bare_ref_text(bare_path, "main", path)
 
         def bare_head(bare_path: Path) -> str:
             return subprocess.run(
@@ -1822,8 +1896,35 @@ if mode in ("success", "blocked"):
             )
             return bare_path, task, state, record, job_dir
 
+        # Priority parsing and main-branch push-policy validation (fail-closed).
+        assert parse_task_priority({"priority": "P0"}) == ("P0", 0)
+        assert parse_task_priority({"priority": "P000"}) == ("P0", 0)
+        assert parse_task_priority({"priority": "P001"}) == ("P1", 1)
+        assert parse_task_priority({"priority": "p099"}) == ("P99", 99)
+        assert validate_task_push_policy(
+            {"priority": "P0", "branch": "main"}
+        ) == ("P0", "main")
+        assert validate_task_push_policy(
+            {"priority": "P000", "branch": "main"}
+        ) == ("P0", "main")
+        assert validate_task_push_policy(
+            {"priority": "P1", "branch": "agent/p1-task"}
+        ) == ("P1", "agent/p1-task")
+        for priority in ("P1", "P2", "P099", "P100"):
+            try:
+                validate_task_push_policy({"priority": priority, "branch": "main"})
+                raise AssertionError(f"non-P0 priority {priority} direct main allowed")
+            except PushPolicyError:
+                pass
+        for bad_task in ({}, {"priority": ""}, {"priority": "high"}, {"priority": "P1000"}):
+            try:
+                validate_task_push_policy(dict(bad_task, branch="main"))
+                raise AssertionError(f"malformed priority allowed: {bad_task}")
+            except PushPolicyError:
+                pass
+
         # Success: goal file, RPC dispatch, verified proof, push, queue removal,
-        # and at-most-once second invocation.
+        # and at-most-once second invocation. P0 direct-main is the exception.
         bare_ok, task_ok, state_ok, record_ok, job_ok = run_case("success", "success")
         entry_ok = state_ok["tasks"][task_ok["id"]]
         assert entry_ok["status"] == "done", f"success task failed: {entry_ok}"
@@ -1891,6 +1992,92 @@ if mode in ("success", "blocked"):
         )
         assert record_count(record_ok) == 1, "consumed queue task relaunched pi"
         assert state_again["tasks"][task_ok["id"]]["status"] == "failed"
+
+        # Zero-padded P000 is normalized to P0 and may still push directly to main.
+        bare_p000, task_p000, state_p000, record_p000, _job_p000 = run_case(
+            "p000-direct-main", "success", task_patch={"priority": "P000"}
+        )
+        entry_p000 = state_p000["tasks"][task_p000["id"]]
+        assert entry_p000["status"] == "done", f"P000 direct main failed: {entry_p000}"
+        assert bare_head(bare_p000) == entry_p000["commit"]
+        assert record_count(record_p000) == 1
+
+        # Non-P0 direct-main is rejected fail-closed before pi launch or any push.
+        bare_p1, task_p1, state_p1, record_p1, job_p1 = run_case(
+            "nonp0-direct-main", "success", task_patch={"priority": "P1"}
+        )
+        entry_p1 = state_p1["tasks"][task_p1["id"]]
+        assert entry_p1["status"] == "failed", f"P1 direct main was not rejected: {entry_p1}"
+        assert "push policy rejected" in entry_p1.get("error", "")
+        assert "non-P0 priority P1 may not push directly to main" in entry_p1.get("error", "")
+        assert record_count(record_p1) == 0, "non-P0 direct-main launched pi"
+        assert not (job_p1 / "goal.md").exists()
+        remote_queue_p1 = json.loads(read_bare_text(bare_p1, "agent-queue/queue.json"))
+        assert [t["id"] for t in remote_queue_p1["tasks"]] == [
+            task_p1["id"],
+            keep_task["id"],
+        ], "non-P0 direct-main modified main queue"
+        main_subjects_p1 = subprocess.run(
+            ["git", "--git-dir", str(bare_p1), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert main_subjects_p1 == ["seed"], "non-P0 direct-main pushed to main"
+
+        # Non-P0 with a separate task branch is routed there; main is untouched.
+        def add_task_branch(branch: str):
+            def setup_branch(bare_path: Path) -> None:
+                subprocess.run(
+                    ["git", "--git-dir", str(bare_path), "branch", branch, "main"],
+                    env=bare_env,
+                    check=True,
+                )
+            return setup_branch
+
+        routed_branch = "agent/p1-routed-task"
+        bare_p1r, task_p1r, state_p1r, record_p1r, job_p1r = run_case(
+            "nonp0-task-branch",
+            "success",
+            task_patch={"priority": "P1", "branch": routed_branch},
+            setup=add_task_branch(routed_branch),
+        )
+        entry_p1r = state_p1r["tasks"][task_p1r["id"]]
+        assert entry_p1r["status"] == "done", f"non-P0 task branch failed: {entry_p1r}"
+        assert record_count(record_p1r) == 1
+        branch_head_p1r = subprocess.run(
+            ["git", "--git-dir", str(bare_p1r), "rev-parse", routed_branch],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert branch_head_p1r == entry_p1r["commit"]
+        main_subjects_p1r = subprocess.run(
+            ["git", "--git-dir", str(bare_p1r), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert main_subjects_p1r == ["seed"], "routed non-P0 task pushed to main"
+        remote_main_queue_p1r = json.loads(
+            read_bare_text(bare_p1r, "agent-queue/queue.json")
+        )
+        assert [t["id"] for t in remote_main_queue_p1r["tasks"]] == [
+            task_p1r["id"],
+            keep_task["id"],
+        ]
+        remote_task_queue_p1r = json.loads(
+            read_bare_ref_text(bare_p1r, routed_branch, "agent-queue/queue.json")
+        )
+        assert [t["id"] for t in remote_task_queue_p1r["tasks"]] == [
+            keep_task["id"]
+        ]
+        goal_text_p1r = (job_p1r / "goal.md").read_text(encoding="utf-8")
+        assert "must not push directly to `main`" in goal_text_p1r
+        assert routed_branch in goal_text_p1r
 
         # Missing push: task disables push; commit exists locally but not remote.
         bare_mp, task_mp, state_mp, record_mp, job_mp = run_case(
@@ -2115,7 +2302,9 @@ if mode in ("success", "blocked"):
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
             "local bare git, unreachable fail-closed, mandatory P0 doc context "
-            "snapshot with missing-doc fail-closed, goal RPC dispatch, "
+            "snapshot with missing-doc fail-closed, main push policy "
+            "(P0/P000 direct-main allow, non-P0 direct-main reject, "
+            "non-P0 task-branch route), goal RPC dispatch, "
             "verified push, missing-push, remote-mismatch, timeout, "
             "trivial-goal rejection, single-consumption and atomic cleanup"
         )

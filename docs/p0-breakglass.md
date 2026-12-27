@@ -2,8 +2,8 @@
 
 `s-agents` is the single P0 autonomous worker and the fleet break-glass box.
 The hostname is historical: the box's current role is closer to
-"break-glass/P0" than to a general agent workbench. A future rename (for
-example `s-breakglass` or `s-p0`) is tracked at the bottom of this document;
+"break-glass/P0" than to a general agent workbench. A future rename (such as
+`s-breakglass` or `s-p0`) is tracked at the bottom of this document;
 until then all paths, hostnames, SOPS files and service names keep the
 `s-agents` spelling.
 
@@ -12,8 +12,8 @@ until then all paths, hostnames, SOPS files and service names keep the
 - Runs as a `nixos-shell` VM on `s-sigma` at Nebula mesh address
   `100.64.0.19`; persisted state lives under `/persist` on the hypervisor's
   `s-agents` VM persist directory.
-- Runs the serial P0 queue worker (`agent-queue.service`), the Pi agent chat
-  and helpers, router-bot services, and the repo/secret watchers.
+- Runs the serial privileged P0/P1 queue worker (`agent-queue.service`), the Pi
+  agent chat and helpers, router-bot services, and the repo/secret watchers.
 - Has declarative SSH access to the fleet as a break-glass host: the
   `s-agents` identity in `ssh-keys/manifest.json` is trusted on the machines
   that import the shared SSH authorization profile or list it explicitly.
@@ -130,7 +130,7 @@ until then all paths, hostnames, SOPS files and service names keep the
 ## Change-safety gate: protected routers, boot, Nix-store decryption and bare-metal fallback
 
 Auth, SOPS-identity and shared-profile changes can alter protected prod
-routers even when no protected file was edited (for example through
+routers even when no protected file was edited (such as through
 `nixos-shell-host.common`, `library/10-vms/.../host-config*`, `ssh-auth.nix`
 or `library/ssh-keys.nix`). Treat those as protected-surface changes:
 
@@ -167,7 +167,7 @@ or `library/ssh-keys.nix`). Treat those as protected-surface changes:
    secret copies. If any secret fails, roll back before touching other hosts.
 5. **Verify independent bare-metal fallback.** Repeat the build/boot/decrypt/
    SSH check from a separate real bare-metal machine that does not depend on
-   `s-sigma` or `s-agents` (for example `s-tau`, with operator laptops as the
+   `s-sigma` or `s-agents` (such as `s-tau`, with operator laptops as the
    independent control path). Confirm operator keys (`l-esp`, `l-portal`,
    `l-envil`) and any required SOPS recipients can still build, decrypt and
    access the fleet if `s-sigma` or `s-agents` is down. A change may not make
@@ -178,13 +178,71 @@ or `library/ssh-keys.nix`). Treat those as protected-surface changes:
    and roll back on any failure. Never prune old keys or remove the old boot
    entry until every host and the bare-metal fallback have passed.
 
+## Main-branch protection and priority classes
+
+This protection contract is documented as a P0 change
+(`p0-document-main-protection`); P0 push-first remains the exception.
+
+Exact rule:
+
+- Only explicit P0 priority (including zero-padded `P000`, normalized to `P0`)
+  may push directly to `main`, and only through the trusted `s-agents`
+  break-glass worker/operator path. P0 issues/fixes still push directly to
+  `main` immediately (push-first), validate afterwards and fix forward.
+- Any non-P0 priority (`pX != P0`, such as `P1`, `P2`, `P099`) must never
+  push directly to `main`. Non-P0 tasks go to a separate non-main task branch
+  and a reviewed PR/merge path until allowed. The queue worker enforces this
+  fail-closed: missing/empty/malformed priority is rejected; non-P0 with target
+  `main`/`refs/heads/main` is rejected before pi launch and before any queue or
+  goal push; non-P0 with an explicit non-main `branch` is routed and pushed
+  only to that branch; `push_branch` also rejects a main push unless priority is
+  normalized P0.
+- The priority rule lives in the worker because branch protection only knows
+  the pushing identity, not the task priority. Both layers are required.
+
+Priority/worker classes:
+
+- Privileged P0/P1 tasks (the privileged low-number class, also referenced as
+  zero-padded `P000`-`P099` identifiers) are executed only by the `s-agents`
+  break-glass worker; only explicit P0 (`P000`) has the trusted-worker
+  direct-main exception. P1 is non-P0 and uses a task branch/PR; P2+ tasks use
+  a branch/PR or are submitted through `s-agents` for routing.
+- Other VMs/agents receive only scoped per-repo/per-environment tokens,
+  read-only mirrors, or separate testing/preprod deploy credentials. They never
+  receive `s-agents` break-glass access or main-push authority; testing/preprod
+  credentials stay separate from production.
+
+Migration/configuration notes:
+
+- *Internal Git / Forgejo (canonical)*: add a protected-branch rule for `main`
+  (branch protection/ruleset): enable protection, block force-push and
+  deletion, require PR/review/status checks, and whitelist only the dedicated
+  `s-agents` trusted-worker/main-push identity for direct pushes. Keep an
+  explicit operator emergency recovery path. Configure via the forge UI/API
+  using runtime SOPS admin material, never committed URLs or credentials. Stage
+  by proving P0 direct-main still works, non-P0 direct-main is rejected/routed
+  to its task branch, and reviewed PR merge works before enforcing.
+- *GitHub*: apply equivalent `main` branch protection/ruleset: restrict direct
+  pushes to the trusted maintainer/break-glass identity (or disallow all direct
+  pushes if GitHub is a one-way mirror), require PRs/reviews/status checks,
+  block force-push/delete, and remove write/deploy keys from other VMs. Keep
+  Actions/secrets/webhooks disabled on mirrors; canonical protection decisions
+  remain on the internal forge. Run the same verification before enforcement.
+- Rollback/recovery: keep the previous protection configuration and operator
+  emergency path documented; if actor-restricted direct push is unavailable,
+  deny direct pushes for normal users/tokens and allow only reviewed PRs or the
+  dedicated `s-agents` identity. No private URLs or credentials in docs, tests,
+  logs or audit records.
+
 ## Guardrails and non-goals
 
-- The P0 worker is good-faith automation, not a security boundary between
-  operator and bot; full host access is deliberate for break-glass work.
-- Push-first applies to normal P0 tasks, but workers must still respect
-  protected-path approval, SOPS encryption/recipient checks and the pre-push
-  privacy scan.
+- The break-glass worker is good-faith automation, not a security boundary
+  between operator and bot; full host access is deliberate for break-glass
+  work.
+- Push-first direct-main applies only to P0 tasks (P0/P000 trusted-worker
+  exception); non-P0 tasks are rejected/routed to task branches and PRs. All
+  workers must still respect protected-path approval, SOPS
+  encryption/recipient checks and the pre-push privacy scan.
 - Do not use the break-glass access to perform SAT or to add other agent
   hosts to authorizations; SAT remains an explicit operator step.
 

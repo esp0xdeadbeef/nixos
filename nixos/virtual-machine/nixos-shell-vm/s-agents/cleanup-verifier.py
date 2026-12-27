@@ -645,7 +645,10 @@ def check_live_state(
             continue
         entry = state_tasks.get(task_id)
         status = entry.get("status") if isinstance(entry, dict) else None
-        if status in TERMINAL_STATUSES:
+        entry_error = str(entry.get("error") or "") if isinstance(entry, dict) else ""
+        if status in TERMINAL_STATUSES and not entry_error.startswith(
+            "push policy rejected:"
+        ):
             findings.append(
                 f"stale consumed task remains active in {QUEUE_REL}: "
                 f"task={task_id} state_status={status}"
@@ -1175,13 +1178,46 @@ def selftest() -> int:
             f"stale audit missing failure: {stale_records!r}"
         )
 
+        policy_state = work / "policy-state.json"
+        policy_state.write_text(
+            json.dumps(
+                {
+                    "tasks": {
+                        "policy-rejected-task": {
+                            "status": "failed",
+                            "error": "push policy rejected: non-P0 priority P1 may not push directly to main",
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        policy_task = {
+            "id": "policy-rejected-task",
+            "repo": "nixos",
+            "priority": "P1",
+            "task": "Non-P0 task awaiting routing to a task branch.",
+            "acceptance": "Route via branch/PR and re-queue.",
+        }
+        policy_repo = make_repo("policy-repo", good_source, [policy_task])
+        policy_goals = work / "policy-goals"
+        policy_goals.mkdir()
+        policy_findings, _policy_evidence = check_live_state(
+            policy_repo, policy_state, policy_goals, pass_jobs
+        )
+        assert policy_findings == [], (
+            "policy-rejected unconsumed task falsely flagged as stale: "
+            f"{policy_findings}"
+        )
+
         assert all(
             "operator@selftest.localhost" in item["data"] for item in received
         ), f"test email not addressed to mock operator: {[item['data'] for item in received]!r}"
         print(
             "p0-cleanup-verifier self-test passed: pass path sends no email; "
             "broken cleanup and stale consumed task each trigger exactly one "
-            "redacted alert via mock SMTP and write an audit record with evidence"
+            "redacted alert via mock SMTP and write an audit record with evidence; "
+            "policy-rejected unconsumed task is exempt"
         )
         return 0
     except Exception as exc:

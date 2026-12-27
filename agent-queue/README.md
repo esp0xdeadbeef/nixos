@@ -84,7 +84,12 @@ runs `agentctl resume`.
 - **P0 issues and fixes are pushed directly to `main`**: commit and push every
   coherent change to `main` immediately (async, push-first); never leave it
   local or on a side branch, and validate afterwards/fix forward. Work is never
-  kept local while waiting for checks.
+  kept local while waiting for checks. This direct-main exception is only for
+  explicit P0 priority.
+- **Non-P0 tasks (`pX != P0`) never push directly to `main`**: set `branch` to
+  a separate non-main task branch and merge via a reviewed PR; the worker
+  rejects a non-P0 main-targeting task fail-closed before launching pi or
+  pushing anything.
 - Before every P0 task edits files or pushes, the worker briefly considers how
   the work could harm the operator or their privacy, secrets, data, machines,
   or services, and chooses the least harmful, reversible path. This is short
@@ -103,6 +108,71 @@ runs `agentctl resume`.
   grant is deployed.
 - Do not edit the queue file from a worker task.
 
+## Main-branch protection and priority classes
+
+This protection contract is documented as a P0 change
+(`p0-document-main-protection`); P0 push-first remains intact.
+
+Exact rule:
+
+- Direct push to `main` is allowed only for an explicit P0 priority (including
+  its zero-padded `P000` form, normalized to `P0`) from the trusted `s-agents`
+  break-glass worker/operator path. P0 issues/fixes still commit and push to
+  `main` immediately (push-first), validate afterwards and fix forward.
+- Any non-P0 priority (`pX != P0`) must not push directly to `main`. Non-P0
+  work is routed to a separate non-main task branch and merged through a
+  reviewed PR path. The queue worker enforces this fail-closed: missing, empty
+  or malformed priority is rejected; a non-P0 task whose target is `main` (or
+  `refs/heads/main`) is rejected before pi is launched and before any queue or
+  goal push (its queue entry stays on `main` for operator re-routing); a
+  non-P0 task with an explicit non-main `branch` is cloned from that task
+  branch and pushes only there. `push_branch` also refuses a `main` push unless
+  the normalized priority is P0.
+- Server-side protection and worker validation are both required: Git/Forgejo
+  and GitHub branch protection restrict which identity has main-push authority,
+  while the priority (`P0` vs non-P0) is known only to the queue worker and
+  cannot be inferred from a commit.
+
+Priority/worker classes:
+
+- Privileged P0/P1 tasks (the privileged low-number class, also referenced as
+  zero-padded `P000`-`P099` identifiers) are executed only by the `s-agents`
+  break-glass worker; among them only explicit P0 (`P000` normalized) may push
+  directly to `main` under the trusted-worker exception. P1 is privileged but
+  non-P0 and therefore uses a task branch/PR; P2+ tasks use a branch/PR or are
+  submitted through `s-agents` for that routing and never push directly to
+  `main`.
+- Other VMs/agents receive only scoped per-repo/per-environment tokens,
+  read-only mirrors, or separate testing/preprod deploy credentials. They never
+  receive `s-agents` break-glass access, the main-push identity, or main-push
+  authority.
+
+Migration/configuration notes:
+
+- *Internal Git / Forgejo (canonical)*: add a protected-branch rule for `main`
+  (Forgejo branch protection/ruleset): enable protection, disallow
+  force-push/deletion, require pull request/review/status checks where
+  configured, and whitelist only the dedicated `s-agents` trusted-worker/
+  main-push identity for direct pushes (no shared admin or deploy tokens).
+  Keep an explicit operator emergency-admin recovery path. Configure through the
+  forge UI/API with admin credentials materialized from SOPS at runtime, never
+  committed to the repo or logs. Stage by verifying P0 still pushes directly to
+  `main`, non-P0 targeting `main` is rejected and routed to its task branch,
+  and a reviewed PR merges; then enable enforcement.
+- *GitHub*: apply the equivalent branch protection/ruleset for `main`:
+  restrict direct pushes to the trusted maintainer/break-glass identity (or
+  disallow direct pushes entirely if GitHub is only a one-way mirror), require
+  PRs/reviews/status checks, block force-push/deletion, and remove write/deploy
+  keys from other VMs. Keep GitHub Actions/secrets/webhooks disabled on mirrors
+  per the one-way mirror plan; the canonical protection and merge decision live
+  on the internal forge. Run the same P0-allowed/non-P0-rejected/reviewed-PR
+  verification before enforcement.
+- Rollback/recovery: retain the previous protection configuration and operator
+  emergency path. If a service cannot express actor-restricted direct push,
+  deny direct pushes for all normal users/tokens and allow only reviewed PRs
+  (or the dedicated `s-agents` identity). Never place private URLs or
+  credentials in docs, tests, logs or audit records.
+
 ## Control
 
 ```sh
@@ -112,7 +182,8 @@ agentctl resume
 agentctl kill   # SIGTERM active task and pause the queue
 ```
 
-`s-agents` is currently the single P0 worker; manager/HA split comes later.
+`s-agents` is currently the single trusted P0/P1 privileged worker (only P0
+has the trusted-worker direct-main exception); manager/HA split comes later.
 
 ## Internal Git PSK rotation
 
