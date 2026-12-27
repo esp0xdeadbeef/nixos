@@ -1,4 +1,5 @@
-{ inputs
+{ config
+, inputs
 , lib
 , relativeRepo
 , pkgs
@@ -13,6 +14,7 @@ in
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     ./router-bot.nix
     ./agent-chat.nix
+    ./agent-queue.nix
     profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
@@ -146,6 +148,7 @@ in
     gdb
     gh
     gnumake
+    google-chrome
     gron
     htop
     iproute2
@@ -202,7 +205,8 @@ in
     ];
 
     extraSpecialArgs = {
-      inherit inputs;
+      inherit inputs relativeRepo;
+      systemHostName = config.networking.hostName;
     };
 
     users.deadbeef = {

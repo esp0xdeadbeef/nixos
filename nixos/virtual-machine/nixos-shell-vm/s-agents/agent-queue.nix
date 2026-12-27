@@ -1,0 +1,112 @@
+{ lib, pkgs, ... }:
+let
+  queueStateDir = "/persist/agent-queue";
+  agentctl = pkgs.writeShellApplication {
+    name = "agentctl";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    text = ''
+      set -euo pipefail
+      state_dir=/persist/agent-queue
+      case "''${1:-status}" in
+        pause)
+          install -d -m 0755 "$state_dir"
+          touch "$state_dir/PAUSE"
+          echo "agent-queue paused"
+          ;;
+        resume)
+          rm -f "$state_dir/PAUSE"
+          echo "agent-queue resumed"
+          ;;
+        kill)
+          install -d -m 0755 "$state_dir"
+          if [ -r "$state_dir/current.pid" ]; then
+            pid="$(tr -d '[:space:]' < "$state_dir/current.pid")"
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+              kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+              echo "sent SIGTERM to active task process group $pid"
+            fi
+          fi
+          touch "$state_dir/PAUSE"
+          echo "agent-queue paused after interrupt"
+          ;;
+        status)
+          if [ -e "$state_dir/PAUSE" ]; then
+            echo "state: paused"
+          else
+            echo "state: running"
+          fi
+          if [ -r "$state_dir/current.pid" ]; then
+            echo "current_pid: $(cat "$state_dir/current.pid")"
+          else
+            echo "current_pid: none"
+          fi
+          if [ -r "$state_dir/state.json" ]; then
+            jq '{tasks: (.tasks | map_values(.status))}' "$state_dir/state.json"
+          else
+            echo "{}"
+          fi
+          ;;
+        *)
+          echo "usage: agentctl pause|resume|kill|status" >&2
+          exit 2
+          ;;
+      esac
+    '';
+  };
+in
+{
+  environment.systemPackages = [ agentctl ];
+
+  systemd.tmpfiles.rules = [
+    "d ${queueStateDir} 0755 deadbeef users -"
+    "d ${queueStateDir}/jobs 0755 deadbeef users -"
+    "d ${queueStateDir}/sessions 0755 deadbeef users -"
+  ];
+
+  systemd.services.agent-queue = {
+    description = "Long-running P0 pi agent queue worker";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" "sops-nix.service" ];
+    wants = [ "network-online.target" ];
+    unitConfig.RequiresMountsFor = [ "/persist" "/home/deadbeef" ];
+    path = [
+      pkgs.python3
+      pkgs.gh
+      pkgs.git
+      pkgs.coreutils
+    ];
+    environment = {
+      HOME = "/home/deadbeef";
+      PYTHONUNBUFFERED = "1";
+      PI_TELEMETRY = "0";
+      PI_SKIP_VERSION_CHECK = "1";
+      AGENT_QUEUE_STATE_DIR = queueStateDir;
+      AGENT_QUEUE_REPO = "esp0xdeadbeef/nixos";
+      AGENT_QUEUE_PATH = "agent-queue/queue.json";
+      AGENT_QUEUE_BRANCH = "main";
+      AGENT_QUEUE_POLL_SECONDS = "30";
+      AGENT_QUEUE_MODEL = "deepseek-flash";
+      AGENT_QUEUE_TIMEOUT_SECONDS = "3600";
+      AGENT_QUEUE_GH_TOKEN_FILE = "/run/secrets/gh-token";
+      AGENT_QUEUE_DEEPSEEK_KEY_FILE = "/home/deadbeef/.config/sops-nix/secrets/deepseek-api";
+    };
+    serviceConfig = {
+      Type = "simple";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = queueStateDir;
+      Restart = "always";
+      RestartSec = "10";
+      TimeoutStopSec = "30";
+      KillMode = "control-group";
+      Nice = 10;
+    };
+    script = ''
+      export PATH="/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:${lib.makeBinPath [ pkgs.python3 pkgs.gh pkgs.git pkgs.coreutils ]}:/usr/bin:/bin"
+      exec ${pkgs.python3}/bin/python3 ${./agent-queue.py}
+    '';
+  };
+}

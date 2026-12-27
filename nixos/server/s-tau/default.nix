@@ -54,7 +54,7 @@ in
 
   local.k3sGuestImageBuilder = {
     enable = true;
-    guest = "s-k3s-tau";
+    guests = [ "s-k3s-tau" "s-k3s-tau-prod" ];
   };
 
   local.nix.remoteBuilderServer = {

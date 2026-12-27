@@ -1,0 +1,40 @@
+# Agent queue
+
+The long-running `agent-queue` service on `s-agents` polls
+`agent-queue/queue.json` on `main` and runs one task at a time with
+`pi --print --approve`.
+
+## Task format
+
+```json
+{
+  "tasks": [
+    {
+      "id": "2026-12-27-example",
+      "repo": "nixos",
+      "priority": "P0",
+      "task": "Do the thing in this repository.",
+      "acceptance": "Run the relevant check and show the command/output."
+    }
+  ]
+}
+```
+
+- `id` is unique and immutable; completed/failed ids are skipped by the local
+  ledger at `/persist/agent-queue/state.json`.
+- `repo` is a repository name under the `esp0xdeadbeef` owner.
+- Optional: `branch` (default `main`), `push` (default `true`).
+- The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
+  result to the target branch.
+- Do not edit the queue file from a worker task.
+
+## Control
+
+```sh
+agentctl status
+agentctl pause
+agentctl resume
+agentctl kill   # SIGTERM active task and pause the queue
+```
+
+`s-agents` is currently the single P0 worker; manager/HA split comes later.

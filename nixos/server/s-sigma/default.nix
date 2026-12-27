@@ -72,7 +72,7 @@ in
 
   local.k3sGuestImageBuilder = {
     enable = true;
-    guest = "s-k3s-sigma";
+    guests = [ "s-k3s-sigma" "s-k3s-sigma-prod" ];
   };
 
   local.nix.cacheServer = {

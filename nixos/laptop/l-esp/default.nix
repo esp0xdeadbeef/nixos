@@ -68,6 +68,11 @@ in
     class = "laptop";
   };
 
+  # Breakglass: allow the operator keys to log in to root@l-esp directly.
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
+
   # i7-12850HX: 16 cores / 24 threads, also used interactively. Cap the daemon
   # so local and offloaded builds cannot fully throttle the laptop.
   nix.settings = {
@@ -75,7 +80,6 @@ in
     cores = 4;
   };
 
-  sops.secrets."deepseek-api".sopsFile = relativeRepo.sourcePath "secrets/l-esp-default-deadbeef.yaml";
   sops.secrets."xfield-api".sopsFile = relativeRepo.sourcePath "secrets/l-esp-default-deadbeef.yaml";
 
   # l-esp-default.yaml is root-only; the cobalt lighthouse public IP is

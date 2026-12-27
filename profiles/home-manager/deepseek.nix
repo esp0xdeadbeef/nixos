@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, relativeRepo, systemHostName, ... }:
 let
   apiKeyPath = "${config.home.homeDirectory}/.config/sops-nix/secrets/deepseek-api";
   xfieldApiKeyPath = "${config.home.homeDirectory}/.config/sops-nix/secrets/xfield-api";
@@ -46,7 +46,9 @@ let
   '';
 in
 {
-  sops.secrets."deepseek-api" = { };
+  sops.secrets."deepseek-api" = {
+    sopsFile = relativeRepo.sourcePath "secrets/deepseek-${systemHostName}.yaml";
+  };
   sops.secrets."xfield-api" = { };
 
   home.sessionVariables = {

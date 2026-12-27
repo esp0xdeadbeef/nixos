@@ -16,10 +16,6 @@
 }:
 let
   cfg = config.local.k3sGuestImageBuilder;
-  guestRoot = "/persist/vm-persists/${cfg.guest}";
-  checkoutsRoot = "${guestRoot}/srv/autopersist/checkouts";
-  stateRoot = "${guestRoot}/srv/autopersist/state";
-
   envs = [
     "prod"
     "staging"
@@ -37,11 +33,12 @@ let
     text = ''
       set -euo pipefail
 
-      checkouts_root=${lib.escapeShellArg checkoutsRoot}
-      state_root=${lib.escapeShellArg stateRoot}
-
       build_env() {
-        local env="$1"
+        local guest="$1"
+        local env="$2"
+        local guest_root="/persist/vm-persists/$guest"
+        local checkouts_root="$guest_root/srv/autopersist/checkouts"
+        local state_root="$guest_root/srv/autopersist/state"
         local checkout="$checkouts_root/$env"
         local state="$state_root/$env"
         local link="$state/admin-image.tar"
@@ -51,7 +48,7 @@ let
 
         if [[ ! -f "$checkout/flake.nix" ]] \
           || ! git -C "$checkout" rev-parse --verify HEAD >/dev/null 2>&1; then
-          echo "k3s-image-builder: skipping $env: no usable checkout at $checkout"
+          echo "k3s-image-builder: skipping $guest/$env: no usable checkout at $checkout"
           return 0
         fi
 
@@ -65,7 +62,7 @@ let
           return 0
         fi
 
-        echo "k3s-image-builder: building admin-app image for $env at $rev"
+        echo "k3s-image-builder: building admin-app image for $guest/$env at $rev"
         snapshot=$(mktemp -d) || return 1
         if ! git -C "$checkout" archive --format=tar "$rev" \
           | tar -x -C "$snapshot"; then
@@ -80,15 +77,17 @@ let
         rm -rf -- "$snapshot" || return 1
         printf '%s\n' "$rev" > "$record.tmp" || return 1
         mv -f "$record.tmp" "$record" || return 1
-        echo "k3s-image-builder: published $link -> $(readlink -f "$link") for $env"
+        echo "k3s-image-builder: published $link -> $(readlink -f "$link") for $guest/$env"
       }
 
       rc=0
-      for env in ${lib.concatStringsSep " " envs}; do
-        if ! build_env "$env"; then
-          echo "k3s-image-builder: failed to build admin-app image for $env" >&2
-          rc=1
-        fi
+      for guest in ${lib.concatStringsSep " " cfg.guests}; do
+        for env in ${lib.concatStringsSep " " envs}; do
+          if ! build_env "$guest" "$env"; then
+            echo "k3s-image-builder: failed to build admin-app image for $guest/$env" >&2
+            rc=1
+          fi
+        done
       done
       exit "$rc"
     '';
@@ -97,11 +96,12 @@ in
 {
   options.local.k3sGuestImageBuilder = {
     enable = lib.mkEnableOption "host-side admin-app image builds for a k3s guest";
-    guest = lib.mkOption {
-      type = lib.types.str;
-      example = "s-k3s-tau";
+    guests = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "s-k3s-tau" "s-k3s-tau-prod" ];
       description = ''
-        The nixos-shell k3s guest on this host whose shared checkouts are built
+        The nixos-shell k3s guests on this host whose shared checkouts are built
         into this host's Nix store.
       '';
     };
@@ -109,7 +109,7 @@ in
 
   config = lib.mkIf cfg.enable {
     systemd.services.k3s-guest-admin-image-builder = {
-      description = "Build the ${cfg.guest} admin-app images in the host Nix store";
+      description = "Build the k3s guest admin-app images in the host Nix store";
       unitConfig.RequiresMountsFor = [ "/persist" ];
       serviceConfig = {
         Type = "oneshot";

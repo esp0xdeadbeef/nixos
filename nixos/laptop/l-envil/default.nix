@@ -97,7 +97,6 @@ in
   # DeepSeek/xfield account. The file is deadbeef-scoped rather than the default
   # root-only l-envil-default.yaml so home-manager can read them for the user's
   # agent config (see the home-manager deepseek/claude-code profiles).
-  sops.secrets."deepseek-api".sopsFile = relativeRepo.sourcePath "secrets/l-envil-default-deadbeef.yaml";
   sops.secrets."xfield-api".sopsFile = relativeRepo.sourcePath "secrets/l-envil-default-deadbeef.yaml";
 
   # No nix.settings.max-jobs / cores override: the daemon runs at Nix's
