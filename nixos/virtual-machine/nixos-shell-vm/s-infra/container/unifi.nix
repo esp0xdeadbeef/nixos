@@ -18,15 +18,15 @@
   };
 
   #############################################
-  # UniFi Network (legacy container - stopped)
+  # UniFi Network (legacy container - active)
   #############################################
-  # Kept alongside the supported UniFi OS Server container so the old data
-  # directory (/persist/var/lib/unifi) and image remain available for rollback.
-  # Do not auto-start: it binds the legacy ports that the new server owns.
+  # Rolled back to the legacy controller: it is the one that still works with
+  # the existing login and UniFi cloud/app. The newer UniFi OS Server state is
+  # kept alongside under /persist/var/lib/unifi-os-server for later migration.
 
   virtualisation.oci-containers.containers.unifi-legacy = {
     image = "docker.io/jacobalberty/unifi:v10.0.162";
-    autoStart = false;
+    autoStart = true;
     autoRemoveOnStop = false;
 
     # IMPORTANT:
@@ -75,7 +75,7 @@
 
   virtualisation.oci-containers.containers.unifi-os-server = {
     image = "ghcr.io/lemker/unifi-os-server:v2.0.0";
-    autoStart = true;
+    autoStart = false;
     hostname = "unifi-os-server";
 
     environment = {
