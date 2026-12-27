@@ -42,6 +42,28 @@ in
     environment.systemPackages = [ pkgs.nebula ];
     networking.firewall.allowedUDPPorts = [ cfg.listenPort ];
 
+    sops.secrets = {
+      ${caSecret} = {
+        owner = serviceName;
+        group = serviceName;
+        mode = "0440";
+        inherit restartUnits;
+      };
+      ${certSecret} = {
+        owner = serviceName;
+        group = serviceName;
+        mode = "0440";
+        inherit restartUnits;
+      };
+      ${keySecret} = {
+        owner = serviceName;
+        group = serviceName;
+        mode = "0440";
+        inherit restartUnits;
+      };
+      ${endpointSecret}.restartUnits = restartUnits;
+    };
+
     sops.templates.${renderedConfig} = {
       content = builtins.toJSON {
         pki = {
