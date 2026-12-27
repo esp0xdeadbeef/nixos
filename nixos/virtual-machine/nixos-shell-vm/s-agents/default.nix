@@ -62,6 +62,33 @@ in
       mode = "0600";
       path = "/run/secrets/hetzner-token";
     };
+
+    agent-git-endpoint = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/agent-git-endpoint";
+      sopsFile = relativeRepo.sourcePath "secrets/agent-git.yaml";
+      key = "endpoint";
+    };
+
+    agent-git-psk = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/agent-git-psk";
+      sopsFile = relativeRepo.sourcePath "secrets/agent-git.yaml";
+      key = "psk";
+    };
+
+    agent-git-previous-psk = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/agent-git-previous-psk";
+      sopsFile = relativeRepo.sourcePath "secrets/agent-git.yaml";
+      key = "previous_psk";
+    };
   };
 
   #services.getty.autologinUser =  "deadbeef";

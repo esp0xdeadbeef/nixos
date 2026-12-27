@@ -22,6 +22,12 @@ The Wi-Fi flow rotates the two-generation cobalt-wifi secret:
   check    decrypt and validate that both generations derive collision-free SSIDs
   rotate   move SEED to OLD-SEED, generate a new seed and per-plane PSKs for SEED
 
+The agent-git flow rotates the internal Git service PSK with old/new grace:
+  status   show whether endpoint and active/previous PSKs are present
+  check    validate the two-generation PSK structure
+  rotate   move psk to previous_psk, generate a new active psk, re-encrypt
+           and run sops updatekeys (restricted to the s-agents recipients)
+
 Secrets are never written to argv, logs or stdout.  Temporary plaintext files
 are mode 0600 and removed in a finally block.
 """
@@ -49,6 +55,7 @@ KEY_ROOT = REPO / "ssh-keys" / "deadbeef"
 SOPS_CONFIG = REPO / ".sops.yaml"
 WIFI_SECRET = REPO / "secrets" / "s-router-cobalt-wifi.yaml"
 SSIDS_FILE = REPO / "profiles" / "nixos" / "network" / "ssids.txt"
+AGENT_GIT_SECRET = REPO / "secrets" / "agent-git.yaml"
 
 # Must stay in sync with nixos/virtual-machine/nixos-shell-vm/wifi-ssids.nix.
 WIFI_PLANES = [
@@ -1109,6 +1116,150 @@ def cmd_wifi_rotate(args: argparse.Namespace) -> int:
     return 0
 
 
+def agent_git_validate(data: dict) -> tuple[str, str, str]:
+    if not isinstance(data, dict):
+        raise RekeyError("agent-git secret is not a JSON object")
+    endpoint = data.get("endpoint")
+    if not isinstance(endpoint, str):
+        raise RekeyError("agent-git secret has no string 'endpoint'")
+    psk = data.get("psk")
+    if not isinstance(psk, str) or not psk:
+        raise RekeyError("agent-git secret has no non-empty 'psk'")
+    previous = data.get("previous_psk", "")
+    if not isinstance(previous, str):
+        raise RekeyError("agent-git secret 'previous_psk' must be a string")
+    if previous and previous == psk:
+        raise RekeyError("agent-git 'previous_psk' equals 'psk'; generations must differ")
+    return endpoint, psk, previous
+
+
+def rotate_agent_git_data(data: dict) -> dict:
+    _endpoint, psk, previous = agent_git_validate(data)
+    new_psk = pysecrets.token_urlsafe(48)
+    while new_psk == psk or new_psk == previous:
+        new_psk = pysecrets.token_urlsafe(48)
+    rotated = dict(data)
+    rotated["previous_psk"] = psk
+    rotated["psk"] = new_psk
+    agent_git_validate(rotated)
+    return rotated
+
+
+def run_updatekeys(path: Path) -> None:
+    rel = path.relative_to(REPO).as_posix()
+    print(f"running sops updatekeys -y {rel}")
+    result = run(["sops", "updatekeys", "-y", rel])
+
+
+def cmd_agent_git_status(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(AGENT_GIT_SECRET)
+    endpoint, psk, previous = agent_git_validate(data)
+    print(
+        f"agent-git: endpoint={'set' if endpoint else 'unset'} "
+        f"active={'present' if psk else 'missing'} "
+        f"previous={'present' if previous else 'none'}"
+    )
+    return 0
+
+
+def cmd_agent_git_check(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(AGENT_GIT_SECRET)
+    endpoint, _psk, previous = agent_git_validate(data)
+    if endpoint:
+        print("agent-git secret structure ok: endpoint set, 2 generations")
+    else:
+        print(
+            "agent-git secret structure ok: endpoint unset (worker stays fail-closed), "
+            f"{'2' if previous else '1'} generation(s)"
+        )
+    return 0
+
+
+def cmd_agent_git_rotate(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(AGENT_GIT_SECRET)
+    rotated = rotate_agent_git_data(data)
+    if args.dry_run:
+        print(
+            "[dry-run] would rotate agent-git PSK: current psk becomes previous_psk "
+            "(old grace), a new psk becomes active; endpoint unchanged"
+        )
+        return 0
+    sops_encrypt_json_as_yaml(AGENT_GIT_SECRET, rotated)
+    if not args.no_sops_update:
+        run_updatekeys(AGENT_GIT_SECRET)
+    if args.rotate_data_key:
+        result = subprocess.run(
+            ["sops", "rotate", "--in-place", str(AGENT_GIT_SECRET)],
+            cwd=str(REPO),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RekeyError(
+                "PSK was rotated but the SOPS data key rotation failed; "
+                f"re-run: sops rotate --in-place {AGENT_GIT_SECRET.relative_to(REPO)}"
+            )
+    print(
+        "rotated agent-git PSK: previous_psk holds the old value for grace, "
+        "psk is the new active value"
+    )
+    print(
+        "next steps: deploy the new SOPS file to s-agents, keep the old PSK "
+        "accepted on the internal Git service during grace, then retire it "
+        "with another rotation"
+    )
+    return 0
+
+
+def selftest() -> int:
+    try:
+        endpoint = "placeholder"
+        old_psk = pysecrets.token_urlsafe(24)
+        data = {"endpoint": endpoint, "psk": old_psk, "previous_psk": ""}
+        agent_git_validate(data)
+        first = rotate_agent_git_data(data)
+        assert first["endpoint"] == endpoint
+        assert first["psk"] != old_psk
+        assert first["previous_psk"] == old_psk
+        second = rotate_agent_git_data(first)
+        assert second["previous_psk"] == first["psk"]
+        assert second["psk"] != first["psk"]
+        try:
+            agent_git_validate(
+                {"endpoint": endpoint, "psk": old_psk, "previous_psk": old_psk}
+            )
+        except RekeyError:
+            pass
+        else:
+            raise AssertionError("duplicate PSK generations were accepted")
+
+        lines = SOPS_CONFIG.read_text().splitlines()
+        rule: list[str] = []
+        in_rule = False
+        for line in lines:
+            if "path_regex:" in line:
+                if in_rule:
+                    break
+                in_rule = "agent-git" in line
+            if in_rule:
+                rule.append(line)
+        anchors = re.findall(r"-\s+\*([A-Za-z0-9._-]+)", "\n".join(rule))
+        assert anchors, "missing restricted agent-git sops rule"
+        assert all(anchor.startswith("s-agents-") for anchor in anchors), (
+            "agent-git sops recipients are not restricted to s-agents"
+        )
+        print(
+            "rekey self-test passed: agent-git old/new grace, endpoint preserved, "
+            "s-agents-only recipients"
+        )
+        return 0
+    except Exception as exc:
+        print(f"rekey self-test FAILED: {exc}", file=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="scripts/rekey",
@@ -1175,10 +1326,41 @@ def build_parser() -> argparse.ArgumentParser:
     rotate.add_argument("--dry-run", action="store_true")
     rotate.set_defaults(func=cmd_wifi_rotate)
 
+    agent_git = sub.add_parser("agent-git", help="internal Git PSK operations")
+    agent_git_sub = agent_git.add_subparsers(dest="agent_git_command", required=True)
+
+    agent_git_status = agent_git_sub.add_parser(
+        "status", help="show endpoint/PSK generation presence"
+    )
+    agent_git_status.set_defaults(func=cmd_agent_git_status)
+
+    agent_git_check = agent_git_sub.add_parser(
+        "check", help="validate agent-git secret structure"
+    )
+    agent_git_check.set_defaults(func=cmd_agent_git_check)
+
+    agent_git_rotate = agent_git_sub.add_parser(
+        "rotate", help="rotate the PSK with old/new grace and sops updatekeys"
+    )
+    agent_git_rotate.add_argument(
+        "--rotate-data-key",
+        action="store_true",
+        help="also run sops rotate to replace the SOPS data key",
+    )
+    agent_git_rotate.add_argument(
+        "--no-sops-update",
+        action="store_true",
+        help="skip sops updatekeys (not recommended)",
+    )
+    agent_git_rotate.add_argument("--dry-run", action="store_true")
+    agent_git_rotate.set_defaults(func=cmd_agent_git_rotate)
+
     return parser
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--selftest"]:
+        return selftest()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

@@ -17,7 +17,7 @@ rejected by `scripts/check-ssh-keys.sh` (run in the pre-commit hook).
 ## SSH rollover
 
 Each host owns its private key; only the `.pub` is committed. The stable role
-path (for example `~/.ssh/id_ed25519`) always points at the active key, either
+path (e.g. `~/.ssh/id_ed25519`) always points at the active key, either
 as a regular file that promote migrates into `~/.ssh/keys/<role>/<id>`, or as a
 symlink to it. Versioned private keys and their `.pub` live under
 `~/.ssh/keys/<role>/<id>`.
@@ -61,12 +61,12 @@ Safety rules enforced by the script:
   `prod-network/testing/secrets/{runtime.yaml,vlan*.json.age,devices/*.sops.yaml}`
   files (the `s-router-neon-new` / `s-router-cobalt-new` boot secrets). If the
   rotated identity backs an age anchor that is also used by rules outside
-  those paths (for example the protected `prod-network/prod/` or
+  those paths (e.g. the protected `prod-network/prod/` or
   `prod-network/current/secrets/` rules), the script prints a warning; update
   those files explicitly with the required permission before relying on
   revocation.
 
-Identities without `sshTarget`/`keyPath` metadata (for example `s-agents` or
+Identities without `sshTarget`/`keyPath` metadata (e.g. `s-agents` or
 `l-esp-alt`) need `--ssh-target` and `--key-path` on `stage`/`verify`/`promote`.
 
 `s-agents` is also the SSH identity of the `s-agents` user and its GitHub
@@ -132,3 +132,33 @@ Rollover without a LAN cable:
 
 Keep old values out of commit messages and logs, and rotate the SOPS data key
 when a PSK is believed exposed.
+
+## Internal Git service PSK
+
+`secrets/agent-git.yaml` holds the P0 agent worker's internal Git endpoint and
+PSK with an old/new grace generation:
+
+```yaml
+endpoint: ...          # service URL; populated from SOPS, never hardcoded
+psk: ...               # active PSK/token
+previous_psk: ...      # previous generation during grace (may be empty)
+```
+
+The file's `.sops.yaml` rule is restricted to the `s-agents` age recipients.
+Operators set `endpoint` with `sops edit secrets/agent-git.yaml`; the worker
+stays fail-closed until it is populated and reachable.
+
+```bash
+scripts/rekey agent-git status
+scripts/rekey agent-git check
+scripts/rekey agent-git rotate --dry-run
+scripts/rekey agent-git rotate
+scripts/rekey agent-git rotate --rotate-data-key
+```
+
+`rotate` moves the active `psk` to `previous_psk` (old/new grace), generates a
+new active `psk`, re-encrypts the secret, and runs `sops updatekeys -y
+secrets/agent-git.yaml`. The worker tries the active PSK and falls back to
+`previous_psk` on authentication failure during the grace period. Rotate again
+to drop the older generation once the service and clients have moved over.
+Keep old values out of commit messages and logs.

@@ -1551,6 +1551,14 @@ creation_rules:
           - *s-agents-u-73f990a8
           - *s-agents-r
           - *s-agents-r-596a8803
+  - path_regex: '^secrets/agent-git\.ya?ml$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *s-agents-u
+          - *s-agents-u-73f990a8
+          - *s-agents-r
+          - *s-agents-r-596a8803
   - path_regex: '^(secrets/)*s-router-(test|nixos).*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:

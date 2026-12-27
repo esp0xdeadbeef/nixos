@@ -67,14 +67,13 @@ in
   ];
 
   systemd.services.agent-queue = {
-    description = "Long-running P0 pi agent queue worker";
+    description = "Long-running P0 pi agent queue worker (internal Git backend)";
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" "sops-nix.service" ];
     wants = [ "network-online.target" ];
     unitConfig.RequiresMountsFor = [ "/persist" "/home/deadbeef" ];
     path = [
       pkgs.python3
-      pkgs.gh
       pkgs.git
       pkgs.coreutils
     ];
@@ -90,7 +89,10 @@ in
       AGENT_QUEUE_POLL_SECONDS = "30";
       AGENT_QUEUE_MODEL = "deepseek-flash";
       AGENT_QUEUE_TIMEOUT_SECONDS = "3600";
-      AGENT_QUEUE_GH_TOKEN_FILE = "/run/secrets/gh-token";
+      AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS = "10";
+      AGENT_QUEUE_GIT_URL_FILE = "/run/secrets/agent-git-endpoint";
+      AGENT_QUEUE_GIT_PSK_FILE = "/run/secrets/agent-git-psk";
+      AGENT_QUEUE_GIT_PREVIOUS_PSK_FILE = "/run/secrets/agent-git-previous-psk";
       AGENT_QUEUE_DEEPSEEK_KEY_FILE = "/home/deadbeef/.config/sops-nix/secrets/deepseek-api";
       PI_SECRET_AUDIT_FILE = "/persist/agent-queue/secret-audit.jsonl";
       PI_SECRET_ALERT_CMD = "secret-alert-mail";
@@ -107,7 +109,7 @@ in
       Nice = 10;
     };
     script = ''
-      export PATH="/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:${lib.makeBinPath [ pkgs.python3 pkgs.gh pkgs.git pkgs.coreutils ]}:/usr/bin:/bin"
+      export PATH="/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:${lib.makeBinPath [ pkgs.python3 pkgs.git pkgs.coreutils ]}:/usr/bin:/bin"
       exec ${pkgs.python3}/bin/python3 ${./agent-queue.py}
     '';
   };
