@@ -7,5 +7,5 @@ let
 in
 {
   users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-sigma" "s-sigma-root" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-sigma" "s-sigma-root" "s-agents" ];
 }

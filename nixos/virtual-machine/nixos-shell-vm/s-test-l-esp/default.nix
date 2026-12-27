@@ -28,7 +28,7 @@ in
 
   services.openssh.enable = true;
   users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-agents" ];
 
   users.users.deadbeef = {
     isNormalUser = true;

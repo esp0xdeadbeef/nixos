@@ -5,7 +5,7 @@ let
 in
 {
   users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" "s-agents" ];
 
   sops.age.sshKeyPaths = [
     "/persist/root/.ssh/id_ed25519"
@@ -29,7 +29,7 @@ in
   };
 
   users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" "s-agents" ];
 
   programs.ssh.knownHosts.github-ed25519 = {
     hostNames = [ "github.com" ];

@@ -195,7 +195,7 @@ in
 
   users.users.deadbeef = {
     openssh.authorizedKeys.keys =
-      sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-alt" "l-esp-root" ];
+      sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-alt" "l-esp-root" "s-agents" ];
 
     extraGroups = [
       "wheel"

@@ -120,7 +120,7 @@ in
       hashedPasswordFile = config.sops.secrets.deadbeef-passwd.path;
       extraGroups = [ "wheel" ];
 
-      openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "l-envil-llm-jail";
+      openssh.authorizedKeys.keys = sshKeys.trustedKeysForAll [ "l-envil-llm-jail" "s-agents" ];
 
       shell = pkgs.zsh;
     };
