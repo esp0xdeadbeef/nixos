@@ -225,10 +225,18 @@ def run_task(task: dict, state: dict) -> None:
                 "--",
                 msg,
             ]
+            task_env = env()
+            task_env.update(
+                {
+                    "AGENT_QUEUE_TASK_ID": task_id,
+                    "AGENT_QUEUE_TASK_PRIORITY": str(task.get("priority") or "P0"),
+                    "AGENT_QUEUE_TASK_REPO": task_repo,
+                }
+            )
             proc = subprocess.Popen(
                 cmd,
                 cwd=str(repo_dir),
-                env=env(),
+                env=task_env,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,

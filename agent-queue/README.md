@@ -41,3 +41,13 @@ agentctl kill   # SIGTERM active task and pause the queue
 ```
 
 `s-agents` is currently the single P0 worker; manager/HA split comes later.
+
+## Watchers and audit
+
+- `repo-watch.timer` clones/fetches every `esp0xdeadbeef` repo into
+  `/persist/home/deadbeef/github`; state is in
+  `/persist/agent-queue/repo-sync-state.json`.
+- The Pi `secret-guard` extension blocks direct plaintext display of SOPS/age
+  keys or decrypted secrets, warns/audits piped or redirected reads, writes
+  `/persist/agent-queue/secret-audit.jsonl`, and emails the operator via
+  `secret-alert-mail` on P0 tasks. See `docs/agent-watchers.md`.

@@ -15,6 +15,8 @@ in
     ./router-bot.nix
     ./agent-chat.nix
     ./agent-queue.nix
+    ./repo-watch.nix
+    ./secret-alert.nix
     profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek

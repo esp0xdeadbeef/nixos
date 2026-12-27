@@ -92,6 +92,8 @@ in
       AGENT_QUEUE_TIMEOUT_SECONDS = "3600";
       AGENT_QUEUE_GH_TOKEN_FILE = "/run/secrets/gh-token";
       AGENT_QUEUE_DEEPSEEK_KEY_FILE = "/home/deadbeef/.config/sops-nix/secrets/deepseek-api";
+      PI_SECRET_AUDIT_FILE = "/persist/agent-queue/secret-audit.jsonl";
+      PI_SECRET_ALERT_CMD = "secret-alert-mail";
     };
     serviceConfig = {
       Type = "simple";
