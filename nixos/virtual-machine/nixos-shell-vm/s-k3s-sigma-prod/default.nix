@@ -71,8 +71,6 @@ in
     listenPort = 4244;
   };
 
-  services.k3s.nodeLabel = [ "ingress-node=true" ];
-
   local.k3s = {
     enable = true;
     role = "server";

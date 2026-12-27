@@ -112,7 +112,13 @@ let
             automountServiceAccountToken = true;
             hostNetwork = true;
             dnsPolicy = "ClusterFirstWithHostNet";
-            nodeSelector.ingress-node = "true";
+            nodeSelector = {
+              ingress-node = "true";
+              # Edge Traefik belongs only to the public edge node (s-delta);
+              # fake-prod servers may carry the ingress label but must run the
+              # regular :80/:443 Traefik DaemonSet without port conflicts.
+              "kubernetes.io/hostname" = "s-delta";
+            };
             tolerations = [
               { key = "ingress"; operator = "Exists"; effect = "NoSchedule"; }
             ];
