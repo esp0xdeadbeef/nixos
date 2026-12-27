@@ -32,6 +32,39 @@ preservation, non-git safety):
 python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
 ```
 
+## P0 queue-cleanup verifier
+
+- Service/timer: `p0-cleanup-verifier.service` + `p0-cleanup-verifier.timer`
+  (boot + every 6 h).
+- Script: `nixos/virtual-machine/nixos-shell-vm/s-agents/cleanup-verifier.py`
+  (installed as `s-agents-p0-cleanup-verifier`).
+- Target checkout: `/persist/home/deadbeef/github/nixos` (updated by
+  `repo-watch`).
+- Checks: source review of the worker cleanup/queue/RPC contract, the worker's
+  hermetic self-test, independent temporary-repo behavior probes for done,
+  blocked, and failed queue/trigger tasks (single consumption, queue entry and
+  watched trigger deletion, no terminal marking, no relaunch), and the live
+  queue/state/watched-goal paths for stale consumed tasks.
+- Audit: `/persist/agent-queue/p0-cleanup-verifier.jsonl` (JSONL; pass/fail
+  records with sanitized evidence and alert delivery status).
+- Failure alert: if the implementation is missing/broken, review/tests fail,
+  or a stale consumed task remains active, writes the audit record and invokes
+  `secret-alert-mail` once with a redacted operator alert. Pass writes a pass
+  record and sends no email. The verifier never edits `agent-queue/queue.json`.
+- Hermetic self-test (temporary local repos and mock SMTP only):
+
+```sh
+python3 nixos/virtual-machine/nixos-shell-vm/s-agents/cleanup-verifier.py --selftest
+```
+
+Manual one-shot run (matches the timer service):
+
+```sh
+systemctl start p0-cleanup-verifier.service
+systemctl list-timers p0-cleanup-verifier.timer
+jq . /persist/agent-queue/p0-cleanup-verifier.jsonl
+```
+
 ## Secret-access guard (Pi tool hook)
 
 - Extension: `profiles/nixos/llm-clients/pi-extensions/secret-guard.ts`,

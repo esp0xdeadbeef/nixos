@@ -19,6 +19,7 @@ in
     ./router-bot.nix
     ./agent-chat.nix
     ./agent-queue.nix
+    ./cleanup-verifier.nix
     ./repo-watch.nix
     ./secret-alert.nix
     profiles.nixos.nix.binary-cache

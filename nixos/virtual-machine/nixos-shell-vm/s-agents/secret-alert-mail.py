@@ -143,7 +143,7 @@ def resolve_config(
         or ("ssl" if scheme == "smtps" or port == 465 else "starttls")
     )
     if security not in {"ssl", "starttls", "plain"}:
-        raise RuntimeError(f"invalid SECRET_ALERT_SMTP_SECURITY: {security}")
+        raise RuntimeError(f"unsupported SECRET_ALERT_SMTP_SECURITY: {security}")
     if not host:
         raise RuntimeError("mail account/mailbox env has no SMTP host")
 
@@ -185,31 +185,39 @@ def build_message(
     priority: str,
     repo: str,
     cwd: str,
+    subject: str = "",
+    body: str = "",
 ) -> email.message.EmailMessage:
     msg = email.message.EmailMessage()
     msg["From"] = cfg.from_addr
     msg["To"] = cfg.to_addr
-    msg["Subject"] = f"[s-agents][{priority or 'P0'} secret {kind}] {tool} read of secret material"
-    msg.set_content(
-        "\n".join(
-            [
-                "A P0 task on s-agents accessed secret material.",
-                "",
-                f"time: {now()}",
-                f"kind: {kind}",
-                f"decision: {'blocked' if kind == 'error' else 'allowed-with-warning'}",
-                f"task_id: {task_id or 'unknown'}",
-                f"priority: {priority or 'unknown'}",
-                f"repo: {repo or 'unknown'}",
-                f"tool: {tool}",
-                f"target: {target}",
-                f"reason: {reason}",
-                f"cwd: {cwd or 'unknown'}",
-                "",
-                "Good-faith agent guard, not a security boundary. See /persist/agent-queue/secret-audit.jsonl.",
-            ]
+    if subject:
+        msg["Subject"] = subject
+    else:
+        msg["Subject"] = f"[s-agents][{priority or 'P0'} secret {kind}] {tool} read of secret material"
+    if body:
+        msg.set_content(body)
+    else:
+        msg.set_content(
+            "\n".join(
+                [
+                    "A P0 task on s-agents accessed secret material.",
+                    "",
+                    f"time: {now()}",
+                    f"kind: {kind}",
+                    f"decision: {'blocked' if kind == 'error' else 'allowed-with-warning'}",
+                    f"task_id: {task_id or 'unknown'}",
+                    f"priority: {priority or 'unknown'}",
+                    f"repo: {repo or 'unknown'}",
+                    f"tool: {tool}",
+                    f"target: {target}",
+                    f"reason: {reason}",
+                    f"cwd: {cwd or 'unknown'}",
+                    "",
+                    "Good-faith agent guard, not a security boundary. See /persist/agent-queue/secret-audit.jsonl.",
+                ]
+            )
         )
-    )
     return msg
 
 
@@ -253,6 +261,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--session-id", default="")
     parser.add_argument("--audit-file", default=DEFAULT_AUDIT_FILE)
     parser.add_argument("--to", default="")
+    parser.add_argument("--subject", default="")
+    parser.add_argument("--body", default="")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
 
@@ -281,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
             priority=args.priority,
             repo=args.repo,
             cwd=args.cwd,
+            subject=args.subject,
+            body=args.body,
         )
         send_message(cfg, msg)
         append_audit(
@@ -374,20 +386,20 @@ def selftest() -> int:
             "MAIL_ACCOUNT_LOCALPART=alert\nMAIL_ACCOUNT_SERVER=false\nMAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n",
             encoding="utf-8",
         )
-        mailbox_env.write_text("MAILBOX_DOMAIN=example.invalid\n", encoding="utf-8")
+        mailbox_env.write_text("MAILBOX_DOMAIN=selftest.localhost\n", encoding="utf-8")
         environment = {
             "SECRET_ALERT_ACCOUNT_ENV": str(account_env),
             "SECRET_ALERT_MAILBOX_ENV": str(mailbox_env),
             "SECRET_ALERT_SMTP_HOST": "127.0.0.1",
             "SECRET_ALERT_SMTP_PORT": str(port),
             "SECRET_ALERT_SMTP_SECURITY": "plain",
-            "SECRET_ALERT_TO": "operator@example.invalid",
+            "SECRET_ALERT_TO": "operator@selftest.localhost",
         }
         account = parse_env_file(account_env)
         mailbox = parse_env_file(mailbox_env)
         cfg = resolve_config(account, mailbox, environment)
         assert cfg.host == "127.0.0.1" and cfg.port == port and cfg.security == "plain"
-        assert cfg.from_addr == "alert@example.invalid" and cfg.to_addr == "operator@example.invalid"
+        assert cfg.from_addr == "alert@selftest.localhost" and cfg.to_addr == "operator@selftest.localhost"
         msg = build_message(
             cfg,
             kind="error",
@@ -403,7 +415,7 @@ def selftest() -> int:
         thread.join(timeout=5)
         assert received, "mock SMTP server received no message"
         assert "Subject: [s-agents][P0 secret error]" in received[0]["data"], received[0]["data"]
-        assert "To: operator@example.invalid" in received[0]["data"]
+        assert "To: operator@selftest.localhost" in received[0]["data"]
         assert "p0-selftest" in received[0]["data"]
         stop.set()
         print("secret-alert-mail self-test passed: env parse, SMTP send, message headers/body")

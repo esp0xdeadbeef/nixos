@@ -127,6 +127,13 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py --check-end
 - `repo-watch.timer` clones/fetches every `esp0xdeadbeef` repo into
   `/persist/home/deadbeef/github`; state is in
   `/persist/agent-queue/repo-sync-state.json`.
+- `p0-cleanup-verifier.timer` periodically reviews `agent-queue.py`, runs its
+  hermetic self-test, and drives the real worker cleanup paths against
+  temporary local repos for done/blocked/failed outcomes plus the live queue,
+  state ledger, and watched goal directory. It writes pass/fail records to
+  `/persist/agent-queue/p0-cleanup-verifier.jsonl`; failures send exactly one
+  redacted operator alert via `secret-alert-mail`. The live queue file is
+  read-only to the verifier. See `docs/agent-watchers.md`.
 - The Pi `secret-guard` extension blocks direct plaintext display of SOPS/age
   keys or decrypted secrets, warns/audits piped or redirected reads, writes
   `/persist/agent-queue/secret-audit.jsonl`, and emails the operator via
