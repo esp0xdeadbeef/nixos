@@ -382,6 +382,12 @@ def build_goal_document(task: dict) -> str:
         "- P0 issues and fixes must be pushed directly to `main`: commit and push every "
         "coherent change to main immediately (push-first), never leave work local or on a "
         "side branch, and validate/fix forward after pushing.\n"
+        "- Never run `nixos-rebuild` (`switch` or `boot`) inside the `s-agents` nixos-shell "
+        "VM. Update the box with the hypervisor's `vm-update <vm> <repo>` from a current "
+        "repo checkout (on `s-sigma`, or `s-tau` as bare-metal fallback), after pausing/"
+        "draining the queue and completing the boot/decryption/fallback gate. s-agents "
+        "may invoke `vm-update` itself only after the hypervisor's declarative s-agents "
+        "SSH access is deployed.\n"
     )
 
 

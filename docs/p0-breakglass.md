@@ -102,11 +102,16 @@ until then all paths, hostnames, SOPS files and service names keep the
 2. Inspect/control the worker: `agentctl status`, `agentctl pause`,
    `agentctl resume`, `agentctl kill`; inspect
    `/persist/agent-queue/state.json` and the latest job/session files.
-3. Update/deploy the VM: on the hypervisor `s-sigma` (deadbeef has
-   passwordless sudo) run
+3. Update/deploy the VM: first update the hypervisor checkout to the intended
+   main revision and pause/drain the queue. On the hypervisor `s-sigma`
+   (deadbeef has passwordless sudo) run
    `sudo vm-update s-agents /home/deadbeef/github/nixos` (or the equivalent
-   manager command) and `sudo vm-status s-agents`. Do not use
-   `nixos-rebuild` inside the nixos-shell VM.
+   manager command) and `sudo vm-status s-agents`; if `s-sigma` is unavailable,
+   use the `s-tau` bare-metal fallback after verifying its repo/closure. Never
+   run `nixos-rebuild switch`/`boot` inside `s-agents` or any nixos-shell VM.
+   `s-agents` may invoke `vm-update` itself only after the hypervisor's
+   declarative s-agents SSH grant is deployed and the boot/decryption/fallback
+   gate below has passed.
 4. If the VM will not boot or the worker is wedged: use the hypervisor's
    `vm-status`/`vm-rollout`/`vm-attach` controls to fall back to the previous
    image or inspect the guest, then repair from the repo; keep `/persist`

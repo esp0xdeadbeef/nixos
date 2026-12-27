@@ -89,6 +89,12 @@ runs `agentctl resume`.
   the work could harm the operator or their privacy, secrets, data, machines,
   or services, and chooses the least harmful, reversible path. This is short
   reasoning only, not a gate, checklist, or full PvA.
+- Never run `nixos-rebuild switch` or `nixos-rebuild boot` inside `s-agents` (or
+  any nixos-shell VM). Update the box with the hypervisor's `vm-update <vm>
+  <repo>` from a current repo checkout on `s-sigma`, or `s-tau` as bare-metal
+  fallback, after pausing/draining the queue and passing the boot/decryption/
+  fallback gate. s-agents may call `vm-update` itself only after the
+  hypervisor's declarative s-agents SSH grant is deployed.
 - Do not edit the queue file from a worker task.
 
 ## Control
