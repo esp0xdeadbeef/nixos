@@ -541,8 +541,11 @@ let
             choices=["auto", "xorg", "sway"],
             default="auto",
         )
+        parser.add_argument("--watch", action="store_true")
         parser.add_argument("--dry-run", action="store_true")
         args = parser.parse_args()
+        if args.watch:
+            args.command = "watch"
 
         if args.command == "selectors":
             print_selectors()
