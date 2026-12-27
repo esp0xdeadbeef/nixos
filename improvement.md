@@ -1325,6 +1325,40 @@ plaintext secrets, keys or client data.
   mirrored only if the provider seeing ciphertext and metadata is accepted;
   plaintext credentials never are.
 
+### Self-hosted CI runners
+
+Self-hosted runners are part of the target, not an optional follow-up. GitHub
+Actions stay disabled on every mirrored repository; CI, checks, releases and
+builds run on runners owned and managed by this infrastructure.
+
+- Run runner software (Forgejo Runner, Woodpecker or an equivalent self-hosted
+  runner) on owned infra, for example an `s-ci` VM/container on `s-sigma` or
+  `s-tau`, separate from the public edge and production customer data. Access
+  to the forge/cache is over the private overlay; no inbound public runner
+  listener and no dependency on GitHub-hosted runners.
+- Pin the runner closure and configuration declaratively (NixOS/profile +
+  SOPS registration credentials). Prefer ephemeral/per-job isolated workers
+  (container or small VM) so untrusted repository code cannot persist state
+  between jobs or reach the host. Nix builds use the fleet binary cache/remote
+  builder; cache credentials are job-scoped and short-lived where possible.
+- Separate runner classes by trust: for example `pr`/`test` runners for
+  untrusted pull-request and `nix flake check`/test jobs, `build` runners for
+  artifacts/images, and a separately protected `deploy` runner/label that only
+  protected branches or an operator-approved release can invoke. PR/test jobs
+  receive no production secrets, SSH keys, deploy keys, SOPS private keys or
+  production network routes. Deployment credentials stay on the restricted
+  deploy runner/operator path and are released only after branch/review checks.
+- Keep runner registration tokens, cache keys and deploy credentials in SOPS
+  scoped to the runner/deploy role; never expose them to mirrored GitHub
+  repositories, GitHub Actions, or arbitrary pull requests. Logs/artifacts
+  must not contain secrets or client payloads and must be retained per policy.
+- Mirror repositories may receive reported commit-status/check results through
+  a minimal status token, but canonical CI and merge/deploy decisions use the
+  self-hosted forge; failure to report to GitHub never blocks canonical work.
+- Runner configuration, registration and backup/restore are documented and
+  tested (a clean runner can be registered, run checks/builds, and be replaced
+  without production credentials).
+
 ### Required inventory before migration
 
 1. All Git remotes on laptops, hosts, guests, agents and tenant/tenant-flake
@@ -1358,11 +1392,13 @@ plaintext secrets, keys or client data.
    builder/prebuild copy paths, `www` checkout, runtime sync, tenant/appliance
    flake mirrors and any admin-app source fetch. Remove GitHub credentials from
    prod and agents except the mirror-push credential on the mirror host.
-6. Move CI to a self-hosted runner/hook (Forgejo Actions/Woodpecker or local
-   Nix checks) without production secrets. Prove a clean clone, `nix flake
-   check`, build and deployment from the self-hosted forge with GitHub blocked
-   at the firewall/hosts file. Rotate/revoke old GitHub deploy keys and tokens
-   after verification.
+6. Deploy/register the self-hosted runner classes (`pr`/`test`, `build`, and
+   separate protected `deploy` path) without production secrets on untrusted
+   jobs; move all GitHub Actions workflows to self-hosted CI or local Nix
+   checks and disable GitHub Actions on mirrors. Prove a clean clone,
+   `nix flake check`, build and deployment from the self-hosted forge/runners
+   with GitHub blocked at the firewall/hosts file. Rotate/revoke old GitHub
+   deploy keys and tokens after verification.
 7. Mirror third-party flake inputs and container images as well where needed:
    `flake.lock`/nixpkgs/disko/sops-nix and other GitHub-hosted inputs remain a
    GitHub availability/censorship dependency otherwise. `narHash` protects
@@ -1386,8 +1422,14 @@ plaintext secrets, keys or client data.
       restore access are operator-only.
 - [ ] Secrets/private content follow the chosen mirror policy; no plaintext
       credentials or client data are mirrored.
-- [ ] CI runs self-hosted and no production secret or deployment trigger lives
-      in GitHub.
+- [ ] CI runs on self-hosted runners; GitHub Actions is disabled on mirrors;
+      PR/test runners have no production secrets, SSH/deploy keys, SOPS private
+      keys or production network routes, and deployment jobs require protected
+      branch/operator approval.
+- [ ] Runner configuration is declarative, registration/credentials are
+      SOPS-scoped, workers are isolated/ephemeral where practical, and a clean
+      runner can be rebuilt/registered and run checks/builds without GitHub.
+- [ ] No production secret or deployment trigger lives in GitHub.
 - [ ] Third-party flake/container/image dependencies have an explicit owned
       mirror or accepted-exception list.
 
@@ -1400,8 +1442,12 @@ plaintext secrets, keys or client data.
 - Forge choice (Forgejo/Gitea/other), SSO/user list and emergency admin owner.
 - GitHub-side access for creating/retiring mirrors, and confirmation that old
   deploy keys/tokens/Actions may be revoked.
-- CI expectations and runner location; backup target/retention/key custody;
-  migration window; third-party input/image mirroring scope.
+- CI expectations, runner software/host location and isolation model
+  (ephemeral container/VM?), runner classes/labels, which jobs may hold
+  deploy credentials, and whether GitHub receives read-only commit-status
+  reports.
+- Backup target/retention/key custody; migration window; third-party
+  input/image mirroring scope.
 
 ## Profile Boundary Notes From 2026-06-29 Audit
 
