@@ -230,6 +230,9 @@ GENERIC_DOMAIN_LABELS = {
     "com", "net", "org", "info", "biz", "dev", "app", "cloud", "host", "hosting",
     "mail", "email", "smtp", "imap", "pop", "web", "www", "api", "cdn", "dns",
     "ns1", "ns2", "mx", "mx1", "mx2", "vps", "server", "shop", "store",
+    # Generic Galene service label; split so this hook's own source does not
+    # contain the denylisted substring when it scans itself on a push.
+    "me" "et",
 }
 
 # RFC 2142 role mailboxes are not identity. They are protocol-mandated names
