@@ -1289,6 +1289,120 @@ pair worse. Keep the hypervisor bundle scoped to that host, keep operator keys
 separate from host keys, and do not give hypervisor bootstrap secrets to
 unrelated guests such as `s-agents`.
 
+## Own Git forge with one-way GitHub mirrors (proposal, 2026-12-27)
+
+### Goal and trust model
+
+Own source hosting is the canonical source of truth; GitHub is an untrusted,
+one-way mirror. GitHub must not be in the production deployment, update or
+secret path, and no GitHub account, deploy key or CI secret may authorize a
+production change. Treat private GitHub repositories as readable by the
+provider: do not rely on GitHub privacy for confidentiality, and never mirror
+plaintext secrets, keys or client data.
+
+### Target architecture
+
+- Run a small self-hosted forge (Forgejo preferred; Gitea is an alternative and
+  is a separate decision) on owned infrastructure, for example a dedicated
+  `s-git` VM/container on `s-sigma` or `s-tau`, not on the public Hetzner edge
+  and not sharing customer data. Access is private over Nebula/SSH/HTTPS;
+  optionally expose an authenticated HTTPS proxy later if external clones are
+  needed. Keep a local emergency admin account; SSO through the existing
+  identity provider is optional.
+- The forge owns repositories, branches, tags, release pins, PR/review state,
+  hooks and CI results. Back up the forge database, bare repositories, LFS
+  objects, SSH host keys and configuration encrypted and pull-based to the
+  NAS/backup host; test a full restore on a clean host.
+- A separate mirror-push job/host pushes approved repositories one way from
+  the self-hosted forge to GitHub. It holds only a dedicated mirror key/token
+  in SOPS, has no production secrets, and never syncs GitHub back to the
+  canonical forge. GitHub repositories stay read-only except for the mirror
+  identity; branch protection/default branch are configured there, GitHub
+  Actions and repository secrets/webhooks are disabled, and human write access
+  is removed.
+- Mirror policy per repository: decide whether GitHub receives the full repo
+  or only a public-safe/scrubbed history. Encrypted SOPS material may be
+  mirrored only if the provider seeing ciphertext and metadata is accepted;
+  plaintext credentials never are.
+
+### Required inventory before migration
+
+1. All Git remotes on laptops, hosts, guests, agents and tenant/tenant-flake
+   mirrors; `AGENTS.md`/docs clone instructions.
+2. Every GitHub-hosted flake input/ref: host auto-upgrade flake refs, prebuild
+   and remote-builder configuration, service/runtime clone URLs, `www`
+   checkout source, tenant mirror refs, and `flake.lock` inputs that resolve to
+   GitHub.
+3. Tokens and deploy keys currently used for source fetch/push: host
+   `gh-token`, service-repo deploy keys, runtime-sync deploy keys, git askpass/netrc
+   entries and any GitHub Actions repository secrets.
+4. CI/automation: GitHub Actions workflows (at least the `www` tests) and any
+   webhooks/releases/container images/LFS objects that need migration.
+5. Repository owners/maintainers and role/SSO requirements.
+
+### Migration steps
+
+1. Deploy the self-hosted forge and backup/restore test on owned infra; pin its
+   package revision and expose it only over the private overlay initially.
+2. Import every repository with all refs, branches, tags and LFS objects using
+   a bare mirror/clone; push mirror to the self-hosted forge; compare all
+   refs/commit SHAs between source and destination and block cutover on any
+   difference.
+3. Configure default branches (`main`, `staging`, `prod` where applicable),
+   branch protection, signed-tag/commit policy and review rules on the forge.
+4. Create the one-way mirror from the forge to GitHub with a dedicated bot
+   credential; disable GitHub Actions, repository secrets, deploy-key write
+   access for humans and inbound webhooks; keep the old GitHub repos as
+   temporary read-only mirrors until acceptance.
+5. Replace all production fetch/deploy paths with self-hosted private-overlay endpoints and read-only per-host deploy keys: host auto-upgrade,
+   builder/prebuild copy paths, `www` checkout, runtime sync, tenant/appliance
+   flake mirrors and any admin-app source fetch. Remove GitHub credentials from
+   prod and agents except the mirror-push credential on the mirror host.
+6. Move CI to a self-hosted runner/hook (Forgejo Actions/Woodpecker or local
+   Nix checks) without production secrets. Prove a clean clone, `nix flake
+   check`, build and deployment from the self-hosted forge with GitHub blocked
+   at the firewall/hosts file. Rotate/revoke old GitHub deploy keys and tokens
+   after verification.
+7. Mirror third-party flake inputs and container images as well where needed:
+   `flake.lock`/nixpkgs/disko/sops-nix and other GitHub-hosted inputs remain a
+   GitHub availability/censorship dependency otherwise. `narHash` protects
+   content integrity but not availability or metadata; plan own mirrors or a
+   verified internal mirror/cache and document exceptions.
+8. After a soak period, remove obsolete GitHub deploy keys/tokens and keep
+   GitHub as a read-only or manually refreshed mirror with mirror-failure
+   alerting. Keep the self-hosted forge backup and restore procedure as the
+   recovery source of record.
+
+### Acceptance criteria
+
+- [ ] Canonical repositories and all production deploy/build paths work with
+      GitHub unreachable; no deploy key or token outside the mirror host grants
+      GitHub write access or production access.
+- [ ] Every migrated repo has matching refs/commit SHAs and LFS objects;
+      branch protection and default branches are set on the forge.
+- [ ] GitHub mirror is one-way, read-only for humans, Actions/secrets/webhooks
+      disabled, and mirror failures raise an alert without blocking deployments.
+- [ ] Forge backup/restore test succeeds on a clean host; encryption keys and
+      restore access are operator-only.
+- [ ] Secrets/private content follow the chosen mirror policy; no plaintext
+      credentials or client data are mirrored.
+- [ ] CI runs self-hosted and no production secret or deployment trigger lives
+      in GitHub.
+- [ ] Third-party flake/container/image dependencies have an explicit owned
+      mirror or accepted-exception list.
+
+### Open decisions / inputs needed
+
+- Repository list and per-repo mirror policy (full/scrubbed, public/private,
+  SOPS ciphertext allowed or not).
+- Host/VM location for the forge (`s-git` on `s-sigma`/`s-tau` or another owned
+  host), URL/ports, and whether authenticated public HTTPS is required.
+- Forge choice (Forgejo/Gitea/other), SSO/user list and emergency admin owner.
+- GitHub-side access for creating/retiring mirrors, and confirmation that old
+  deploy keys/tokens/Actions may be revoked.
+- CI expectations and runner location; backup target/retention/key custody;
+  migration window; third-party input/image mirroring scope.
+
 ## Profile Boundary Notes From 2026-06-29 Audit
 
 These were noticed while moving GUI applications out of NixOS package sets and
