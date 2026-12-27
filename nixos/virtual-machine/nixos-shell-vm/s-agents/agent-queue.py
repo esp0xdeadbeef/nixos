@@ -2,8 +2,10 @@
 """Long-running P0 agent queue worker on s-agents.
 
 Polls agent-queue/queue.json from the operator-owned internal Git service,
-claims one task at a time, runs `pi --print` in a fresh clone of the target
-repository, and records results in /persist/agent-queue/state.json.
+writes an immutable goal file outside the repo, runs `pi --mode rpc` in a fresh
+clone of the target repository, sends `/goal @<goal-file>` over RPC stdin, and
+enforces a verified push before recording the task done in
+/persist/agent-queue/state.json.
 
 Endpoint URL and PSK/token are read only from runtime secret files materialized
 from SOPS. There is deliberately no public-GitHub fallback: if the internal
@@ -18,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
+import queue as pyqueue
 import re
 import secrets as pysecrets
 import shutil
@@ -28,6 +32,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,7 +47,16 @@ QUEUE_PATH = os.environ.get("AGENT_QUEUE_PATH", "agent-queue/queue.json")
 BRANCH = os.environ.get("AGENT_QUEUE_BRANCH", "main")
 POLL_SECONDS = int(os.environ.get("AGENT_QUEUE_POLL_SECONDS", "30"))
 MODEL = os.environ.get("AGENT_QUEUE_MODEL", "deepseek-flash")
-TIMEOUT_SECONDS = int(os.environ.get("AGENT_QUEUE_TIMEOUT_SECONDS", "3600"))
+# The goal extension allows up to 24 h per goal. Give the RPC process a small
+# grace beyond that cap instead of killing a live goal loop after one hour.
+GOAL_LOOP_MAX_SECONDS = 24 * 60 * 60
+GOAL_TIMEOUT_GRACE_SECONDS = 600
+TIMEOUT_SECONDS = float(
+    os.environ.get(
+        "AGENT_QUEUE_TIMEOUT_SECONDS",
+        str(GOAL_LOOP_MAX_SECONDS + GOAL_TIMEOUT_GRACE_SECONDS),
+    )
+)
 ENDPOINT_TIMEOUT_SECONDS = float(
     os.environ.get("AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS", "10")
 )
@@ -71,7 +85,10 @@ PAUSE_FILE = STATE_DIR / "PAUSE"
 STATE_FILE = STATE_DIR / "state.json"
 CURRENT_PID_FILE = STATE_DIR / "current.pid"
 LOCK_FILE = STATE_DIR / ".lock"
+GOALS_DIR = Path(os.environ.get("AGENT_QUEUE_GOALS_DIR", str(STATE_DIR / "goals")))
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+MIN_GOAL_COMPACT_CHARS = 20
+GOAL_PROMPT_ID = "goal-prompt-1"
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 QUERY_RE = re.compile(r"\?[^\s'\"<>]+")
@@ -88,6 +105,18 @@ esac
 
 class InternalGitError(RuntimeError):
     """Internal Git service is unavailable or misconfigured (fail closed)."""
+
+
+class GoalRejected(ValueError):
+    """Task goal text is empty or too trivial to execute."""
+
+
+class GoalRPCError(RuntimeError):
+    """The RPC goal run failed or did not produce a verified escape."""
+
+
+class GoalTimeoutError(RuntimeError):
+    """The RPC goal run exceeded the worker timeout."""
 
 
 @dataclass
@@ -307,30 +336,655 @@ def task_is_valid(task: dict) -> bool:
     )
 
 
-def task_prompt(task: dict) -> str:
-    acceptance = str(task.get("acceptance") or "").strip()
+def validate_goal_task(task: dict) -> tuple[str, str]:
+    if not task_is_valid(task):
+        raise GoalRejected("invalid task metadata (id, repo, and task are required)")
+    task_text = task.get("task")
+    acceptance = task.get("acceptance")
+    if not isinstance(task_text, str) or not isinstance(acceptance, str):
+        raise GoalRejected("task and acceptance must both be non-empty strings")
+    compact_task = "".join(task_text.split())
+    compact_acceptance = "".join(acceptance.split())
+    if len(compact_task) < 8:
+        raise GoalRejected("trivial or empty task text")
+    if len(compact_acceptance) < 8:
+        raise GoalRejected("trivial or empty acceptance text")
+    if len(compact_task) + len(compact_acceptance) < MIN_GOAL_COMPACT_CHARS:
+        raise GoalRejected("trivial or empty goal")
+    return task_text, acceptance
+
+
+def build_goal_document(task: dict) -> str:
+    task_text, acceptance = validate_goal_task(task)
     branch = str(task.get("branch") or BRANCH)
-    return f"""You are the P0 autonomous worker on s-agents.
+    return (
+        "# Immutable P0 goal\n\n"
+        f"task_id: {task['id']}\n"
+        f"repository: {task['repo']}\n"
+        f"base_branch: {branch}\n\n"
+        f"## Task (immutable)\n{task_text}\n\n"
+        f"## Acceptance (immutable)\n{acceptance}\n"
+    )
 
-Task ID: {task['id']}
-Target repository: {task['repo']}
-Base branch: {branch}
-Priority: {task.get('priority', 'P0')}
 
-Task:
-{task['task'].strip()}
+def write_goal_file(job_dir: Path, task: dict) -> tuple[Path, str, str]:
+    """Write the immutable goal outside the repo and return path/content/hash."""
+    content = build_goal_document(task)
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    job_dir.mkdir(parents=True, exist_ok=True)
+    goal_path = job_dir / "goal.md"
+    tmp = job_dir / ".goal.md.tmp"
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(goal_path)
+    return goal_path, content, digest
 
-Acceptance:
-{acceptance or 'Run the relevant checks and report the concrete commands/output. Commit and push successful changes to the target branch.'}
 
-Execution rules:
-- Work in this repository checkout; you have full tool access for the task.
-- Do not modify the queue file itself.
-- Before editing files or pushing, briefly consider how the work could harm the operator or their privacy, secrets, data, machines, or services, and choose the least harmful, reversible path.
-- P0 is async and push-first: commit and push each coherent change to the internal Git service/target branch as soon as it exists; do NOT wait for full validation before pushing. Run validation afterwards; if validation fails, fix and push again. Never leave work only local.
-- Push early and often; validation is asynchronous and follows the push, not the other way around.
-- If the task cannot be completed, do not claim success; leave the repository in a clean, explainable state and report the blocker and exact evidence.
-"""
+def task_timeout_seconds(task: dict) -> float:
+    raw = task.get("timeout_seconds")
+    if raw is None:
+        return float(TIMEOUT_SECONDS)
+    if isinstance(raw, bool):
+        raise GoalRejected("timeout_seconds must be a positive number")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise GoalRejected("timeout_seconds must be a positive number") from None
+    if value <= 0:
+        raise GoalRejected("timeout_seconds must be a positive number")
+    return value
+
+
+def parse_goal_escape(text: str) -> dict | None:
+    stop = re.compile(r"\bGOAL[ \t]+(DONE|BLOCKED)\b", re.IGNORECASE)
+    last = None
+    for match in stop.finditer(text or ""):
+        last = match
+    if last is None:
+        return None
+    spec = re.search(r"(?:^|\n)\s*spec\s*:\s*([0-9a-fA-F]{64})\b", text)
+    solution = re.search(r"(?:^|\n)\s*solution\s*:\s*([0-9a-fA-F]{7,40})\b", text)
+    return {
+        "kind": "done" if last.group(1).upper() == "DONE" else "blocked",
+        "spec": spec.group(1).lower() if spec else None,
+        "solution": solution.group(1).lower() if solution else None,
+    }
+
+
+def message_text(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                value = block.get("text")
+                if isinstance(value, str):
+                    parts.append(value)
+        return "\n".join(parts)
+    return ""
+
+
+@dataclass
+class GoalRunResult:
+    kind: str
+    spec_hash: str
+    solution: str
+    notification: str
+    last_assistant_text: str
+    events_path: Path
+
+
+def terminate_process(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return
+    try:
+        proc.wait(timeout=5)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            return
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_goal_rpc(
+    goal_file: Path,
+    expected_spec: str,
+    task: dict,
+    repo_dir: Path,
+    job_dir: Path,
+    session_dir: Path,
+    timeout: float,
+    task_env: dict[str, str] | None = None,
+) -> GoalRunResult:
+    """Run pi --mode rpc, dispatch /goal @<goal-file>, and wait for settle."""
+    cmd = [
+        PI,
+        "--mode",
+        "rpc",
+        "--approve",
+        "--provider",
+        "deepseek",
+        "--model",
+        MODEL,
+        "--session-dir",
+        str(session_dir),
+    ]
+    events_path = job_dir / "rpc-events.jsonl"
+    stderr_path = job_dir / "pi-stderr.log"
+    task_id = str(task["id"])
+    task_repo = str(task["repo"])
+    task_env = dict(task_env or env())
+    task_env.update(
+        {
+            "AGENT_QUEUE_TASK_ID": task_id,
+            "AGENT_QUEUE_TASK_PRIORITY": str(task.get("priority") or "P0"),
+            "AGENT_QUEUE_TASK_REPO": task_repo,
+        }
+    )
+    events_file = events_path.open("w", encoding="utf-8")
+    stderr_file = stderr_path.open("w", encoding="utf-8")
+    proc: subprocess.Popen | None = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(repo_dir),
+            env=task_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            start_new_session=True,
+            bufsize=0,
+        )
+        line_queue: pyqueue.Queue[bytes | None] = pyqueue.Queue()
+
+        def reader() -> None:
+            assert proc is not None and proc.stdout is not None
+            try:
+                for raw_line in iter(proc.stdout.readline, b""):
+                    line_queue.put(raw_line)
+            finally:
+                line_queue.put(None)
+
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+        prompt = f"/goal @{goal_file}"
+        command = {"id": GOAL_PROMPT_ID, "type": "prompt", "message": prompt}
+        assert proc.stdin is not None
+        proc.stdin.write(json.dumps(command).encode("utf-8") + b"\n")
+        proc.stdin.flush()
+
+        deadline = time.monotonic() + float(timeout)
+        prompt_response = None
+        verified_notification = ""
+        last_assistant_text = ""
+        settled = False
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GoalTimeoutError(f"goal timed out after {timeout:g}s")
+            try:
+                item = line_queue.get(timeout=min(remaining, 0.2))
+            except pyqueue.Empty:
+                if proc.poll() is not None and line_queue.empty():
+                    break
+                continue
+            if item is None:
+                break
+            raw = item.decode("utf-8", "replace").rstrip("\r\n")
+            if not raw:
+                continue
+            events_file.write(raw + "\n")
+            events_file.flush()
+            try:
+                record = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            rtype = record.get("type")
+            if rtype == "response" and (
+                record.get("id") == GOAL_PROMPT_ID or record.get("command") == "prompt"
+            ):
+                prompt_response = record
+                if not record.get("success", False):
+                    raise GoalRPCError(
+                        "RPC prompt rejected: "
+                        + sanitize_reason(str(record.get("error") or "unknown error"))
+                    )
+            elif rtype == "agent_start":
+                pass
+            elif rtype == "agent_settled":
+                settled = True
+                break
+            elif rtype == "message_end":
+                msg = record.get("message")
+                if isinstance(msg, dict) and msg.get("role") == "assistant":
+                    text = message_text(msg)
+                    if text.strip():
+                        last_assistant_text = text
+            elif rtype == "extension_ui_request":
+                method = record.get("method")
+                if method == "notify":
+                    text = str(record.get("message") or "")
+                    if (
+                        "GOAL DONE proof verified" in text
+                        or "GOAL BLOCKED accepted" in text
+                    ):
+                        verified_notification = text
+                elif method in ("select", "confirm", "input", "editor"):
+                    response = {
+                        "type": "extension_ui_response",
+                        "id": record.get("id"),
+                    }
+                    if method == "confirm":
+                        response["confirmed"] = False
+                    else:
+                        response["cancelled"] = True
+                    try:
+                        assert proc.stdin is not None
+                        proc.stdin.write(
+                            json.dumps(response).encode("utf-8") + b"\n"
+                        )
+                        proc.stdin.flush()
+                    except (BrokenPipeError, OSError):
+                        pass
+
+        if not settled:
+            terminate_process(proc)
+            raise GoalRPCError(
+                f"pi RPC exited before goal settled (status {proc.returncode})"
+            )
+        if prompt_response is None:
+            raise GoalRPCError("no RPC prompt response received")
+        if not verified_notification:
+            raise GoalRPCError(
+                "goal extension did not report a verified GOAL DONE/BLOCKED proof"
+            )
+        proof = parse_goal_escape(last_assistant_text)
+        if proof is None:
+            raise GoalRPCError("goal settled without a GOAL DONE/BLOCKED proof")
+        if proof["spec"] != expected_spec:
+            raise GoalRPCError("goal spec hash mismatch")
+        kind = "done" if "GOAL DONE" in verified_notification else "blocked"
+        if proof["kind"] != kind:
+            raise GoalRPCError("verified goal state does not match assistant proof")
+        if not proof["solution"]:
+            raise GoalRPCError("goal proof has no solution commit")
+        match = re.search(
+            r"(?:solution commit|blocker record)\s+([0-9a-f]{7,40})\b",
+            verified_notification,
+            re.IGNORECASE,
+        )
+        if match:
+            notified = match.group(1).lower()
+            if not (
+                proof["solution"].startswith(notified)
+                or notified.startswith(proof["solution"])
+            ):
+                raise GoalRPCError("verified solution commit does not match proof")
+        return GoalRunResult(
+            kind=kind,
+            spec_hash=expected_spec,
+            solution=proof["solution"],
+            notification=verified_notification,
+            last_assistant_text=last_assistant_text,
+            events_path=events_path,
+        )
+    except GoalTimeoutError:
+        if proc is not None:
+            terminate_process(proc)
+        raise
+    finally:
+        if proc is not None:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    terminate_process(proc)
+            try:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+            except OSError:
+                pass
+        events_file.close()
+        stderr_file.close()
+
+
+def remove_queue_task_from_file(path: Path, task_id: str) -> bool:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        tasks = data.get("tasks")
+        if not isinstance(tasks, list):
+            raise RuntimeError("queue file tasks must be a list")
+    elif isinstance(data, list):
+        tasks = data
+        data = None
+    else:
+        raise RuntimeError("queue file must be an object or list")
+    kept = [
+        task
+        for task in tasks
+        if not (isinstance(task, dict) and task.get("id") == task_id)
+    ]
+    if len(kept) == len(tasks):
+        return False
+    if data is None:
+        out = kept
+    else:
+        data["tasks"] = kept
+        out = data
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return True
+
+
+def ensure_working_tree_clean(
+    repo_dir: Path,
+    cfg: GitConfig,
+    askpass: Path,
+    psk_file: Path,
+) -> None:
+    p = run_git(
+        ["status", "--porcelain"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"git status failed: {git_failure_detail(p, cfg) or 'unknown error'}"
+        )
+    if p.stdout.strip():
+        raise RuntimeError("working tree is not clean after goal run")
+
+
+def rev_parse(
+    repo_dir: Path,
+    revision: str,
+    cfg: GitConfig,
+    askpass: Path,
+    psk_file: Path,
+) -> str:
+    p = run_git(
+        ["rev-parse", "--verify", revision],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"git rev-parse {revision} failed: {git_failure_detail(p, cfg) or 'unknown error'}"
+        )
+    return p.stdout.strip()
+
+
+def push_branch(
+    repo_dir: Path,
+    branch: str,
+    cfg: GitConfig,
+    askpass: Path,
+) -> None:
+    last: subprocess.CompletedProcess | None = None
+    for psk_file in psk_attempts(cfg):
+        p = run_git(
+            ["push", "origin", f"HEAD:refs/heads/{branch}"],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=psk_file,
+        )
+        if p.returncode == 0:
+            return
+        last = p
+    detail = git_failure_detail(last, cfg) if last is not None else "no attempt"
+    raise RuntimeError(f"mandatory git push failed: {detail or 'unknown error'}")
+
+
+def verify_remote_branch_contains(
+    repo_dir: Path,
+    branch: str,
+    commit: str,
+    cfg: GitConfig,
+    askpass: Path,
+) -> None:
+    psk_file = cfg.psk_file
+    p = run_git(
+        [
+            "fetch",
+            "--quiet",
+            "origin",
+            f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+        ],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"remote branch verification fetch failed: {git_failure_detail(p, cfg) or 'unknown error'}"
+        )
+    remote_tip = rev_parse(
+        repo_dir,
+        f"refs/remotes/origin/{branch}",
+        cfg,
+        askpass,
+        psk_file,
+    )
+    p = run_git(
+        ["merge-base", "--is-ancestor", commit, remote_tip],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"remote branch {branch} does not contain solution commit {commit}"
+        )
+
+
+def resolve_new_solution_commit(
+    repo_dir: Path,
+    solution: str,
+    base_head: str,
+    cfg: GitConfig,
+    askpass: Path,
+) -> str:
+    psk_file = cfg.psk_file
+    p = run_git(
+        ["rev-parse", "--verify", f"{solution}^{{commit}}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0:
+        raise GoalRPCError(f"solution commit {solution} is not in the goal repository")
+    full = p.stdout.strip()
+    if full == base_head:
+        raise GoalRPCError("solution commit is the pre-run base commit, not new work")
+    p = run_git(
+        ["merge-base", "--is-ancestor", full, base_head],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode == 0:
+        raise GoalRPCError("solution commit predates this run")
+    p = run_git(
+        ["merge-base", "--is-ancestor", full, "HEAD"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0:
+        raise GoalRPCError("solution commit is not reachable from the current branch")
+    p = run_git(
+        ["show", "--name-only", "--format=", full],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=psk_file,
+    )
+    if p.returncode != 0 or not p.stdout.strip():
+        raise GoalRPCError("solution commit changes no files")
+    return full
+
+
+def consume_queue_entry(
+    task_id: str,
+    queue_repo_dir: Path,
+    branch: str,
+    cfg: GitConfig,
+    askpass: Path,
+    *,
+    required: bool,
+) -> str | None:
+    queue_path = queue_repo_dir / QUEUE_PATH
+    if not queue_path.is_file():
+        if required:
+            raise RuntimeError(f"queue file {QUEUE_PATH} missing from target repo")
+        return None
+    if not remove_queue_task_from_file(queue_path, task_id):
+        if required:
+            raise RuntimeError(f"queue task {task_id} was already consumed")
+        return None
+    p = run_git(
+        ["add", "--", QUEUE_PATH],
+        cwd=queue_repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"git add queue failed: {git_failure_detail(p, cfg) or 'unknown error'}"
+        )
+    p = run_git(
+        ["commit", "-m", f"chore(agent-queue): consume {task_id}"],
+        cwd=queue_repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"git commit queue consumption failed: {git_failure_detail(p, cfg) or 'unknown error'}"
+        )
+    push_branch(queue_repo_dir, branch, cfg, askpass)
+    commit = rev_parse(queue_repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    verify_remote_branch_contains(queue_repo_dir, branch, commit, cfg, askpass)
+    return commit
+
+
+def claim_trigger_file(
+    goals_dir: Path | None = None,
+) -> tuple[dict, Path, Path, Path] | None:
+    goals_dir = goals_dir or GOALS_DIR
+    if not goals_dir.is_dir():
+        return None
+    for entry in sorted(goals_dir.iterdir()):
+        if entry.name.startswith(".") or not entry.is_file():
+            continue
+        try:
+            raw = entry.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        task: dict | None = None
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and isinstance(obj.get("task"), dict) and "id" not in obj:
+                candidate = obj["task"]
+            elif isinstance(obj, dict):
+                candidate = obj
+            else:
+                candidate = None
+            if isinstance(candidate, dict) and task_is_valid(candidate):
+                task = candidate
+        except (json.JSONDecodeError, OSError):
+            task = None
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        if task is None:
+            rejected = STATE_DIR / "jobs" / f"rejected-trigger-{stamp}"
+            rejected.mkdir(parents=True, exist_ok=True)
+            archive = rejected / entry.name
+            try:
+                os.replace(entry, archive)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                try:
+                    entry.unlink()
+                except FileNotFoundError:
+                    pass
+                archive.write_text(raw, encoding="utf-8")
+            (rejected / "rejection.log").write_text(
+                f"[{now()}] rejected invalid trigger {entry.name}\n",
+                encoding="utf-8",
+            )
+            continue
+        task_id = str(task["id"])
+        job_dir = STATE_DIR / "jobs" / f"{task_id}-{int(time.time())}"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        archive = job_dir / f"trigger-{entry.name}"
+        try:
+            os.replace(entry, archive)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            try:
+                entry.unlink()
+            except FileNotFoundError:
+                continue
+            archive.write_text(raw, encoding="utf-8")
+        if entry.exists():
+            entry.unlink(missing_ok=True)
+        return task, job_dir, entry, archive
+    return None
+
+
+def cleanup_consumed_trigger(
+    goals_dir: Path,
+    source_path: Path | None,
+    archive_path: Path | None,
+) -> None:
+    if source_path is None:
+        return
+    try:
+        if source_path.exists() and (
+            archive_path is None or archive_path.exists()
+        ):
+            source_path.unlink()
+    except FileNotFoundError:
+        return
 
 
 def write_askpass(directory: Path) -> Path:
@@ -414,72 +1068,6 @@ def ensure_clean_repo(
     raise InternalGitError(f"internal git clone failed: {detail or 'unknown error'}")
 
 
-def commit_and_push(
-    dest: Path,
-    task_id: str,
-    branch: str,
-    push: bool,
-    cfg: GitConfig,
-    askpass: Path,
-) -> str | None:
-    p = run_git(
-        ["status", "--porcelain"],
-        cwd=dest,
-        cfg=cfg,
-        askpass=askpass,
-        psk_file=cfg.psk_file,
-    )
-    if p.returncode != 0:
-        raise RuntimeError(
-            f"git status failed: {git_failure_detail(p, cfg) or 'unknown error'}"
-        )
-    if p.stdout.strip():
-        run_git(
-            ["add", "-A"],
-            cwd=dest,
-            cfg=cfg,
-            askpass=askpass,
-            psk_file=cfg.psk_file,
-        )
-        p = run_git(
-            ["commit", "-m", f"agent-queue: {task_id}"],
-            cwd=dest,
-            cfg=cfg,
-            askpass=askpass,
-            psk_file=cfg.psk_file,
-        )
-        if p.returncode != 0:
-            raise RuntimeError(
-                f"git commit failed: {git_failure_detail(p, cfg) or 'unknown error'}"
-            )
-    if push:
-        last: subprocess.CompletedProcess | None = None
-        for psk_file in psk_attempts(cfg):
-            p = run_git(
-                ["push", "origin", f"HEAD:{branch}"],
-                cwd=dest,
-                cfg=cfg,
-                askpass=askpass,
-                psk_file=psk_file,
-            )
-            if p.returncode == 0:
-                break
-            last = p
-        else:
-            detail = git_failure_detail(last, cfg) if last is not None else "no attempt"
-            raise InternalGitError(
-                f"internal git push failed: {detail or 'unknown error'}"
-            )
-    p = run_git(
-        ["rev-parse", "HEAD"],
-        cwd=dest,
-        cfg=cfg,
-        askpass=askpass,
-        psk_file=cfg.psk_file,
-    )
-    return p.stdout.strip() if p.returncode == 0 else None
-
-
 def load_state() -> dict:
     if STATE_FILE.is_file():
         try:
@@ -523,13 +1111,22 @@ def poll_queue(state: dict) -> list[dict] | None:
         return None
 
 
-def run_task(task: dict, state: dict) -> None:
+def run_task(
+    task: dict,
+    state: dict,
+    *,
+    job_dir: Path | None = None,
+    from_queue: bool = True,
+    trigger_source: Path | None = None,
+    trigger_archive: Path | None = None,
+    goals_dir: Path | None = None,
+) -> None:
     task_id = task["id"]
     task_repo = task["repo"]
     branch = str(task.get("branch") or BRANCH)
-    push = bool(task.get("push", True))
     started = now()
-    job_dir = STATE_DIR / "jobs" / f"{task_id}-{int(time.time())}"
+    if job_dir is None:
+        job_dir = STATE_DIR / "jobs" / f"{task_id}-{int(time.time())}"
     job_dir.mkdir(parents=True, exist_ok=True)
     log_path = job_dir / "worker.log"
     repo_dir = job_dir / "repo"
@@ -550,63 +1147,96 @@ def run_task(task: dict, state: dict) -> None:
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
             ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
-            msg = task_prompt(task)
-            cmd = [
-                PI,
-                "--print",
-                "--approve",
-                "--provider",
-                "deepseek",
-                "--model",
-                MODEL,
-                "--session-dir",
-                str(session_dir),
-                "--",
-                msg,
-            ]
+            queue_repo_name = REPO.partition("/")[2] or task_repo
+            queue_repo_dir = repo_dir
+            if task_repo != queue_repo_name:
+                queue_repo_dir = job_dir / "queue-repo"
+                ensure_clean_repo(queue_repo_name, queue_repo_dir, branch, cfg, askpass)
+            consume_queue_entry(
+                task_id,
+                queue_repo_dir,
+                branch,
+                cfg,
+                askpass,
+                required=from_queue,
+            )
+            log.write(f"[{now()}] consumed task {task_id}\n")
+            log.flush()
+
+            goal_path, _goal_text, spec_hash = write_goal_file(job_dir, task)
+            timeout = task_timeout_seconds(task)
+            log.write(
+                f"[{now()}] goal file {goal_path} spec={spec_hash} timeout={timeout:g}s\n"
+            )
+            log.flush()
+
+            base_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
             task_env = env()
             task_env.update(git_env(cfg, askpass, cfg.psk_file))
-            task_env.update(
-                {
-                    "AGENT_QUEUE_TASK_ID": task_id,
-                    "AGENT_QUEUE_TASK_PRIORITY": str(task.get("priority") or "P0"),
-                    "AGENT_QUEUE_TASK_REPO": task_repo,
-                }
+            result = run_goal_rpc(
+                goal_path,
+                spec_hash,
+                task,
+                repo_dir,
+                job_dir,
+                session_dir,
+                timeout,
+                task_env=task_env,
             )
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(repo_dir),
-                env=task_env,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                text=True,
+            solution = resolve_new_solution_commit(
+                repo_dir,
+                result.solution,
+                base_head,
+                cfg,
+                askpass,
             )
-            CURRENT_PID_FILE.write_text(f"{proc.pid}\n")
-            try:
-                rc = proc.wait(timeout=TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGTERM)
-                try:
-                    rc = proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    rc = proc.wait()
-                log.write(f"[{now()}] task timed out after {TIMEOUT_SECONDS}s\n")
-            finally:
-                CURRENT_PID_FILE.unlink(missing_ok=True)
-            if rc != 0:
-                raise RuntimeError(f"pi exited with status {rc}")
-            commit = commit_and_push(repo_dir, task_id, branch, push, cfg, askpass)
+            if bool(task.get("push", True)) is False:
+                raise RuntimeError("mandatory git push missing: task disabled push")
+            ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+            push_branch(repo_dir, branch, cfg, askpass)
+            ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+            verify_remote_branch_contains(repo_dir, branch, solution, cfg, askpass)
+            if result.kind == "blocked":
+                state["tasks"][task_id].update(
+                    {
+                        "status": "failed",
+                        "finished_at": now(),
+                        "exit_code": 0,
+                        "commit": solution,
+                        "spec_hash": result.spec_hash,
+                        "goal_file": str(goal_path),
+                        "blocked": True,
+                        "error": "goal extension accepted GOAL BLOCKED",
+                    }
+                )
+                log.write(
+                    f"[{now()}] task blocked commit={solution} spec={result.spec_hash}\n"
+                )
+            else:
+                state["tasks"][task_id].update(
+                    {
+                        "status": "done",
+                        "finished_at": now(),
+                        "exit_code": 0,
+                        "commit": solution,
+                        "spec_hash": result.spec_hash,
+                        "goal_file": str(goal_path),
+                        "rpc_verified": True,
+                    }
+                )
+                log.write(
+                    f"[{now()}] task done commit={solution} spec={result.spec_hash}\n"
+                )
+        except GoalRejected as exc:
+            reason = sanitize_reason(str(exc))
             state["tasks"][task_id].update(
                 {
-                    "status": "done",
+                    "status": "failed",
                     "finished_at": now(),
-                    "exit_code": rc,
-                    "commit": commit,
+                    "error": f"goal rejected: {reason}",
                 }
             )
-            log.write(f"[{now()}] task done commit={commit}\n")
+            log.write(f"[{now()}] goal rejected: {reason}\n")
         except InternalGitError as exc:
             reason = sanitize_reason(str(exc))
             state["tasks"].pop(task_id, None)
@@ -623,6 +1253,12 @@ def run_task(task: dict, state: dict) -> None:
             )
             log.write(f"[{now()}] task failed: {reason}\n")
         finally:
+            if trigger_source is not None:
+                cleanup_consumed_trigger(
+                    goals_dir or GOALS_DIR,
+                    trigger_source,
+                    trigger_archive,
+                )
             save_state(state)
 
 
@@ -632,7 +1268,7 @@ def selftest() -> int:
 
     global STATE_DIR, PAUSE_FILE, STATE_FILE, CURRENT_PID_FILE, LOCK_FILE
     global REPO, QUEUE_PATH, BRANCH, GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
-    global ENDPOINT_TIMEOUT_SECONDS
+    global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS
 
     saved = {
         "STATE_DIR": STATE_DIR,
@@ -647,12 +1283,17 @@ def selftest() -> int:
         "GIT_PSK_FILE": GIT_PSK_FILE,
         "GIT_PREVIOUS_PSK_FILE": GIT_PREVIOUS_PSK_FILE,
         "ENDPOINT_TIMEOUT_SECONDS": ENDPOINT_TIMEOUT_SECONDS,
+        "GOALS_DIR": GOALS_DIR,
+        "PI": PI,
+        "TIMEOUT_SECONDS": TIMEOUT_SECONDS,
     }
     git_env_keys = [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
         "GIT_COMMITTER_NAME",
         "GIT_COMMITTER_EMAIL",
+        "FAKE_PI_MODE",
+        "FAKE_PI_RECORD",
     ]
     saved_git_env = {key: os.environ.get(key) for key in git_env_keys}
     work = Path(tempfile.mkdtemp(prefix="agent-queue-selftest-"))
@@ -737,7 +1378,15 @@ def selftest() -> int:
         clone_remote = (clone / ".git" / "config").read_text(encoding="utf-8")
         assert remotes.as_uri() not in clone_remote, "endpoint URL leaked into git remote"
         (clone / "changed.txt").write_text("changed\n", encoding="utf-8")
-        commit_and_push(clone, "selftest-task", "main", True, cfg, askpass)
+        subprocess.run(["git", "-C", str(clone), "add", "-A"], env=bare_env, check=True)
+        subprocess.run(
+            ["git", "-C", str(clone), "commit", "-q", "-m", "agent-queue: selftest-task"],
+            env=bare_env,
+            check=True,
+        )
+        selftest_commit = rev_parse(clone, "HEAD", cfg, askpass, cfg.psk_file)
+        push_branch(clone, "main", cfg, askpass)
+        verify_remote_branch_contains(clone, "main", selftest_commit, cfg, askpass)
         subject = subprocess.run(
             ["git", "--git-dir", str(bare), "log", "-1", "--pretty=%s"],
             env=bare_env,
@@ -815,9 +1464,468 @@ def selftest() -> int:
             "PSK leaked into pause/state"
         )
 
+        # ------------------------------------------------------------------
+        # Hermetic goal/RPC/push/cleanup tests with a fake pi RPC process.
+        # ------------------------------------------------------------------
+        fake_pi = work / "fake-pi.py"
+        fake_pi.write_text(
+            """#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+record_path = os.environ.get("FAKE_PI_RECORD")
+mode = os.environ.get("FAKE_PI_MODE", "success")
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\\n")
+    sys.stdout.flush()
+
+
+line = sys.stdin.readline()
+cmd = json.loads(line)
+message = cmd.get("message", "")
+if record_path:
+    with open(record_path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "argv": sys.argv,
+            "cwd": os.getcwd(),
+            "message": message,
+            "mode": mode,
+        }) + "\\n")
+
+if not message.startswith("/goal @"):
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": False, "error": "expected /goal @<file>"})
+    sys.exit(2)
+goal_path = Path(message[len("/goal @"):])
+if not goal_path.is_file():
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": False, "error": "goal file missing"})
+    sys.exit(2)
+
+if mode == "timeout":
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": True, "data": {"disposition": "started"}})
+    emit({"type": "agent_start"})
+    time.sleep(60)
+    sys.exit(0)
+
+if mode in ("success", "blocked"):
+    Path("solution.txt" if mode == "success" else "blocker.txt").write_text(
+        "work\\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "-A"], check=True)
+    subject = "solution: implement goal" if mode == "success" else "BLOCKED: upstream is down"
+    subprocess.run(["git", "commit", "-q", "-m", subject, "-m",
+                    "tried: probe\\noutput: refused\\ncannot: no route"], check=True)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    spec = hashlib.sha256(goal_path.read_bytes()).hexdigest()
+    emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
+          "success": True, "data": {"disposition": "started"}})
+    emit({"type": "agent_start"})
+    if mode == "success":
+        text = f"Implemented and verified.\\nspec: {spec}\\nsolution: {commit}\\nGOAL DONE"
+        notice = ("Auto-continue stopped: GOAL DONE proof verified "
+                  f"(spec hash + solution commit {commit} in {os.getcwd()}).")
+    else:
+        text = f"Blocked with a probe.\\nspec: {spec}\\nsolution: {commit}\\nGOAL BLOCKED"
+        notice = ("Auto-continue stopped: GOAL BLOCKED accepted "
+                  f"(blocker record {commit} in {os.getcwd()}).")
+    emit({"type": "message_end", "message": {
+        "role": "assistant",
+        "content": [{"type": "text", "text": text}],
+    }})
+    emit({"type": "extension_ui_request", "id": "notify-1", "method": "notify",
+          "message": notice, "notifyType": "info"})
+    emit({"type": "agent_settled", "aborted": False})
+    sys.stdin.read()
+    sys.exit(0)
+""",
+            encoding="utf-8",
+        )
+        fake_pi.chmod(0o755)
+        PI = str(fake_pi)
+        GOALS_DIR = work / "goals"
+        GOALS_DIR.mkdir(parents=True, exist_ok=True)
+
+        goal_task_base = {
+            "id": "goal-selftest-task",
+            "repo": "nixos",
+            "priority": "P0",
+            "task": "Implement the deterministic goal runner with verified push enforcement and tests.",
+            "acceptance": "Show the diff, run py_compile and hermetic tests, then push to main.",
+        }
+        keep_task = {
+            "id": "operator-owned-keep-task",
+            "repo": "nixos",
+            "priority": "P0",
+            "task": "Operator-owned task that must remain in the queue verbatim.",
+            "acceptance": "Do not remove or rewrite this task entry when consuming another task.",
+        }
+
+        def write_bare_queue(bare_path: Path, tasks: list[dict]) -> None:
+            seed_dir = bare_path.parent / "seed-inspect"
+            if seed_dir.exists():
+                shutil.rmtree(seed_dir)
+            subprocess.run(
+                ["git", "clone", "-q", str(bare_path), str(seed_dir)],
+                env=bare_env,
+                check=True,
+            )
+            qpath = seed_dir / "agent-queue" / "queue.json"
+            qpath.parent.mkdir(parents=True, exist_ok=True)
+            qpath.write_text(json.dumps({"tasks": tasks}, indent=2) + "\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(seed_dir), "add", "-A"], env=bare_env, check=True)
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "commit", "-q", "-m", "seed queue"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "push", "-q", "origin", "main"],
+                env=bare_env,
+                check=True,
+            )
+
+        def read_bare_text(bare_path: Path, path: str) -> str:
+            proc = subprocess.run(
+                ["git", "--git-dir", str(bare_path), "show", f"main:{path}"],
+                env=bare_env,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            return proc.stdout
+
+        def bare_head(bare_path: Path) -> str:
+            return subprocess.run(
+                ["git", "--git-dir", str(bare_path), "rev-parse", "main"],
+                env=bare_env,
+                text=True,
+                capture_output=True,
+                check=True,
+            ).stdout.strip()
+
+        def make_goal_repo(name: str, tasks: list[dict]) -> tuple[Path, Path]:
+            root = work / f"goal-remotes-{name}"
+            bare_path = root / "owner" / "nixos.git"
+            bare_path.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["git", "init", "--bare", "-q", "-b", "main", str(bare_path)],
+                env=bare_env,
+                check=True,
+            )
+            seed_dir = work / f"goal-seed-{name}"
+            subprocess.run(
+                ["git", "clone", "-q", str(bare_path), str(seed_dir)],
+                env=bare_env,
+                check=True,
+                stderr=subprocess.DEVNULL,
+            )
+            qpath = seed_dir / "agent-queue" / "queue.json"
+            qpath.parent.mkdir(parents=True, exist_ok=True)
+            qpath.write_text(json.dumps({"tasks": tasks}, indent=2) + "\n", encoding="utf-8")
+            (seed_dir / "README.md").write_text("seed\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(seed_dir), "add", "-A"], env=bare_env, check=True)
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "commit", "-q", "-m", "seed"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "branch", "-M", "main"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "push", "-q", "-u", "origin", "main"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(bare_path), "symbolic-ref", "HEAD", "refs/heads/main"],
+                env=bare_env,
+                check=True,
+            )
+            GIT_URL_FILE.write_text(root.as_uri() + "\n", encoding="utf-8")
+            return bare_path, root
+
+        def record_count(record_path: Path) -> int:
+            if not record_path.is_file():
+                return 0
+            return len([line for line in record_path.read_text(encoding="utf-8").splitlines() if line.strip()])
+
+        def run_case(
+            name: str,
+            mode: str,
+            *,
+            task_patch: dict | None = None,
+            setup=None,
+            from_queue: bool = True,
+            trigger_source: Path | None = None,
+            trigger_archive: Path | None = None,
+            extra_tasks: list[dict] | None = None,
+        ):
+            task = dict(goal_task_base)
+            task["id"] = f"goal-{name}"
+            if task_patch:
+                task.update(task_patch)
+            tasks = [task, keep_task]
+            if extra_tasks is not None:
+                tasks = [task, *extra_tasks]
+            bare_path, _root = make_goal_repo(name, tasks)
+            if setup is not None:
+                setup(bare_path)
+            os.environ["FAKE_PI_MODE"] = mode
+            record = work / f"record-{name}.jsonl"
+            os.environ["FAKE_PI_RECORD"] = str(record)
+            state: dict = {"tasks": {}}
+            job_dir = work / f"job-{name}"
+            run_task(
+                task,
+                state,
+                job_dir=job_dir,
+                from_queue=from_queue,
+                trigger_source=trigger_source,
+                trigger_archive=trigger_archive,
+                goals_dir=GOALS_DIR,
+            )
+            return bare_path, task, state, record, job_dir
+
+        # Success: goal file, RPC dispatch, verified proof, push, queue removal,
+        # and at-most-once second invocation.
+        bare_ok, task_ok, state_ok, record_ok, job_ok = run_case("success", "success")
+        entry_ok = state_ok["tasks"][task_ok["id"]]
+        assert entry_ok["status"] == "done", f"success task failed: {entry_ok}"
+        assert entry_ok["rpc_verified"] is True
+        goal_file_ok = Path(entry_ok["goal_file"])
+        assert goal_file_ok.is_file(), "goal file was not written outside the repo"
+        assert job_ok in goal_file_ok.parents, "goal file must live in the job directory"
+        goal_text_ok = goal_file_ok.read_text(encoding="utf-8")
+        assert task_ok["task"] in goal_text_ok and task_ok["acceptance"] in goal_text_ok
+        expected_spec = hashlib.sha256(goal_text_ok.encode("utf-8")).hexdigest()
+        assert entry_ok["spec_hash"] == expected_spec
+        records_ok = [
+            json.loads(line)
+            for line in record_ok.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert len(records_ok) == 1, "fake pi should be launched exactly once"
+        assert "--mode" in records_ok[0]["argv"] and "rpc" in records_ok[0]["argv"]
+        assert records_ok[0]["message"] == f"/goal @{goal_file_ok}"
+        solution_ok = entry_ok["commit"]
+        assert bare_head(bare_ok) == solution_ok, "verified remote should be at solution commit"
+        remote_queue_ok = json.loads(
+            read_bare_text(bare_ok, "agent-queue/queue.json")
+        )
+        assert [t["id"] for t in remote_queue_ok["tasks"]] == [keep_task["id"]]
+        assert remote_queue_ok["tasks"][0] == keep_task
+        assert "endpoint" not in goal_text_ok and "psk" not in goal_text_ok
+        status_ok_local = subprocess.run(
+            ["git", "-C", str(job_ok / "repo"), "status", "--porcelain"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        assert status_ok_local == "", "working tree should be clean after success"
+
+        # Same queue task again must not launch pi a second time.
+        state_again: dict = {"tasks": {}}
+        run_task(
+            task_ok,
+            state_again,
+            job_dir=work / "job-success-second",
+            from_queue=True,
+        )
+        assert record_count(record_ok) == 1, "consumed queue task relaunched pi"
+        assert state_again["tasks"][task_ok["id"]]["status"] == "failed"
+
+        # Missing push: task disables push; commit exists locally but not remote.
+        bare_mp, task_mp, state_mp, record_mp, job_mp = run_case(
+            "missing-push", "success", task_patch={"push": False}
+        )
+        entry_mp = state_mp["tasks"][task_mp["id"]]
+        assert entry_mp["status"] == "failed"
+        assert "mandatory git push" in entry_mp["error"]
+        local_mp_head = subprocess.run(
+            ["git", "-C", str(job_mp / "repo"), "rev-parse", "HEAD"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert local_mp_head != bare_head(bare_mp), "unsuccessful push must not land"
+        assert record_count(record_mp) == 1
+        assert (job_mp / "goal.md").is_file() and (job_mp / "rpc-events.jsonl").is_file()
+
+        # Remote mismatch: push succeeds but remote hook rolls main back so the
+        # remote branch does not contain the solution commit.
+        def install_mismatch_hook(bare_path: Path) -> None:
+            hook = bare_path / "hooks" / "post-receive"
+            hook.write_text(
+                "#!/bin/sh\n"
+                "while read old new ref; do\n"
+                "  subj=$(git log -1 --pretty=%s \"$new\" 2>/dev/null || true)\n"
+                "  case \"$subj\" in\n"
+                "    solution:*) git update-ref \"$ref\" \"$old\" \"$new\" ;;\n"
+                "  esac\n"
+                "done\n",
+                encoding="utf-8",
+            )
+            hook.chmod(0o755)
+
+        bare_rm, task_rm, state_rm, record_rm, job_rm = run_case(
+            "remote-mismatch",
+            "success",
+            setup=install_mismatch_hook,
+        )
+        entry_rm = state_rm["tasks"][task_rm["id"]]
+        assert entry_rm["status"] == "failed", f"remote mismatch should fail: {entry_rm}"
+        assert "does not contain solution commit" in entry_rm["error"]
+        local_rm_head = subprocess.run(
+            ["git", "-C", str(job_rm / "repo"), "rev-parse", "HEAD"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert local_rm_head != bare_head(bare_rm)
+        assert record_count(record_rm) == 1
+
+        # Timeout: fake pi sleeps past a short task-configurable timeout.
+        started_t = time.monotonic()
+        bare_to, task_to, state_to, record_to, job_to = run_case(
+            "timeout", "timeout", task_patch={"timeout_seconds": 0.5}
+        )
+        elapsed_t = time.monotonic() - started_t
+        entry_to = state_to["tasks"][task_to["id"]]
+        assert entry_to["status"] == "failed"
+        assert "timed out" in entry_to["error"]
+        assert elapsed_t < 15, f"timeout took too long: {elapsed_t}"
+        assert (job_to / "worker.log").is_file()
+        assert (job_to / "goal.md").is_file()
+        assert (job_to / "rpc-events.jsonl").is_file()
+        assert record_count(record_to) == 1
+        remote_queue_to = json.loads(
+            read_bare_text(bare_to, "agent-queue/queue.json")
+        )
+        assert [t["id"] for t in remote_queue_to["tasks"]] == [keep_task["id"]]
+
+        # Trivial/empty goal rejection: no pi launch, queue still consumed,
+        # failure artifacts recorded.
+        bare_tr, task_tr, state_tr, record_tr, job_tr = run_case(
+            "trivial", "success", task_patch={"task": "   ", "acceptance": "  "}
+        )
+        entry_tr = state_tr["tasks"][task_tr["id"]]
+        assert entry_tr["status"] == "failed"
+        assert "goal rejected" in entry_tr["error"]
+        assert record_count(record_tr) == 0, "trivial goal must not launch pi"
+        assert (job_tr / "worker.log").is_file()
+        remote_queue_tr = json.loads(
+            read_bare_text(bare_tr, "agent-queue/queue.json")
+        )
+        assert [t["id"] for t in remote_queue_tr["tasks"]] == [keep_task["id"]]
+        try:
+            validate_goal_task(dict(goal_task_base, task="fix", acceptance="ok"))
+            raise AssertionError("short trivial goal was not rejected")
+        except GoalRejected:
+            pass
+
+        # Trigger file single-consumption and idempotent atomic cleanup.
+        trigger_task = dict(goal_task_base)
+        trigger_task["id"] = "goal-trigger-selftest"
+        trigger_dir = work / "trigger-goals"
+        trigger_dir.mkdir(parents=True, exist_ok=True)
+        trigger_path = trigger_dir / "task.json"
+        trigger_path.write_text(json.dumps(trigger_task), encoding="utf-8")
+        claimed = claim_trigger_file(trigger_dir)
+        assert claimed is not None
+        claimed_task, claimed_job, claimed_source, claimed_archive = claimed
+        assert claimed_task["id"] == trigger_task["id"]
+        assert not claimed_source.exists(), "claimed trigger remained in watch dir"
+        assert claimed_archive.is_file() and claimed_archive.parent == claimed_job
+        assert claimed_job in claimed_job.parents or claimed_job.is_dir()
+        assert claim_trigger_file(trigger_dir) is None, "trigger claimed twice"
+        cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
+        cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
+        assert not claimed_source.exists()
+        unrelated = trigger_dir / "operator-note.txt"
+        unrelated.write_text("keep me\n", encoding="utf-8")
+        cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
+        assert unrelated.exists(), "cleanup removed an unclaimed file"
+
+        # Trigger through run_task on a rejected goal: failure still leaves no
+        # consumed trigger in the watched directory.
+        bare_tg, _root_tg = make_goal_repo("trigger-failure", [keep_task])
+        trigger_dir2 = work / "trigger-goals-failure"
+        trigger_dir2.mkdir(parents=True, exist_ok=True)
+        bad_task = dict(goal_task_base)
+        bad_task["id"] = "goal-trigger-bad"
+        bad_task["task"] = " "
+        (trigger_dir2 / "bad.json").write_text(json.dumps(bad_task), encoding="utf-8")
+        os.environ["FAKE_PI_MODE"] = "success"
+        record_tg = work / "record-trigger-failure.jsonl"
+        os.environ["FAKE_PI_RECORD"] = str(record_tg)
+        claimed_bad = claim_trigger_file(trigger_dir2)
+        assert claimed_bad is not None
+        bad_task2, bad_job, bad_source, bad_archive = claimed_bad
+        state_tg: dict = {"tasks": {}}
+        run_task(
+            bad_task2,
+            state_tg,
+            job_dir=bad_job,
+            from_queue=False,
+            trigger_source=bad_source,
+            trigger_archive=bad_archive,
+            goals_dir=trigger_dir2,
+        )
+        assert not bad_source.exists(), "failed trigger remained in watch dir"
+        assert not list(trigger_dir2.iterdir()), "watch dir should have no consumed trigger"
+        assert record_count(record_tg) == 0
+        assert state_tg["tasks"][bad_task2["id"]]["status"] == "failed"
+
+        # BLOCKED trigger: accepted blocker commit is pushed, task is failed,
+        # and the consumed trigger is gone from the watch directory.
+        bare_bl, _root_bl = make_goal_repo("trigger-blocked", [keep_task])
+        trigger_dir3 = work / "trigger-goals-blocked"
+        trigger_dir3.mkdir(parents=True, exist_ok=True)
+        blocked_task = dict(goal_task_base)
+        blocked_task["id"] = "goal-trigger-blocked"
+        (trigger_dir3 / "blocked.json").write_text(json.dumps(blocked_task), encoding="utf-8")
+        os.environ["FAKE_PI_MODE"] = "blocked"
+        record_bl = work / "record-trigger-blocked.jsonl"
+        os.environ["FAKE_PI_RECORD"] = str(record_bl)
+        claimed_bl = claim_trigger_file(trigger_dir3)
+        assert claimed_bl is not None
+        blocked_task2, blocked_job, blocked_source, blocked_archive = claimed_bl
+        state_bl: dict = {"tasks": {}}
+        run_task(
+            blocked_task2,
+            state_bl,
+            job_dir=blocked_job,
+            from_queue=False,
+            trigger_source=blocked_source,
+            trigger_archive=blocked_archive,
+            goals_dir=trigger_dir3,
+        )
+        entry_bl = state_bl["tasks"][blocked_task2["id"]]
+        assert entry_bl["status"] == "failed" and entry_bl.get("blocked") is True
+        assert not blocked_source.exists(), "BLOCKED trigger remained in watch dir"
+        assert not list(trigger_dir3.iterdir())
+        assert record_count(record_bl) == 1
+
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
-            "local bare git, unreachable fail-closed"
+            "local bare git, unreachable fail-closed, goal RPC dispatch, "
+            "verified push, missing-push, remote-mismatch, timeout, "
+            "trivial-goal rejection, single-consumption and atomic cleanup"
         )
         return 0
     except Exception as exc:
@@ -877,6 +1985,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    GOALS_DIR.mkdir(parents=True, exist_ok=True)
     with LOCK_FILE.open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -898,6 +2007,22 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             if PAUSE_FILE.exists():
                 time.sleep(5)
+                continue
+            claimed = claim_trigger_file()
+            if claimed is not None:
+                trigger_task, trigger_job_dir, source, archive = claimed
+                if trigger_task["id"] in state["tasks"]:
+                    cleanup_consumed_trigger(GOALS_DIR, source, archive)
+                    continue
+                run_task(
+                    trigger_task,
+                    state,
+                    job_dir=trigger_job_dir,
+                    from_queue=False,
+                    trigger_source=source,
+                    trigger_archive=archive,
+                    goals_dir=GOALS_DIR,
+                )
                 continue
             tasks = poll_queue(state)
             if tasks is None:

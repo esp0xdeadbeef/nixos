@@ -2,7 +2,23 @@
 
 The long-running `agent-queue` service on `s-agents` polls
 `agent-queue/queue.json` on `main` from the operator-owned internal Git service
-and runs one task at a time with `pi --print --approve`.
+and runs one task at a time with `pi --mode rpc --approve`.
+
+For each task the worker writes an immutable goal file under
+`/persist/agent-queue/jobs/<task>/goal.md` (outside the repo), sends
+`/goal @<goal-file>` as an RPC `prompt` message, and consumes RPC events until
+the goal extension verifies the spec hash plus a new solution commit and the run
+settles. The worker then enforces a mandatory push, verifies the remote branch
+contains the solution commit and the working tree is clean, and only then marks
+the task `done`; otherwise it leaves the task failed with the job artifacts.
+The worker timeout aligns with the 24 h goal loop cap (default 25 h including
+grace) and can be overridden per task with `timeout_seconds`.
+
+Tasks are consumed exactly once: a claimed trigger file under
+`/persist/agent-queue/goals/` is atomically moved into the job directory, and the
+consumed task entry is removed from `agent-queue/queue.json` (all other entries
+preserved) and pushed before the goal starts. Cleanup is idempotent and leaves
+no consumed trigger in the watch directory.
 
 The service endpoint URL and its PSK/token are read only from runtime secret
 files materialized from SOPS (`secrets/agent-git.yaml` ->
@@ -31,8 +47,11 @@ runs `agentctl resume`.
 }
 ```
 
-- `id` is unique and immutable; completed/failed ids are skipped by the local
-  ledger at `/persist/agent-queue/state.json`.
+- `id` is unique and immutable; the task is removed from `queue.json` as soon
+  as it is consumed, and results/artifacts are recorded under
+  `/persist/agent-queue/jobs/` and the local ledger at
+  `/persist/agent-queue/state.json`.
+- Optional `timeout_seconds` overrides the worker timeout for one task.
 - `repo` is a repository name under the configured owner.
 - Optional: `branch` (default `main`), `push` (default `true`).
 - The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
@@ -74,11 +93,22 @@ scripts/rekey agent-git rotate --rotate-data-key   # if the PSK was exposed
 `rotate` re-encrypts the file and runs `sops updatekeys -y` automatically.
 
 Hermetic worker test (mock HTTP on loopback + temporary bare repository,
-including the unreachable-endpoint fail-closed path):
+including the unreachable-endpoint fail-closed path, goal-file/RPC dispatch,
+verified push, missing-push, remote-mismatch, timeout, trivial-goal rejection,
+and single-consumption/atomic cleanup):
 
 ```sh
+python3 -m py_compile nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py
 python3 nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py --selftest
 scripts/rekey --selftest
+```
+
+P0 verification audit (pushed commit + acceptance + goal-spec evidence for the
+current and older P0 tasks; older tasks that predate goal files are reported as
+honest gaps):
+
+```sh
+python3 scripts/audit-p0-tasks.py --task-id p0-rpc-goal-runner
 ```
 
 One-shot endpoint check with a short timeout (reads only the configured runtime

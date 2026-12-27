@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Audit P0 tasks for pushed commit evidence, acceptance evidence, and goal specs.
+
+Covers every P0 task visible in the queue, the worker state ledger, and git
+history. Tasks that predate the goal-file/RPC runner are reported with an
+explicit gap instead of inventing a spec hash or rewriting queue/history records.
+
+Read-only: never edits the queue file or git history.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TASK_ID_RE = re.compile(r"\bp0-[a-z0-9][a-z0-9-]*\b")
+URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+GOAL_SELFTEST = "goal-selftest"
+
+
+def git(repo: Path, args: list[str], *, check: bool = False, timeout: int = 30) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        text=True,
+        capture_output=True,
+        check=check,
+        timeout=timeout,
+    )
+
+
+def sanitize(text: str) -> str:
+    return " ".join(URL_RE.sub("<url>", str(text)).split())[:300]
+
+
+def load_queue(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    tasks = data.get("tasks", []) if isinstance(data, dict) else data
+    if not isinstance(tasks, list):
+        return []
+    return [t for t in tasks if isinstance(t, dict)]
+
+
+def load_state(path: Path | None) -> dict:
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    tasks = data.get("tasks", {}) if isinstance(data, dict) else {}
+    return tasks if isinstance(tasks, dict) else {}
+
+
+def history_task_ids(repo: Path) -> dict[str, list[str]]:
+    proc = git(repo, ["log", "--all", "--format=%H%x00%B%x01"])
+    out: dict[str, list[str]] = {}
+    if proc.returncode != 0:
+        return out
+    for record in proc.stdout.split("\x01"):
+        if "\x00" not in record:
+            continue
+        commit, body = record.split("\x00", 1)
+        commit = commit.strip()
+        if not commit:
+            continue
+        for task_id in sorted(set(TASK_ID_RE.findall(body))):
+            out.setdefault(task_id, [])
+            if commit not in out[task_id]:
+                out[task_id].append(commit)
+    return out
+
+
+def commit_exists(repo: Path, commit: str) -> bool:
+    if not commit:
+        return False
+    return git(repo, ["cat-file", "-e", f"{commit}^{{commit}}"]).returncode == 0
+
+
+def is_ancestor(repo: Path, commit: str, ref: str) -> bool:
+    if not commit_exists(repo, commit):
+        return False
+    if git(repo, ["rev-parse", "--verify", ref]).returncode != 0:
+        return False
+    return git(repo, ["merge-base", "--is-ancestor", commit, ref]).returncode == 0
+
+
+def commit_subject(repo: Path, commit: str) -> str:
+    proc = git(repo, ["show", "-s", "--format=%s", commit])
+    return sanitize(proc.stdout.strip()) if proc.returncode == 0 else ""
+
+
+def commit_body(repo: Path, commit: str) -> str:
+    proc = git(repo, ["show", "-s", "--format=%B", commit])
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def remote_main_tip(repo: Path) -> str | None:
+    if git(repo, ["remote", "get-url", "origin"]).returncode != 0:
+        return None
+    try:
+        proc = git(repo, ["ls-remote", "origin", "refs/heads/main"], timeout=15)
+    except subprocess.TimeoutExpired:
+        return None
+    if proc.returncode != 0:
+        return None
+    first = proc.stdout.strip().splitlines()
+    return first[0].split()[0] if first else None
+
+
+def remote_contains(repo: Path, commit: str, remote_tip: str | None, main_ref: str) -> tuple[bool, str]:
+    if not remote_tip:
+        return False, "remote main tip unavailable"
+    if not commit_exists(repo, commit):
+        return False, "commit object not present"
+    if remote_tip == git(repo, ["rev-parse", main_ref]).stdout.strip():
+        return is_ancestor(repo, commit, main_ref), f"remote main == {main_ref}"
+    if commit_exists(repo, remote_tip):
+        return is_ancestor(repo, commit, remote_tip), f"remote main {remote_tip[:12]}"
+    # Fetch the remote tip if it is a newer commit than the local ref.
+    fetch = git(repo, ["fetch", "--quiet", "origin", "refs/heads/main:refs/remotes/origin/audit-main"], timeout=30)
+    if fetch.returncode == 0 and is_ancestor(repo, commit, "refs/remotes/origin/audit-main"):
+        return True, "fetched remote main"
+    return False, "remote main does not contain commit"
+
+
+def goal_file_check(path: Path, task: dict) -> tuple[bool, str]:
+    if not path.is_file():
+        return False, f"goal file missing: {path}"
+    text = path.read_text(encoding="utf-8")
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    task_text = str(task.get("task") or "")
+    acceptance = str(task.get("acceptance") or "")
+    if task_text and task_text not in text:
+        return False, "goal file does not contain immutable task text"
+    if acceptance and acceptance not in text:
+        return False, "goal file does not contain immutable acceptance text"
+    if "://" in text or re.search(r"(?i)(psk|token|password|secret)\s*[:=]", text):
+        return False, "goal file contains URL or credential-like material"
+    return True, f"{path} sha256={digest}"
+
+
+def rpc_path_check(repo: Path, commit: str) -> tuple[bool, str]:
+    source_path = "nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py"
+    proc = git(repo, ["show", f"{commit}:{source_path}"])
+    if proc.returncode != 0:
+        return False, "agent-queue.py not present at commit"
+    text = proc.stdout
+    required = [
+        '"--mode"',
+        '"rpc"',
+        '"/goal @',
+        "spec_hash",
+        "verify_remote_branch_contains",
+        "claim_trigger_file",
+        "remove_queue_task_from_file",
+    ]
+    missing = [token for token in required if token not in text]
+    if missing:
+        return False, "missing RPC/goal/push markers: " + ", ".join(missing)
+    return True, "pi --mode rpc + /goal @<goal-file> + spec hash + push verification present"
+
+
+def acceptance_evidence(
+    task_id: str,
+    entry: dict,
+    jobs_dir: Path | None,
+    explicit: Path | None,
+    commit: str | None,
+    repo: Path,
+) -> tuple[bool, str]:
+    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
+        return True, f"recorded in {explicit}"
+    job_dir_value = entry.get("job_dir")
+    if job_dir_value:
+        job_dir = Path(job_dir_value)
+        log_path = job_dir / "worker.log"
+        if log_path.is_file():
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            non_start = [
+                line
+                for line in text.splitlines()
+                if line.strip() and "starting task " not in line
+            ]
+            if non_start:
+                return True, f"recorded in {log_path} (status={entry.get('status', 'unknown')})"
+    if jobs_dir is not None and jobs_dir.is_dir():
+        for candidate in sorted(jobs_dir.glob(f"{task_id}-*")):
+            log_path = candidate / "worker.log"
+            if log_path.is_file():
+                text = log_path.read_text(encoding="utf-8", errors="replace")
+                non_start = [
+                    line
+                    for line in text.splitlines()
+                    if line.strip() and "starting task " not in line
+                ]
+                if non_start:
+                    return True, f"recorded in {log_path}"
+    if commit:
+        body = commit_body(repo, commit)
+        if "acceptance evidence" in body.lower() or "acceptance:" in body.lower():
+            return True, f"recorded in commit {commit[:12]} message"
+    return False, "no recorded acceptance evidence found"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default=".")
+    parser.add_argument("--queue", default="agent-queue/queue.json")
+    parser.add_argument("--state", default="/persist/agent-queue/state.json")
+    parser.add_argument("--jobs-dir", default="/persist/agent-queue/jobs")
+    parser.add_argument("--task-id", default="", help="current task id to audit explicitly")
+    parser.add_argument("--current-commit", default="", help="commit for the current task")
+    parser.add_argument("--goal-file", default="", help="goal spec file for the current task")
+    parser.add_argument("--acceptance-evidence", default="", help="recorded acceptance output file for the current task")
+    parser.add_argument("--main-ref", default="main")
+    parser.add_argument("--strict", action="store_true", help="exit 1 if any task has a gap")
+    parser.add_argument("--report", default="", help="write the report to this file outside the repo")
+    args = parser.parse_args(argv)
+
+    repo = Path(args.repo).resolve()
+    queue_path = Path(args.queue)
+    if not queue_path.is_absolute():
+        queue_path = repo / queue_path
+    queue = load_queue(queue_path)
+    queue_by_id = {
+        str(t.get("id")): t for t in queue if t.get("id")
+    }
+    state_path = Path(args.state) if args.state else None
+    state = load_state(state_path)
+    jobs_dir = Path(args.jobs_dir) if args.jobs_dir else None
+
+    task_ids: list[str] = []
+    for task in queue:
+        tid = str(task.get("id") or "")
+        if tid and (task.get("priority") == "P0" or tid.startswith("p0-")):
+            if tid not in task_ids:
+                task_ids.append(tid)
+    for tid in state:
+        if tid.startswith("p0-") and tid not in task_ids:
+            task_ids.append(tid)
+    current_task_id = args.task_id.strip()
+    if current_task_id and current_task_id not in task_ids:
+        task_ids.append(current_task_id)
+    history = history_task_ids(repo)
+    for tid in history:
+        if tid not in task_ids:
+            task_ids.append(tid)
+
+    main_tip = git(repo, ["rev-parse", "--verify", args.main_ref]).stdout.strip()
+    remote_tip = remote_main_tip(repo)
+    explicit_acceptance = Path(args.acceptance_evidence) if args.acceptance_evidence else None
+    goal_file = Path(args.goal_file) if args.goal_file else None
+
+    lines: list[str] = []
+    gaps = 0
+    failures = 0
+
+    def emit(line: str = "") -> None:
+        lines.append(line)
+        print(line)
+
+    emit(f"P0 verification audit: repo={repo} main={args.main_ref}@{main_tip[:12] or 'missing'}")
+    if remote_tip:
+        emit(f"remote main tip: {remote_tip[:12]}")
+    else:
+        emit("remote main tip: GAP (not verified)")
+    emit("")
+
+    for tid in task_ids:
+        queue_task = queue_by_id.get(tid, {})
+        entry = state.get(tid, {}) if isinstance(state.get(tid), dict) else {}
+        candidates: list[str] = []
+        if tid == current_task_id and args.current_commit:
+            candidates.append(args.current_commit)
+        if entry.get("commit"):
+            candidates.append(str(entry["commit"]))
+        for c in history.get(tid, []):
+            if c not in candidates:
+                candidates.append(c)
+
+        chosen = None
+        for candidate in candidates:
+            if commit_exists(repo, candidate):
+                chosen = candidate
+                break
+        if chosen is None and candidates:
+            chosen = candidates[0]
+
+        emit(f"TASK {tid}")
+        task_gap = False
+        task_fail = False
+        if not chosen:
+            emit("  commit: GAP no pushed commit evidence found")
+            task_gap = True
+        elif not commit_exists(repo, chosen):
+            emit(f"  commit: GAP recorded {chosen[:12]} is not present in this checkout")
+            task_gap = True
+        else:
+            subject = commit_subject(repo, chosen)
+            on_main = is_ancestor(repo, chosen, args.main_ref)
+            emit(f"  commit: {chosen} {subject}".rstrip())
+            if on_main:
+                emit(f"  main: PASS commit is on {args.main_ref}")
+            else:
+                emit(f"  main: GAP commit is not on {args.main_ref}")
+                task_gap = True
+        if chosen and commit_exists(repo, chosen):
+            remote_ok, remote_note = remote_contains(repo, chosen, remote_tip, args.main_ref)
+            if remote_ok:
+                emit(f"  remote: PASS pushed commit is on remote main ({remote_note})")
+            else:
+                emit(f"  remote: GAP {remote_note}")
+                task_gap = True
+
+        acc_ok, acc_note = acceptance_evidence(
+            tid,
+            entry,
+            jobs_dir,
+            explicit_acceptance if tid == current_task_id else None,
+            chosen,
+            repo,
+        )
+        if acc_ok:
+            emit(f"  acceptance: PASS {acc_note}")
+        else:
+            emit(f"  acceptance: GAP {acc_note}")
+            task_gap = True
+
+        # Goal spec: current task may have an explicit goal file; future tasks
+        # have job_dir/goal.md. Older tasks predating goal files record a gap.
+        candidate_goal = None
+        if tid == current_task_id and goal_file is not None:
+            candidate_goal = goal_file
+        elif entry.get("goal_file"):
+            candidate_goal = Path(str(entry["goal_file"]))
+        elif entry.get("job_dir") and (Path(str(entry["job_dir"])) / "goal.md").is_file():
+            candidate_goal = Path(str(entry["job_dir"])) / "goal.md"
+        if candidate_goal is not None:
+            spec_ok, spec_note = goal_file_check(candidate_goal, queue_task or {})
+            if spec_ok:
+                emit(f"  goal-spec: PASS {spec_note}")
+            else:
+                emit(f"  goal-spec: FAIL {spec_note}")
+                task_fail = True
+        else:
+            emit(
+                "  goal-spec: GAP task predates goal-file/RPC runner; "
+                "no goal file or verified spec hash recorded (not fabricated)"
+            )
+            task_gap = True
+
+        if tid == current_task_id and chosen and commit_exists(repo, chosen):
+            rpc_ok, rpc_note = rpc_path_check(repo, chosen)
+            if rpc_ok:
+                emit(f"  rpc-path: PASS {rpc_note}")
+            else:
+                emit(f"  rpc-path: FAIL {rpc_note}")
+                task_fail = True
+
+        if task_fail:
+            failures += 1
+        elif task_gap:
+            gaps += 1
+        emit("")
+
+    emit(
+        f"summary: tasks={len(task_ids)} gaps={gaps} failures={failures}"
+    )
+    if args.report:
+        report_path = Path(args.report)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if failures or (args.strict and gaps):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

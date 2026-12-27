@@ -64,6 +64,7 @@ in
     "d ${queueStateDir} 0755 deadbeef users -"
     "d ${queueStateDir}/jobs 0755 deadbeef users -"
     "d ${queueStateDir}/sessions 0755 deadbeef users -"
+    "d ${queueStateDir}/goals 0755 deadbeef users -"
   ];
 
   systemd.services.agent-queue = {
@@ -88,7 +89,8 @@ in
       AGENT_QUEUE_BRANCH = "main";
       AGENT_QUEUE_POLL_SECONDS = "30";
       AGENT_QUEUE_MODEL = "deepseek-flash";
-      AGENT_QUEUE_TIMEOUT_SECONDS = "3600";
+      # 24 h goal loop cap + 10 min grace; tasks may override with timeout_seconds.
+      AGENT_QUEUE_TIMEOUT_SECONDS = "87000";
       AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS = "10";
       AGENT_QUEUE_GIT_URL_FILE = "/run/secrets/agent-git-endpoint";
       AGENT_QUEUE_GIT_PSK_FILE = "/run/secrets/agent-git-psk";
