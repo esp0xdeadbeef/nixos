@@ -130,11 +130,24 @@ or `library/ssh-keys.nix`). Treat those as protected-surface changes:
    exact protected files before touching it.
 2. **Build and inspect on a canary.** Build the host closure
    (`nix build .#nixosConfigurations.<host>.config.system.build.toplevel`)
-   and render the changed SSH/SOPS settings. Do not `switch` yet.
-3. **Boot first.** Apply the candidate with `nixos-rebuild boot`, reboot into
-   that generation, and verify boot success, SSH login with every expected
-   key, no lockout, `systemctl is-system-running`, failed units, and rollback
-   entry availability.
+   and render the changed SSH/SOPS settings. Do not `switch` yet. Choose a
+   bare-metal server whose `eno1` carrier/router is inactive and that has no
+   active router config: currently `s-tau` (verify `ip -br link show eno1` is
+   `DOWN`/`NO-CARRIER` and the router VM/carrier unit is not active before
+   using it). Never run the canary boot on `s-sigma` while its `eno1` router is
+   active, and never on a protected prod router.
+3. **Boot test with a staged stop service.** Apply the candidate with
+   `nixos-rebuild boot` (so the test unit is already part of the staged boot
+   generation, not injected imperatively), then reboot into it. The temporary
+   `p0-boot-secret-check.service` runs after sops-nix secret materialization,
+   verifies that the required secrets decrypt and materialize from the Nix
+   store closure, persists evidence to `/persist/p0-boot-check/`, and then
+   stops/powers off the host (or stops the candidate before it can serve
+   traffic) so the test generation cannot cause a DoS or forward traffic.
+   Check the persisted evidence, remove the temporary stop service, and roll
+   back/continue with the normal boot; verify boot success, SSH login with
+   every expected key, no lockout, `systemctl is-system-running`, failed units,
+   and rollback entry availability.
 4. **Verify decryption from the Nix store.** After the boot, check the sops-nix
    activation/manifest for the built closure: every expected secret must be
    decrypted and materialized under `/run/secrets` (or the user secret path)
