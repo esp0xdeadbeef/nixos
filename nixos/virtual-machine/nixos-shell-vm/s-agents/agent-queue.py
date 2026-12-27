@@ -150,6 +150,7 @@ Acceptance:
 Execution rules:
 - Work in this repository checkout; you have full tool access for the task.
 - Do not modify the queue file itself.
+- Before editing files or pushing, briefly consider how the work could harm the operator or their privacy, secrets, data, machines, or services, and choose the least harmful, reversible path.
 - P0 is async and push-first: commit and push each coherent change to GitHub/the target branch as soon as it exists; do NOT wait for full validation before pushing. Run validation afterwards; if validation fails, fix and push again. Never leave work only local.
 - Push early and often; validation is asynchronous and follows the push, not the other way around.
 - If the task cannot be completed, do not claim success; leave the repository in a clean, explainable state and report the blocker and exact evidence.

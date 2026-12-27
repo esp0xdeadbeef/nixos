@@ -29,6 +29,10 @@ The long-running `agent-queue` service on `s-agents` polls
 - **P0 is async and push-first**: coherent changes are committed and pushed to
   GitHub immediately; validation runs afterwards and failures are fixed and
   pushed again. Work is never kept local while waiting for checks.
+- Before every P0 task edits files or pushes, the worker briefly considers how
+  the work could harm the operator or their privacy, secrets, data, machines,
+  or services, and chooses the least harmful, reversible path. This is short
+  reasoning only, not a gate, checklist, or full PvA.
 - Do not edit the queue file from a worker task.
 
 ## Control
