@@ -98,30 +98,6 @@ in
         '';
     });
 
-  xlayoutdisplay-selectors = final.writeShellApplication {
-    name = "xlayoutdisplay-selectors";
-    runtimeInputs = [
-      final.gawk
-      final.xlayoutdisplay
-    ];
-    text = ''
-      xlayoutdisplay --info | awk '
-        /^[^[:space:]].* (active|connected)/ {
-          output = $1
-          selectors = ""
-          for (i = 1; i <= NF; i++) {
-            if ($i ~ /^[[:alnum:]]+:[[:alnum:]][[:alnum:]:]*$/ || $i ~ /^edid:[[:xdigit:]]+$/) {
-              selectors = selectors " " $i
-            }
-          }
-          if (selectors != "") {
-            print output selectors
-          }
-        }
-      '
-    '';
-  };
-
   # `pkgs.writers` builds its `check` helpers (e.g. `pythoncheck.sh` for
   # `writePyPy3`/`writePython3`) inside `makeScriptWriter`'s build-time
   # `pkgs.runCommandLocal`, but `scripts.nix` resolves their shebang interpreter

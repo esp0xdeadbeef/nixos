@@ -6,6 +6,8 @@
 # was the profile. Folded here so there is one owner.
 { lib, pkgs, ... }:
 {
+  imports = [ ./session-switch.nix ];
+
   environment.systemPackages = with pkgs; [
     grim # screenshot functionality
     slurp # screenshot functionality

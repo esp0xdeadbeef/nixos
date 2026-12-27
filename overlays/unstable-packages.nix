@@ -60,6 +60,27 @@ let
       ];
   };
 
+  # smbmap 1.10.8 ships .dist-info/METADATA with version 1.10.7, so nixpkgs'
+  # pythonMetadataCheckPhase aborts the build on the mismatch even though the
+  # package itself builds and `import smbmap` succeeds. The pentesting profile
+  # takes smbmap from `pkgs.unstable`; override it there explicitly until
+  # upstream fixes the metadata version.
+  smbmapMetadataFix = _unstableFinal: unstablePrev: {
+    smbmap = builtins.trace
+      "WARNING: local smbmap metadata-check workaround overlay is active; remove it once nixpkgs smbmap ships matching .dist-info/METADATA."
+      (unstablePrev.smbmap.overridePythonAttrs (_old: {
+        dontCheckPythonMetadata = true;
+      }));
+    # uefi-firmware-parser's derivations name is normalized to
+    # `uefi-firmware-parser`, while its dist-info metadata is published as
+    # `uefi_firmware`, so pythonMetadataCheckPhase cannot find the metadata.
+    uefi-firmware-parser = builtins.trace
+      "WARNING: local uefi-firmware-parser metadata-check workaround overlay is active; remove it once nixpkgs ships matching .dist-info/METADATA."
+      (unstablePrev.uefi-firmware-parser.overridePythonAttrs (_old: {
+        dontCheckPythonMetadata = true;
+      }));
+  };
+
   # CUDA 13 dropped Pascal (compute capability 6.x): its backendStdenv asserts
   # that every requested capability is still supported, so a host asking for
   # "6.0" fails to evaluate at all on 26.11 --
@@ -98,6 +119,7 @@ in
     };
     overlays = [
       pynfsclientMetadataVersion
+      smbmapMetadataFix
     ] ++ prev.lib.optional needsLegacyCuda (finalUnstable: unstablePrev: {
       # CUDA 13.x dropped offline compilation for pre-Volta GPUs (e.g. Pascal
       # cc 6.0).  Keep the latest nixpkgs-unstable packages (including

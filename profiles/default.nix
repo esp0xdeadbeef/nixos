@@ -159,9 +159,9 @@
       default = import ./nixos/laptop;
       dock = import ./nixos/laptop/dock.nix;
       intel-workstation = import ./nixos/laptop/intel-workstation.nix;
+      display-layout = import ./nixos/laptop/display-layout.nix;
       monitor-layouts = import ./nixos/laptop/monitor-layouts.nix;
       power = import ./nixos/laptop/power.nix;
-      xlayoutdisplay-hotplug = import ./nixos/laptop/xlayoutdisplay-hotplug.nix;
     };
     vm-host = {
       nixos-shell = import ./nixos/vm-host/nixos-shell;

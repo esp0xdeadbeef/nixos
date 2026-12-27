@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import getpass
 import hashlib
 import json
 import os
@@ -152,6 +153,17 @@ def key_dir_for(key_path: str) -> str:
     return str(p.parent / "keys" / p.name)
 
 
+_SUDO_PASSWORDS: dict[str, str] = {}
+
+
+def sudo_password(ssh_target: str) -> str:
+    if ssh_target not in _SUDO_PASSWORDS:
+        _SUDO_PASSWORDS[ssh_target] = getpass.getpass(
+            f"sudo password for {ssh_target}: "
+        )
+    return _SUDO_PASSWORDS[ssh_target]
+
+
 def ssh_run(
     ssh_target: str,
     script: str,
@@ -159,10 +171,7 @@ def ssh_run(
     *,
     sudo: bool = False,
 ) -> bytes:
-    remote_cmd = ("sudo " if sudo else "") + "bash -s -- " + " ".join(
-        shlex.quote(a) for a in args
-    )
-    cmd = [
+    base = [
         "ssh",
         "-T",
         "-o",
@@ -172,9 +181,23 @@ def ssh_run(
         "-o",
         "StrictHostKeyChecking=accept-new",
         ssh_target,
-        remote_cmd,
     ]
-    result = run(cmd, input_data=script.encode())
+    args_cmd = " ".join(shlex.quote(a) for a in args)
+    script_bytes = script.encode()
+    input_data = script_bytes
+    if sudo:
+        probe = run([*base, "sudo -n true"], check=False)
+        if probe.returncode == 0:
+            prefix = "sudo "
+        else:
+            # Password sudo: feed the password as the first stdin line so the
+            # remote script still gets its own bytes after it.
+            prefix = "sudo -S "
+            input_data = sudo_password(ssh_target).encode() + b"\n" + script_bytes
+        remote_cmd = prefix + "bash -s -- " + args_cmd
+    else:
+        remote_cmd = "bash -s -- " + args_cmd
+    result = run([*base, remote_cmd], input_data=input_data)
     return result.stdout
 
 
@@ -202,12 +225,24 @@ if [ -e "$key_path" ] || [ -e "${key_path}.pub" ]; then
 fi
 
 umask 077
+stage=$(mktemp -d "${TMPDIR:-/tmp}/rekey.XXXXXX")
+tmp_key="${key_path}.new.$$"
+tmp_pub="${key_path}.pub.new.$$"
+cleanup() {
+  rm -rf "$stage"
+  rm -f "$tmp_key" "$tmp_pub"
+}
+trap cleanup EXIT
+ssh-keygen -q -t ed25519 -N "" -C "$comment" -f "$stage/key"
+chmod 600 "$stage/key"
+chmod 644 "$stage/key.pub"
 mkdir -p "$key_dir"
 chmod 700 "$(dirname "$key_dir")"
 chmod 700 "$key_dir"
-ssh-keygen -q -t ed25519 -N "" -C "$comment" -f "$key_path"
-chmod 600 "$key_path"
-chmod 644 "${key_path}.pub"
+install -m 600 "$stage/key" "$tmp_key"
+install -m 644 "$stage/key.pub" "$tmp_pub"
+mv "$tmp_key" "$key_path"
+mv "$tmp_pub" "${key_path}.pub"
 cat "${key_path}.pub"
 """
 

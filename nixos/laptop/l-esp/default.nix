@@ -102,8 +102,6 @@ in
 
   local.laptop.monitorLayouts.samsungLu28r55Desk = {
     enable = true;
-    left = "samsung:lu28r55:f23519db73329d63";
-    right = "samsung:lu28r55:f238aadb7335c99d";
     targetResolution = "3840x2160";
     internalScale = "1x1";
   };

@@ -5,10 +5,11 @@ keys:
   - &l-portal-root-dc8c31fb age1c6sq0uk8zppd5n3lp2nu2auf5s0mnuaw7drrgzpk4f4a94fnfq0svr7mgq
   - &l-portal-deadbeef age19xpat8fwf97nkrxcgatny48sz0chrhml5j5ksrqvkyqkpnzp6qjssf0zzs
   - &l-portal-deadbeef-5ce9cd91 age1g6kk24cwf0wwtme0p57zqfqdsmsf6gm6y9vhzrzpxx4y6p007ymqh0sq4h
-  - &l-envil-root age1t07vak4hlf47esar8temleglsa2c3lde24q6eu78aaq4a0n0ndqqc0mhp5
   - &l-envil-root-e4d7460b age17ks5rjvqawz9d3y2dn9ea8696r6wlxjew32enk82sjcpsp4tmarq8tnkge
+  - &l-envil-root-e4d7460b-b3b32b44 age1am5y7e7g38r9kfknl33vfufu6esq0l38gt47dq50angmt2xs4g2qxhks83
   - &l-envil-deadbeef age1h5wkymmlvxhhdlmjj55pdrcsffev06c0u9akvgtplfx3rfv4u9hqf0xejt
   - &l-envil-deadbeef-698d1871 age1ygsre7r2xlyc98m7yuarhs9l2n5yzwjp9l5nzuf2g6f4rqszfumsuvfqsd
+  - &l-envil-deadbeef-698d1871-1e5d4463 age1k8ffn2kp5dyulp7xsgdkf0nxvxew3sfvc2j0838lwprxrzw3evnqj6w40u
   - &l-esp-root age1057zl675g0wv59dvzylsu59a35dnv8sc4m8545avl60u5uvdrfpqhjp256
   - &l-esp-root-971de738 age1tkfa6mlg6yge7mrpak25p8s55mwwtkpmp6lgq2yk80uznxrzcapsgwfmvq
   - &l-esp-deadbeef age1vfresmphe0ahyn9vdtsqzzz72kt2lyd8nya376yk7yxjpc5p298qya76kz
@@ -199,10 +200,11 @@ creation_rules:
       - age:
           - *s-delta
           - *s-delta-b2ceebd9
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -219,10 +221,11 @@ creation_rules:
           - *s-k3s-tau
           - *s-k3s-tau-07a52808
           - age1pq1e4apvnj8fqr9089y5wgztqdfun6kpk09h4733t5w56seu4stt06p2rj2vsstyurmc32qpe6k55rccvrn5ctqqj025l84g9jz90dfrz7vxn20tdxvyvcqjvy3n93vzzwttgtpfpvq4vr82arfjk7x3lz2qw7a3xwhpp2x9exrej4tjk6n0gepw6548xwrxj7wjp4jsl620s6ywgy2gfzwkysa5uvhcmpsrpcsrrml89zhfq58a879wc8vtk8vw9r4e2zadcuan7f262me0ynds6yydzyumnpfr7a63k4ykt0axm0fgcv9362qd2zhdkj6jj80qxsyce6c547qzjkx85435sj0sxq0hqmjn25a45rz449jjd3qk4v9xytrlvfnpy3kgf06wv4my3wnke9q2679dvqewsze0wnzjxghtf9sqf559q79spkgelhm8vmkzyc65tygpjuyv2lckeevq6ary3e6l3a33gckgyhrtheuw4xx3zjusaacqhc6qtz3vm06jc8xlwh6nd5yg3qc26y2k8mj5pql2quqv7dqcam2zs29cz03znzye9mm4j78j54k3keutj62j7lf5mzfmyeqegy8c5hyhst9fs6t7nx7zfdq4jfnl5c3n9refvr6aycypu5fdk3p4w9kz9agrjvnmxduwjxxa8cn6s0ysm8hjptt0gxjn6zgypnrfy3sd4cezm5wn95hfeua8ue3ncq9y2u2pxr6gvjhn4f4h59cltlyp9v42hxe5jtn2vm593zej4f8dz6ex879593n66mlt0pg4x3ngge2vmv3mwgxxkqd4sa8q5z2g0cee2f7pg8tm7ykfunnr7n2qgdzd8mzdqls2qnn5kwy99xud9gs0s65cfvawgftky34ej3qen5sdtv3zgykx0yt8pupwut3s5qz6cltzjwp64an9amtkk8rsf9qw5gatpnqcvyx8rym0gv8g5d9x4cl25c6nem0sr39has22dyx4qjrxgdwx22axhfel0rn9a0k02e4r3tqe2s0z5rsmcu8282hcqv45z360dayy6vz2rmvkdgy242j5gq2e94hzxgrqp9yxecd2hyc4jj0tgjmp94j3naht280enpeyguuq36au4n34ejg0undq4xhw58rfckrdma5v3tek854h99xj46tcxp28hsufmez2xvsgtn3wrr90xtfnzefr47gcu9950w2agv38jpwgj4x29jr4vx9kgxv5d7rjscuu5vurz5h495a0tphadc5n09qtjqkmzgyr83lcet8kgngdq63yxy5hrj2wgrxvz96mpll22ym7ysyahf5tpjm2kk2tyl3h7yeypzm6suxhr74wywahp3wweuxcv2vsuf9vyu2dysujq3pw9a8fsuu93pyzaf3zg48varuq2svshktgaj3ch45kl7ns6yskf5zp6d4k7jjrv3gw53z78zc4vavmuchy0gr8pkr0w8gr0882mpkl6wy4jtmhayr2lm8vkq0junde0zq5y688m8fpjdfx52cjzcdsd6mk99pnql9v2qqw8pp7u5ls5y68g03yaye5nx6qfavkzta4zfr3z7vpherwz08aq8m75t5s5pzt99jh5uhzhads7724yg2yvzqyj8p5urhv549j3tln93thkw8rkeqx4zveypls5luueuxtpj9s20tzd3uwcuvpqtj5362gtaugc3kn7wexu7n7kg7vkrzczjn85mjvj4d8g3kxpag4v5pjd4z60h5fmw30t9f5cg5dd72853jlzz6eakl2k8nd89akvgckcgqjmwswkc0qes0k4ptc398u2rppev9czn48df5k6yg4u76galj73fumunyq3fnk2wjhythk7nqtk6guwz3q5kqmycrxl75w5awgjh57e52xnhffur23sr64u4tpza6j8wvwlkplh7nmk60y526nuy6
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -239,10 +242,11 @@ creation_rules:
           - *s-k3s-tau
           - *s-k3s-tau-07a52808
           - *s-k3s-sigma-key
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -260,10 +264,11 @@ creation_rules:
           - *s-k3s-tau-07a52808
           - *s-k3s-sigma
           - *s-k3s-sigma-95b6ee81
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -286,10 +291,11 @@ creation_rules:
           - *s-k3s-sigma
           - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -312,10 +318,11 @@ creation_rules:
           - *s-k3s-sigma
           - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -342,10 +349,11 @@ creation_rules:
           - *s-k3s-sigma
           - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -367,10 +375,11 @@ creation_rules:
           - *s-k3s-sigma
           - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -387,10 +396,11 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -407,10 +417,11 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -431,10 +442,11 @@ creation_rules:
           - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
           - *l-portal-deadbeef-5ce9cd91
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -476,10 +488,11 @@ creation_rules:
           - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
           - *l-portal-deadbeef-5ce9cd91
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -557,10 +570,11 @@ creation_rules:
       - age:
           - *l-portal-u
           - *l-portal-r
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-envil-llm-jail-root
           - *l-envil-llm-jail-user
           - *l-esp-root
@@ -595,17 +609,18 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
 
   - path_regex: '^(secrets/)*l-envil-default.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
 
   - path_regex: '^(secrets/)*s-test-vm-impermanence-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -727,10 +742,11 @@ creation_rules:
           - *s-k3s-sigma
           - *s-k3s-sigma-95b6ee81
           - *s-k3s-sigma-key
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -1012,10 +1028,11 @@ creation_rules:
           - *l-portal-root-dc8c31fb
           - *l-portal-deadbeef
           - *l-portal-deadbeef-5ce9cd91
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -1032,10 +1049,11 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -1057,10 +1075,11 @@ creation_rules:
     output_type: binary
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -1073,10 +1092,11 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef
@@ -1284,10 +1304,11 @@ creation_rules:
     encrypted_regex: ".*"
     key_groups:
       - age:
-          - *l-envil-root
           - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
           - *l-envil-deadbeef
           - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
           - *l-esp-root
           - *l-esp-root-971de738
           - *l-esp-deadbeef

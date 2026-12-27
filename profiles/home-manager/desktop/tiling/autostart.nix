@@ -12,7 +12,30 @@ let
   i3SpotifyCommand = config.local.i3.spotify.command;
   swaySpotifyEnabled = config.local.sway.spotify.enable;
   swaySpotifyCommand = config.local.sway.spotify.command;
-  displayStartupCommand = config.local.i3.display.startupCommand;
+  displayLayout = lib.attrByPath [ "local" "laptop" "displayLayout" ] { } os;
+  xorgDisplayLayoutCommand =
+    if
+      (displayLayout.enable or false)
+      && (displayLayout.xorg.enable or false)
+      && displayLayout ? command
+    then
+      "${displayLayout.command} --backend xorg --watch"
+    else
+      null;
+  swayDisplayLayoutCommand =
+    if
+      (displayLayout.enable or false)
+      && (displayLayout.sway.enable or false)
+      && displayLayout ? command
+    then
+      "${displayLayout.command} --backend sway --watch"
+    else
+      null;
+  displayStartupCommand =
+    if config.local.i3.display.startupCommand != null then
+      config.local.i3.display.startupCommand
+    else
+      xorgDisplayLayoutCommand;
   onePasswordGuiEnabled =
     (os.programs._1password-gui.enable or false)
     || hasPackage [
@@ -65,6 +88,7 @@ in
 
   local.tiling.generated.sway.autostart = ''
     exec ${pkgs.mako}/bin/mako
+    ${lib.optionalString (swayDisplayLayoutCommand != null) "exec ${swayDisplayLayoutCommand}"}
     ${lib.optionalString networkManagerEnabled "exec ${pkgs.networkmanagerapplet}/bin/nm-applet --indicator"}
     ${polkitAutostart "exec_always"}
     ${autotilingAutostart "exec_always"}

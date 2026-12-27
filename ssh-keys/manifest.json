@@ -1,6 +1,17 @@
 {
   "version": 1,
   "identities": {
+    "l-envil": {
+      "active": "17b480bf-f5b9-4223-ad54-ca7329179ad2",
+      "pending": "1e5d4463-eb14-4f9d-ab82-ca97ccdf37a6",
+      "previous": null,
+      "role": "user",
+      "sshTarget": "deadbeef@100.64.0.13",
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "ageAnchors": [
+        "l-envil-deadbeef"
+      ]
+    },
     "l-envil-llm-jail": {
       "active": "v1",
       "pending": null,
@@ -34,6 +45,17 @@
       "keyPath": "/root/.ssh/id_ed25519",
       "ageAnchors": [
         "l-esp-root"
+      ]
+    },
+    "l-envil-root": {
+      "active": "e4d7460b-f6ed-4959-8808-0e846dfc6838",
+      "pending": "b3b32b44-53df-40c4-9235-7556540e3037",
+      "previous": null,
+      "role": "root",
+      "sshTarget": "deadbeef@100.64.0.13",
+      "keyPath": "/persist/root/.ssh/id_ed25519",
+      "ageAnchors": [
+        "l-envil-root"
       ]
     },
     "l-portal": {

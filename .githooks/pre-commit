@@ -28,6 +28,34 @@ if git diff --cached --name-only -- flake.lock | grep -qx flake.lock; then
   scripts/check-prod-pins.sh
 fi
 
+# Overlay warning: an overlay is a bug fix / temporary workaround, so touching
+# one always gets a message. This covers the flake overlays tree as well as
+# inline overlays (`final: prev:` / `self: super:`) in host, HM, profile and VM
+# modules, and newly added uses of an exported overlay.
+overlay_def_re='(^|[^[:alnum:]_])(final|self)[[:space:]]*:[[:space:]]*(prev|super)[[:space:]]*:'
+overlay_use_re='(\.overlays\.|overlays[[:space:]]*=[[:space:]]*\[)'
+mapfile -d '' nix_staged < <(
+  git diff --cached --name-only --diff-filter=ACMR -z -- '*.nix'
+)
+overlay_changed=()
+for f in "${nix_staged[@]}"; do
+  case "$f" in
+    overlays/*)
+      overlay_changed+=("$f")
+      continue
+      ;;
+  esac
+  if git show ":$f" 2>/dev/null | sed 's/#.*//' | grep -Eq "$overlay_def_re"; then
+    overlay_changed+=("$f")
+  elif git diff --cached -U0 -- "$f" | grep -E '^\+[^+]' | grep -Eq "$overlay_use_re"; then
+    overlay_changed+=("$f")
+  fi
+done
+if [ ${#overlay_changed[@]} -gt 0 ]; then
+  echo "[hook] WARNING: overlay touched (bug fix / temporary workaround):" >&2
+  printf '[hook]   %s\n' "${overlay_changed[@]}" >&2
+  echo "[hook] document why it exists and remove it once upstream fixes it." >&2
+fi
 mapfile -d '' changed < <(
   git diff --cached --name-only --diff-filter=ACMR -z -- '*.nix'
 )
