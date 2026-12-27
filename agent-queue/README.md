@@ -59,9 +59,10 @@ runs `agentctl resume`.
 - Optional: `branch` (default `main`), `push` (default `true`).
 - The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
   result to the target branch.
-- **P0 is async and push-first**: coherent changes are committed and pushed to
-  the internal Git service immediately; validation runs afterwards and failures
-  are fixed and pushed again. Work is never kept local while waiting for checks.
+- **P0 issues and fixes are pushed directly to `main`**: commit and push every
+  coherent change to `main` immediately (async, push-first); never leave it
+  local or on a side branch, and validate afterwards/fix forward. Work is never
+  kept local while waiting for checks.
 - Before every P0 task edits files or pushes, the worker briefly considers how
   the work could harm the operator or their privacy, secrets, data, machines,
   or services, and chooses the least harmful, reversible path. This is short

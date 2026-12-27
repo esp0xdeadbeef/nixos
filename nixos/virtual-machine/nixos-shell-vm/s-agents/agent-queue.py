@@ -363,7 +363,11 @@ def build_goal_document(task: dict) -> str:
         f"repository: {task['repo']}\n"
         f"base_branch: {branch}\n\n"
         f"## Task (immutable)\n{task_text}\n\n"
-        f"## Acceptance (immutable)\n{acceptance}\n"
+        f"## Acceptance (immutable)\n{acceptance}\n\n"
+        "## Execution rules (immutable)\n"
+        "- P0 issues and fixes must be pushed directly to `main`: commit and push every "
+        "coherent change to main immediately (push-first), never leave work local or on a "
+        "side branch, and validate/fix forward after pushing.\n"
     )
 
 
