@@ -1449,6 +1449,177 @@ builds run on runners owned and managed by this infrastructure.
 - Backup target/retention/key custody; migration window; third-party
   input/image mirroring scope.
 
+## Boring dynamic infrastructure: NixOS backbone + k3s compute (proposal, 2026-12-27)
+
+### Goal
+
+Make the infrastructure boring and self-checking instead of hand-held: NixOS owns
+the immutable host/VM base and networking; k3s owns compute placement and
+workloads; one inventory/healthcheck layer makes drift and dead services visible
+without burning LLM tokens. This explicitly rejects self-modifying production
+or an autonomous agent changing live infra; automation is deterministic,
+reversible and reviewed.
+
+### Principles
+
+1. **NixOS is the backbone.** Hosts, VMs, base packages, kernel/network/firewall,
+   k3s agent configuration, storage mounts, SOPS access and trust zones remain
+   declared in pinned NixOS profiles/flakes. NixOS is not replaced by k3s.
+2. **k3s is the compute scheduler.** Application/workload placement uses
+   Kubernetes manifests plus node labels, taints, resource requests and
+   affinity/anti-affinity; ingress/service load balancing stays standard. Do
+   not create a separate flake per website/application; one host profile + a
+   workload manifest/GitOps layer is the normal path.
+3. **Trust zones are separate.** Prod, pre-prod/testing and lab/ephemeral
+   compute are separate clusters/zones with separate secrets, registries,
+   networks and authorities. A laptop or test node never joins prod as a
+   general worker.
+4. **Edge protocols stay on dedicated edge nodes.** Public HTTPS/ACME, DNS,
+   mail/DANE, TURN/WebRTC media and router/public-IP functions stay on
+   approved edge/host-network nodes; they are not dynamically scheduled onto
+   random or ephemeral machines.
+5. **No autonomous production changes.** Agents/CI may propose, test and build;
+   production promotion has deterministic gates and an operator step. No LLM
+   is in the periodic health loop.
+6. **Every resource has an owner, healthcheck, backup decision and inventory
+   entry.** A change is not done until its check exists and is green.
+
+### Target layers
+
+#### A. Host/VM layer (NixOS)
+
+- Use reusable profiles for host roles: hypervisor, k3s server, k3s agent,
+  edge/proxy, DNS/mail/TURN edge, storage/backup, lab, ephemeral compute.
+- A host's flake/module describes only its role, hardware, networking and trust
+  zone; sites/apps become workload manifests, not new host flakes.
+- Keep pinned NixOS closures and rollback generations. Hosts pull/build via the
+  internal cache/supply path; production nodes have no arbitrary internet
+  egress.
+
+#### B. Compute layer (k3s)
+
+- One small control plane per trust zone (prod, pre-prod/testing, lab/ephemeral;
+  do not mix prod and lab in one scheduler).
+- Workloads declare resource requests/limits, node labels (for example
+  `capability=public-ip`, `capability=gpu`, `capability=turn`, `zone=...`) and
+  taints where needed. The standard k3s scheduler picks an eligible online
+  node; Services/Ingress provide load balancing.
+- Stateful workloads (databases, PVCs, backups) have explicit node/storage
+  affinity and are never scheduled on ephemeral/laptop nodes.
+- Router/network functions that need host networking run as a dedicated
+  workload with `hostNetwork`, explicit capability selector and anti-affinity
+  against other router replicas; only approved edge nodes with the required
+  interface/VRF/IP capability are eligible. A failover moves the workload only
+  to another eligible node, never to a random laptop.
+
+#### C. Inventory and dynamic online nodes
+
+- Maintain one deployment inventory for hosts/VMs/containers/services:
+  canonical/legacy name, type, environment, owner, capabilities (CPU/RAM/GPU,
+  public IP, storage, edge role), trust zone, healthcheck, backup class and
+  secrets scope.
+- A small node-labeler/liveness job maps inventory/live facts to k3s node
+  labels and cordons offline nodes; native k3s Node status is the first source
+  of truth for online/offline. No custom scheduler is needed initially.
+- When `l-esp` or another laptop is online it may join an **ephemeral/lab**
+  cluster as a tainted node (`ephemeral=true:NoSchedule`) for stateless batch
+  chunks, tests or build-only jobs. It never receives prod secrets, PVCs, prod
+  router/DNS/mail/TURN workloads or customer data; when it disappears, k3s
+  reschedules stateless jobs and cordons it automatically.
+- Nix cache/build updates remain Nix/remote-builder work (prebuild authority,
+  cache/copy timers): when `s-sigma`/`s-tau`/builders are online, schedule
+  cache refresh/build jobs there; do not force Nix store maintenance through
+  k3s application workloads.
+
+#### D. Monitoring and self-checking (zero-token)
+
+- Deterministic healthchecks on two independent hosts: systemd units, k3s
+  nodes/pods, HTTP/TLS expiry, DNS/DNSSEC, mail ports and authentication, TURN
+  and media ports, disk, backup freshness, UPS/network/UniFi checks and
+  inventory convergence.
+- Alerts only on state change; dead-man's switch between monitors; no periodic
+  LLM calls. Local model inference is invoked only for triage after an alert.
+- Safe restart/watchdog behavior only; no blind reboot or data mutation.
+- Every alert links to the inventory entry, runbook and owner.
+
+#### E. Delivery and agent boundary
+
+- Self-hosted forge + one simple runner pipeline (see earlier sections) runs
+  diff/supply-chain checks and tests. Production deployment is operator-gated;
+  `agent-testing`/`agent-prod-testing`/`agent-prod` remain separate roles.
+- Nodes/workloads are compared against the inventory and manifests; drift is
+  reported, not silently auto-fixed on prod.
+
+### What not to do
+
+- Do not build a custom Kubernetes operator/scheduler or self-modifying infra
+  before standard labels/taints/affinity fail to solve a measured problem.
+- Do not move prod databases, DNS, mail, TURN or the router onto laptops or
+  ephemeral nodes.
+- Do not create a flake per site/workload; do not put customer/prod data on
+  shared/test clusters.
+- Do not let agents auto-merge/deploy prod or run periodic LLM health checks.
+- Do not big-bang rename `s-*` resources; add canonical/legacy inventory first
+  and rename by category with aliases.
+- Do not scan external/family targets; pentest only allowlisted lab/owned
+  replicas, with passive checks or an operator-approved window for prod.
+
+### Phased path
+
+1. **Freeze and inventory:** no big migrations; build resource/healthcheck
+   inventory, alias map for `s-*`, back-up/restore checklist and zero-token
+   monitor skeleton (including UniFi checks).
+2. **Normalize NixOS roles:** extract reusable host profiles; separate system
+   configuration from workload manifests; establish stable labels/trust zones.
+3. **Split k3s clusters by trust zone:** prod only what is ready; lab/ephemeral
+   cluster for `l-esp` and disposable jobs; static node labels/taints first;
+   move stateless workloads gradually, stateful only with explicit storage and
+   backup rules.
+4. **Dynamic placement:** online/offline cordon via native node status,
+   ephemeral batch jobs on tainted laptops, Nix cache/build timers on online
+   builders; prove prod never schedules onto them.
+5. **Router/edge placement:** capability labels, hostNetwork node affinity,
+   anti-affinity and failover across approved edge nodes; test router loss and
+   rollback before production use.
+6. **Health/alert/backup integration:** alerts only on changes, dead-man
+   switch, restore tests and runbooks; all services in inventory.
+7. **Agent roles and promotion gates:** implement only after the boring base is
+   stable and measured; keep prod operator-gated.
+
+### Acceptance criteria
+
+- [ ] Every host/VM/container/service has an inventory entry with healthcheck,
+      owner, trust zone and backup decision; `s-*` legacy names map to canonical
+      names without a big-bang rename.
+- [ ] Zero-token monitors on independent hosts detect a stopped service, dead
+      node, expired cert, failed backup, DNS/mail/TURN regression and UniFi
+      outage, and alert on state change; dead-man's switch works.
+- [ ] `l-esp`/ephemeral nodes can run stateless lab/batch chunks when online
+      and are automatically excluded when offline; prod secrets/data/router
+      cannot be scheduled there.
+- [ ] Prod, pre-prod/testing and lab compute are separate k3s trust zones;
+      workloads are scheduled by resource/capability labels with load balancing;
+      no per-site flake is required.
+- [ ] Router/edge workload can fail over only between approved capable nodes and
+      is never placed on ephemeral hardware; edge DNS/mail/TURN contracts still
+      pass.
+- [ ] A change without a registered healthcheck or without green checks does
+      not count as done; prod deploys require operator approval.
+- [ ] A restore test and rollback path exist for the core services; no LLM
+      token is consumed by the periodic check loop.
+
+### Open decisions / inputs needed
+
+- Which hosts/VM/laptop classes may join which trust zone and which can be
+  ephemeral compute; resource limits and GPU/model-chunk policy for `l-esp`.
+- Which workloads are stateless/stateful and which need hostNetwork edge
+  capabilities; initial router failover topology.
+- Where the zero-token monitor and dead-man's switch run; alert destination;
+  UniFi recovery/ownership boundary.
+- Which existing `s-*` names to canonicalize first versus keep as legacy
+  aliases; who owns each inventory entry.
+- Backup/restore target and retention; review cadence for periodic updates.
+
 ## Profile Boundary Notes From 2026-06-29 Audit
 
 These were noticed while moving GUI applications out of NixOS package sets and
