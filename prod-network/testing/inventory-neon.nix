@@ -308,10 +308,11 @@ let
           # with DNS_RENDERER_CONTRACT_DIVERGENCE and s-router-neon-new could
           # not be instantiated on s-sigma.
           #
-          # The PPPoE peer publishes the provider's resolver address; the site
-          # materializes it in this file at boot, exactly as cobalt does from
-          # its DHCP answer. The model names WHERE the upstream is published,
-          # never the address.
+          # Parse the PPPoE IPCP ms-dns advertisement (usePeerDns = true below)
+          # and materialize it into this configured runtime source file at boot
+          # and on reconnect. The model names WHERE the upstream is published,
+          # never the address; no static fixture/SOPS copy is injected in this
+          # dynamic provider-DNS mode (FS-030/FS-050/FS-140).
           dnsFile = "/run/secrets/isp-dns";
           allowFrom = [
             dnsRuntime.requesters.access-vlan2.clientIpv4
@@ -336,7 +337,9 @@ let
             interface = "wan";
             runtimeInterface = "ppp0";
             defaultRoute = true;
-            usePeerDns = false;
+            # Dynamic provider-DNS mode: the PPPoE IPCP ms-dns advertisement is
+            # materialized into the configured dnsFile on connect/reconnect.
+            usePeerDns = true;
             mtu = 1492;
             credentials = pppoeCredentials;
             ipv6 = {
