@@ -1,4 +1,8 @@
 let
+  # Shared with Open WebUI for RAG embeddings; keep this in the model set so
+  # there is one source of truth for the Ollama-hosted embedding model.
+  embedding = "qwen3-embedding:0.6b-q8_0";
+
   # Small enough to keep available on nearly every Ollama host.
   baseline = [
     # General-purpose multimodal model.
@@ -8,7 +12,7 @@ let
     "qwen3.5:4b-q4_K_M"
 
     # Multilingual and code-aware embedding model.
-    "qwen3-embedding:0.6b-q8_0"
+    embedding
 
     # DeepSeek-R1-0528-Qwen3-8B.
     #
@@ -101,7 +105,7 @@ let
   ];
 in
 {
-  inherit baseline;
+  inherit baseline embedding;
 
   workstation = baseline ++ workstationExtra;
 

@@ -426,11 +426,7 @@ in
     {
       local.mail.mailboxSets = {
         enable = true;
-        names = [
-          "mailbox-001"
-          "mailbox-002"
-          "mailbox-003"
-        ];
+        names = profiles.mail.inventory.clusterMailboxSets;
         accountNames = [
           "mail-account-001"
           "mail-account-002"

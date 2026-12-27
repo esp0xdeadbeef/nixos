@@ -1,3 +1,11 @@
 {
-  "tasks": []
+  "tasks": [
+    {
+      "id": "p0-repo-watcher-secret-email",
+      "repo": "nixos",
+      "priority": "P0",
+      "task": "Implement the P0 repo watcher and secret-read alerting in the nixos repository for s-agents. Clone/sync all repositories of the esp0xdeadbeef owner into the s-agents VM under /persist/home/deadbeef/github (or the persisted github mount) with a periodic fetch/sync watcher. Add a good-faith secret-access watcher/pi tool-hook that detects reads of SOPS/age keys or decrypted secret paths during P0 tasks; when secrets are read by a P0 task, send an email alert to the operator (use a sensible existing mail/notification path or document the required address/credentials in SOPS) and write an audit record. Also implement the SOPS display guard: direct plaintext display of sops decrypt/secret files is an ERROR; piped/redirected reads are allowed with a WARNING and audit entry. Assume good-faith agents (bypass is possible, not a security boundary). Keep P0 async/push-first: commit and push immediately, validate afterwards, fix and push again.",
+      "acceptance": "Run nix fmt and nix eval for the affected s-agents/nixos configs; show the watcher/tool-hook behavior with positive/negative checks; document control paths and test evidence in the commit/report; push all changes to main before/while validating."
+    }
+  ]
 }

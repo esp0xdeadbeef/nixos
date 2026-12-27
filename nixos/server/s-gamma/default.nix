@@ -55,7 +55,7 @@ in
     enable = true;
     # Discover every hosted mailbox set secret. The account allow-list remains
     # explicit so external client-only credentials never reach this server.
-    names = profiles.mail.inventory.hostedMailboxSets;
+    names = profiles.mail.inventory.edgeMailboxSets;
     accountNames = profiles.mail.inventory.hostedMailAccounts;
   };
 
