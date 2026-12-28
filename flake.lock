@@ -2309,11 +2309,11 @@
     "pin-refresh-source": {
       "flake": false,
       "locked": {
-        "lastModified": 1798436984,
-        "narHash": "sha256-lk/4D++isznSK2UU+WRkWP2VL8xX2WzHaQZ2Ezh2UG0=",
+        "lastModified": 1798437262,
+        "narHash": "sha256-PJLKsPi3GHrp2n7VEkJLsNwVJto+OQTPskQEex2+d4A=",
         "owner": "esp0xdeadbeef",
         "repo": "nixos",
-        "rev": "68cd6dfa8969a31bd79f654725a39194a3c43669",
+        "rev": "09a11785e2d681ea34ed88b8a49a014035d3ad1d",
         "type": "github"
       },
       "original": {
