@@ -84,3 +84,9 @@ Use the model+serial selector as the default in a host's
 stable when the connector name (DP-1/DP-7/HDMI) or EDID transport changes. A
 connector name or `edid:<fnv64>` hash is only a fallback. Test Sway commands
 without applying them with `display-layout --backend sway --dry-run`.
+
+Xorg can expose the same MST monitor under a completely different connector
+name than Sway (for example `DP-2-1-6` in Xorg versus `DP-7` in Sway). The
+serial selector is resolved from the monitor EDID in both backends, so the
+position does not depend on those names. The watchers reapply the layout after
+Sway output events and DRM udev events, respectively.
