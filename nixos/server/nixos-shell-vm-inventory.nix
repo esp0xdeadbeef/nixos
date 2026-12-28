@@ -370,19 +370,6 @@ let
         "usb-host,vendorid=0x0846,productid=0x9072,bus=xhci.0"
       ];
     }
-    {
-      name = "s-ap-alfa";
-      description = "cobalt ALFA 2.4GHz AP (rt2800usb) on the cobalt trunk";
-      persistentDisk = false;
-      stopGraceSeconds = 30;
-      qemuArguments = [
-        "-usb"
-        "-device"
-        "qemu-xhci,id=xhci"
-        "-device"
-        "usb-host,vendorid=0x148f,productid=0x3070,bus=xhci.0"
-      ];
-    }
   ];
 
   allVmNames = map (vm: vm.name) vms;

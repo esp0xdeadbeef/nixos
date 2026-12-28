@@ -1104,7 +1104,7 @@ def cmd_wifi_rotate(args: argparse.Namespace) -> int:
         "Two-generation rollover: SEED is new, OLD-SEED holds the previous seed and PSKs.\n"
         "Deploy order and safety:\n"
         "  1. commit the new SOPS file and deploy it to every AP and client:\n"
-        "       APs: s-nodus (wifi-ap), s-ap-nighthawk, s-ap-alfa, s-router-cobalt-prod\n"
+        "       APs: s-nodus (wifi-ap), s-ap-nighthawk, s-router-cobalt-prod\n"
         "       clients: l-portal, l-portal-unstable, l-esp, l-envil\n"
         "  2. clients keep both SEED and OLD-SEED profiles; s-nodus keeps the old\n"
         "     cobalt-clients BSS on 2.4 GHz until 24h with new>0 and old=0 stations\n"

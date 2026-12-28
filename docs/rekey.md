@@ -82,7 +82,7 @@ separate rotation problem and are not handled by this manifest.
 ## WiFi seed and PSKs
 
 `secrets/s-router-cobalt-wifi.yaml` is the shared secret read by the APs
-(`s-nodus`, `s-ap-nighthawk`, `s-ap-alfa`, `s-router-cobalt-prod`) and clients
+(`s-nodus`, `s-ap-nighthawk`, `s-router-cobalt-prod`) and clients
 (`l-portal`, `l-portal-unstable`, `l-esp`, `l-envil`). It holds two generations:
 
 ```yaml

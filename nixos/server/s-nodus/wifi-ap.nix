@@ -2,7 +2,7 @@
 
 # Host-level Wi-Fi AP for s-nodus using the on-board MediaTek MT7996
 # (Wi-Fi 7, tri-band).  This reuses the SAME implementation the cobalt AP VMs
-# (s-ap-nighthawk / s-ap-alfa) run: ../wifi-ap.nix (the shared hostapd builder,
+# (s-ap-nighthawk) runs: ../wifi-ap.nix (the shared hostapd builder,
 # SSID derivation, VAP creation, runtime PSK from /run/secrets/cobalt-wifi) and
 # ../wifi-ssids.nix (the plane set), but hosted on the s-nodus host rather than
 # in a VM.  The MT7996 has full mainline AP support (driver mt7996e: 3 radios,

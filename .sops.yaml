@@ -83,7 +83,6 @@ keys:
   - &s-router-cobalt-new age1qgcwdynlj2jv3kh6j68n9lw5glr9un2s9aj8j9grdxqd37rq8epqcuc2nj
   - &s-router-cobalt-new-d95d8ba4 age10gpwvznrq2ljh6z7jswtuj2unszcuh77ydc09x5e47t3l80agghql0tavt
   - &s-router-cobalt-prod age1qxvlvuctt9ksdka63uw9n8naeyrvcv3x64dxn404vgnh96hh5yhq0jlp5m
-  - &s-ap-alfa age18lxdtlsj0xks66wmplzsttp2wy60yrh7hmt06a9z0r385xxfcqjsrhpyhm
   - &s-mail-classifier age1elpsqft4da686ftu0237uv0vsc5zqcjcd2xphust5cmu2yk99epskk5r6c
 
   - &s-k3s-sigma-prod age1pq1s99rv7rq9j62frq4s577jdnq4z3s5z8x8n2fqn54ct97vqu658gkwfcnv45xyxa40zr5sd7z90kqgf7swj02dzzxsny3j8xqnuwqvtdjwl82g87ml2pquk99lvmfjvl6quf242xuhv7722m89jsfxqqn422z2r3nwdqz7jk037aser3zfyew39y7xe475znqunpquxjrevyhxhh36jxjx2wzwxnhht4h0ad2x6alu7ush6ezmmtp0jjmf936gshuuy0wz3680qqnafftqf6uskmmmdcdwvap4s79c3fnfc73gs5z89mqdan8egjtku6u49wlp2yvv9ulwcsl7k3r443cyh7xw5d2xet7yj44nv4kzvljyvas2uqykp6hd7usvjcjrz9hrqpz5nffyzxk63dtpqyxkm6z8m43wup0wkve0ym6f8s6dcs2k87n93u0kzsfyt9ppvyp6flzjj9u0djzwyhwhd6tulrjw9egy6gfpy648dgykagddyqufzexy9lqnz5py29rcvtgnzpeym92tauykxwaesp3wxxyp3nzhs4gv936sxzvlxun7djensr8yhg3jgrt03uz3ww7w2sl3ddpnne596el49yfpyzj89rnken3smpjnun0fpnncvj8t4crd7yt3qwmqsz35tjmk777qyw2t6zn6dluwyl8r9wqq3ncnc2e0j9zu84g3ath9dzmy30z23ma5av3ruc5jk742kxwavlu8ajcejcnc2y93yauws5kw5jy64zj9dat7f2zkg8mrtx8vap73dpg7pc6dulez8k68rvmqp004zg73svt4fn2j382she7t28zjdaqvu58dq66htge8v35dfgj5xdkumppgwgv3h7wyettxsykva3uqq69fw5kfvup4ye77eu38xpdkqfx2ns8wy0ksgn9njdnmzdxcq72rhcfhcaaetxjldl9u5423hvcw3m9xtsxesaf5decrc5cseee35rrqzk78xlclj9xk4aautun4m7enwjw2u8xx47pau9jg7mt7h7fet2tqwf46v8fepc2d4svchw2j7lsvr985alr8r9t94yqkyfr57kwk8q429glk2440uwflf7ur9twf0rsfj8kg7us27nveltfteyt259lfn9c8unf3mpzax5eqqnpkpjxxvzaycew89r497mndmv79xutzsyu0cyqf47tr4wy230s9psp63n6w9p0rtp8q3we3rpnz7c6wk5wred393p5ll65knk65pl2qdp82gmms9z6hmphquzrn962997lpjrvntxqtwgn83slfrsrycxmddkx93wp9pay258yfr6876573xckawqkkm6qprcqy33fsrqj3uwdz8px8yt3ra9cjep8kjmzkkjup542m4amk340s6tumw8c7ypnpmvv9h9t0cqy6uxayevf366pgh2jua6znuescl2yxgp02s7tyyt36eysn2t63zxmuyuh0dts9akr4mm9cg4sywysvfyfp2ddy79c7xw4rf5hf07qs3a63wqqd5jxqqe8w696vvrsrdv4vefqvz63kw2qq8yxks5yl26z9kmkacrrlag9dg5ucj8pr3l3gxvyr7aqx4zskkyvwtxaazz98p58ely6dgwx8lzwfr2jpfjzc9g5varm4gxkrxh282ury9vsvs6we7xrvayfq2hgn874e2kzxgywz99ze84fny0hje5ugv0f5j9qta9f2pmuzv2s4yc92uma84nekcjzyuvnt5slzahp3nphz3gqtxdxpk64939ann8a0z4jgakg77jex576cyvwcetg7y5ra75jqvuhz8lxfjc5w9sex5vsklzju2arlxlyrs8nryrek4kf7jynvcecdnjj0f6497ghencttxmfpaeglykyrf4980zw7yf5aqww265qj6dxhzj5zdqv00puvfdntgjgm8nq
@@ -634,7 +633,6 @@ creation_rules:
           - *s-router-cobalt-new
           - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
-          - *s-ap-alfa
           - *s-mail-classifier
 
   - path_regex: '^(secrets/)*general-.*\.(env|ya?ml)$'
@@ -1259,7 +1257,6 @@ creation_rules:
           - *s-router-cobalt-new-d95d8ba4
           - *s-router-cobalt-prod
           - *s-router-cobalt-prod
-          - *s-ap-alfa
           - *s-nodus
           - *s-nodus-eec070a6
           - *s-agents-u

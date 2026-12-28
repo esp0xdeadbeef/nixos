@@ -33,7 +33,7 @@ until then all paths, hostnames, SOPS files and service names keep the
   `s-agents` or other experimental keys there.
 - Non-protected hosts get the break-glass grant from the explicit
   `profiles/nixos/ssh/s-agents-authorized-keys.nix` profile: `s-sigma`,
-  `s-tau`, `s-ap-alfa`, `s-ap-nighthawk` and `s-nebula-cobalt` import it
+  `s-tau`, `s-ap-nighthawk` and `s-nebula-cobalt` import it
   directly; the remaining hosts use the explicit host lists below. `nixos-shell`
   host-config router shapes already declare their own `s-agents` key set and
   are not changed by this profile.
