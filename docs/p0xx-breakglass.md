@@ -12,7 +12,7 @@ until then all paths, hostnames, SOPS files and service names keep the
 - Runs as a `nixos-shell` VM on `s-sigma` at Nebula mesh address
   `100.64.0.19`; persisted state lives under `/persist` on the hypervisor's
   `s-agents` VM persist directory.
-- Runs the serial privileged `P000`-`P199` queue worker (`agent-queue.service`), the Pi
+- Runs the concurrent privileged `P000`-`P199` queue-grabber worker (`agent-queue.service`), the Pi
   agent chat and helpers, router-bot services, and the repo/secret watchers.
 - Has declarative SSH access to the fleet as a break-glass host: the
   `s-agents` identity in `ssh-keys/manifest.json` is trusted on the machines
@@ -80,11 +80,12 @@ until then all paths, hostnames, SOPS files and service names keep the
 
 ## Services and control paths
 
-- `agent-queue.service`: serial P0 queue worker. State is under
+- `agent-queue.service`: concurrent P0 queue-grabber worker (adaptive off→low→high→max ladder, retries at off first, no deepseek-v4-pro). State is under
   `/persist/agent-queue/` (`state.json`, `jobs/`, `sessions/`, `current.pid`,
   `PAUSE`); operator controls are `agentctl status|pause|resume|kill`.
-  The queue file is `agent-queue/queue.json`; queue tasks are consumed and
-  deleted after completion by the planned RPC goal runner.
+  The queue file is `agent-queue/queue.json`; queue tasks are consumed when a
+  grabber worker pops them and completed via adaptive segment goals plus
+  post-check/validation and verified push.
 - `agent-chat` + `agent-chrome`: persistent Pi tmux chat and headless
   Chromium debugging endpoint on loopback.
 - `repo-watch.timer`: periodic fetch/sync of the owner's repositories into
@@ -185,11 +186,11 @@ This protection contract is documented as a P0 change
 
 Exact rule:
 
-- Only `P000`-`P099` (prod/urgent/direct fix; main push allowed, serial
-  worker, direct main push-first) may push directly to `main`, and only through
+- Only `P000`-`P099` (prod/urgent/direct fix; main push allowed, serialized queue-grabber worker,
+  direct main push-first) may push directly to `main`, and only through
   the trusted `s-agents` break-glass worker/operator path. `P000`-`P099`
-  issues/fixes still push directly to `main` immediately (push-first), validate
-  afterwards and fix forward.
+  issues/fixes still push directly to `main` immediately (push-first), after the
+  max post-check and pre-prod validation gates pass.
 - `P100`-`P199` (pre-prod urgent but no fire) must never push directly to
   `main` or `testing`: it routes only to a preprod/task branch (default
   `preprod/<task-id>`) and a reviewed PR; on creation/activation the worker

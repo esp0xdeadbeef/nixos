@@ -3,23 +3,56 @@
 This worker runs on the P000-P099/break-glass box; see `docs/p0xx-breakglass.md`
 for its declarative access, SOPS identity, recovery and naming.
 
-The long-running `agent-queue` service on `s-agents` polls
-`agent-queue/queue.json` on `main` from the operator-owned internal Git service
-and runs one task at a time with `pi --mode rpc --approve`.
+The long-running `agent-queue` service on `s-agents` is a concurrent queue
+grabber: it polls the operator-owned internal Git queues, pops ready items into
+parallel task workers, and segments each item onto a shared segment work queue
+grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
+`deepseek-flash` with an adaptive thinking ladder
+(`AGENT_QUEUE_THINKING_LADDER`, default `off,off,off,low,low,high,max`):
 
-For each task the worker writes an immutable goal file under
-`/persist/agent-queue/jobs/<task>/goal.md` plus a fresh snapshot of the
-mandatory operating docs at `/persist/agent-queue/jobs/<task>/p0-context.md`
-(both outside the repo), sends `/goal @<goal-file> @<context-file>` as an RPC
-`prompt` message, and consumes RPC events until the goal extension verifies the
-spec hash plus a new solution commit and the run settles. The goal extension
-inlines both files in full into the system prompt on every turn, so the
-mandatory docs are always loaded without relying on the model choosing to read
-them. The worker then enforces a mandatory push, verifies the remote branch
-contains the solution commit and the working tree is clean, and only then marks
-the task `done`; otherwise it leaves the task failed with the job artifacts.
-The worker timeout aligns with the 24 h goal loop cap (default 25 h including
-grace) and can be overridden per task with `timeout_seconds`.
+1. **Start at off/none**: every task attempt, translator/segmenter, segment
+   executor, post-check and pre-prod validator begins with thinking `off`.
+   The whole attempt is retried at the same/lower tier before escalating, so
+   the cheap `off` agents get several tries first.
+2. **Translate/segment**: one non-interactive `pi --print` call turns the
+   immutable task goal + mandatory P0 context into 1..12 concrete JSON
+   segments (ids, instructions, acceptance, `depends_on`, optional per-segment
+   `thinking`). The planner may assign subagents `off`/`low`/`high`/`max`, but
+   the worker clamps each segment to the planner's current level; max is only
+   reached after repeated failures and can re-segment the complex item over
+   `low`/`off` subagents.
+3. **Segment execution**: each segment runs in its own git worktree via
+   `pi --mode rpc --approve` with `/goal @<segment-goal> @<p0-context>` at its
+   chosen/clamped thinking level; multiple segments and tasks run concurrently.
+   Each segment commits locally and never pushes.
+4. **Python parse self-check (explicit escape hatch)**: changed `.py` files
+   are compiled/parsed. On a parse error the worker opens a clearly logged,
+   audited escape hatch (`ESCAPE HATCH:` in `worker.log`, plus
+   `parse-selfcheck.json` in the job directory): it spawns a `deepseek-flash`
+   high-thinking self-check agent that may edit only the broken files, commits
+   with `fix(parse-selfcheck): ...`, and the worker re-parses before
+   continuing. `.githooks/pre-commit` rejects syntax-broken staged Python, so
+   relying on this hatch as a shortcut is not allowed.
+5. **Post-check + pre-prod validation**: after segment integration
+   (cherry-pick, dependency waves), the post-check reviews the integrated diff
+   against the parent task/acceptance at the current ladder level. Every
+   `P000`-`P099` item and every post-check that needs runtime validation then
+   runs the read-only validation agent (also on the ladder) before the push.
+6. **Single verified push**: queue consumption and branch pushes are serialized
+   by global gates; before pushing, the task branch is rebased onto the latest
+   remote branch. The worker verifies the remote contains the solution commit
+   and the working tree is clean, and only then marks the task `done`.
+
+For each task the worker still writes `/persist/agent-queue/jobs/<task>/goal.md`
+and a fresh mandatory-doc snapshot at
+`/persist/agent-queue/jobs/<task>/p0-context.md` (outside the repo), plus
+`segments.json`, `postcheck.json`, `validation.json` and per-segment
+`segments/<id>/` artifacts. The mandatory docs are inlined in full for every
+segment goal so no agent relies on choosing to read them. The worker timeout
+aligns with the 24 h goal loop cap (default 25 h including grace) and can be
+overridden per task with `timeout_seconds`; one-shot phases and segments have
+their own bounded defaults (`AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS`,
+`AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS`).
 
 ## Priority bands (P000-P999)
 
@@ -28,7 +61,7 @@ is the whole meaning; no separate short priority names exist.
 
 | Band | Meaning | Routing / push policy |
 | --- | --- | --- |
-| `P000`-`P099` | prod/urgent/direct fix; serial P000-P099 worker, push-first | May push directly to `main`; default branch `main`. |
+| `P000`-`P099` | prod/urgent/direct fix; privileged P000-P099 queue-grabber, push-first | May push directly to `main`; default branch `main`. |
 | `P100`-`P199` | pre-prod urgent but no fire | Preprod/task branch + PR only; default `preprod/<task-id>`; never `main` or `testing`. On creation/activation notify the P000-P099 queue/operator. |
 | `P200`-`P999` | testing/wishlist; must be implemented someday, nice-to-have | Testing branch `testing` and `agent-queue/testing-queue.json` only, plus low-priority VM `s-testing-lowprio`; never `main`. On creation/update notify the related P100-P199 task/operator. |
 
@@ -141,9 +174,10 @@ Boundary meanings:
 ### Band execution and push rules
 
 - **`P000`-`P099` (prod/urgent/direct fix)** may push directly to `main`:
-  commit and push every coherent change to `main` immediately (push-first),
-  never leave work local or on a side branch, and validate afterwards/fix
-  forward.
+  commit and push every coherent change to `main` immediately (push-first)
+  through the worker's single serialized push gate, after the max post-check
+  and pre-prod validation phases pass; never leave work local or on a side
+  branch.
 - **`P100`-`P199` (pre-prod urgent, no fire)** never push to `main` or
   `testing`: they push only to their explicit preprod/task branch and go
   through a pull request/review before merge. Creation/activation emits
@@ -269,17 +303,22 @@ the existing `nixos-shell-vm-manager` `<vm>-vm.service` units).
 (`local.testingLane.enable = true`), for `P200`-`P999` wishlist/testing work and
 non-blocking tests. It never auto-starts, has low CPU/IO/memory priority, uses
 user-mode networking and carries no prod secrets; it is separate from `s-agents`
-(the serial `P000`-`P199` worker) and all prod VM units. See
+(the privileged `P000`-`P199` queue-grabber) and all prod VM units. See
 `docs/nonprod-testing-lane.md`, including the defined
 `nixos-shell-vm-manager` priority/lazy-build follow-up.
 
-## Context-scoped parallel lanes
+## Queue-grabber concurrency and context lanes
 
-`agent-queue/context-lanes.py` provides the queue accelerator lock layer:
-per-context lane locks let different contexts execute in parallel while
-`global-consume`/`global-push` gates keep shared queue consumption and branch
-pushes serialized; a bounded scheduler enforces concurrency limits. Prove the
-contract hermetically with:
+The worker runs `AGENT_QUEUE_TASK_WORKERS` task workers (default 2) and
+`AGENT_QUEUE_SEGMENT_WORKERS` segment executors (default 4) in one process.
+Queue consumption and final pushes are serialized by global gates; segment
+worktrees are isolated; post-check/validation run before the single push.
+
+`agent-queue/context-lanes.py` also provides the standalone per-context lane
+lock layer: per-context lane locks let different contexts execute in parallel
+while `global-consume`/`global-push` gates keep shared queue consumption and
+branch pushes serialized; a bounded scheduler enforces concurrency limits.
+Prove the contract hermetically with:
 
 ```sh
 python3 agent-queue/context-lanes.py --selftest

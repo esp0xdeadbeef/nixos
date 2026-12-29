@@ -25,6 +25,42 @@ scripts/check-ssh-keys.sh
 scripts/check-flake-lock-paths.sh --staged
 scripts/check-agent-queue-json.py --staged
 
+# Python parse gate: don't let an agent take the shortcut of committing a
+# syntax-broken .py file and relying on the queue's high-thinking
+# parse-selfcheck escape hatch to repair it later.
+mapfile -d '' py_staged < <(
+  git diff --cached --name-only --diff-filter=ACMR -z -- '*.py'
+)
+if [ ${#py_staged[@]} -gt 0 ]; then
+  echo "[hook] parsing staged python files..."
+  python3 - "${py_staged[@]}" <<'PYPARSE'
+import subprocess
+import sys
+
+failed = []
+for rel in sys.argv[1:]:
+    proc = subprocess.run(
+        ["git", "show", f":{rel}"], text=True, capture_output=True
+    )
+    if proc.returncode != 0:
+        continue
+    try:
+        compile(proc.stdout, rel, "exec")
+    except (SyntaxError, IndentationError, ValueError) as exc:
+        failed.append(f"{rel}: {exc}")
+if failed:
+    print("[hook] staged Python parse error(s):", file=sys.stderr)
+    for item in failed:
+        print(f"[hook]   {item}", file=sys.stderr)
+    print(
+        "[hook] fix the source; the queue parse-selfcheck escape hatch is not "
+        "a normal shortcut.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+PYPARSE
+fi
+
 if git diff --cached --name-only -- flake.lock | grep -qx flake.lock; then
   scripts/check-prod-pins.sh
 fi

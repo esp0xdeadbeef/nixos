@@ -1,26 +1,46 @@
 #!/usr/bin/env python3
-"""Long-running P0 agent queue worker on s-agents.
+"""Queue-grabber PXXX agent worker on s-agents.
 
-Polls agent-queue/queue.json from the operator-owned internal Git service,
-writes an immutable goal file plus a snapshot of the mandatory P0 operating docs
-outside the repo, runs `pi --mode rpc` in a fresh clone of the target
-repository, sends `/goal @<goal-file> @<context-file>` over RPC stdin (the goal
-extension inlines both into the system prompt every turn), and enforces a
-verified push before recording the task done in /persist/agent-queue/state.json.
+Polls the operator-owned internal Git queues, grabs items into parallel task
+workers, and for each item:
+
+1. translates/segments it with the adaptive thinking ladder (default
+   `off,off,off,low,low,high,max`, so every agent starts at off/none);
+2. puts the segments on a shared work queue grabbed by concurrent executor
+   agents in isolated worktrees; the planner may choose a lower/off thinking
+   level per segment, clamped to its own current level;
+3. checks changed .py files for Python parse/compile errors; on a parse error
+   it opens the explicit, audited parse-selfcheck ESCAPE HATCH: spawns a
+   `deepseek-flash` high-thinking self-check agent that may only touch the
+   broken files, commits `fix(parse-selfcheck): ...`, and records
+   `parse-selfcheck.json`; the pre-commit hook rejects syntax-broken Python so
+   this hatch is not a normal shortcut;
+4. runs the post-check over the integrated diff at the current ladder level;
+5. runs the pre-prod validation agent before the policy-checked push (most
+   P000-P099 items are always validated, also on the adaptive ladder);
+6. retries the whole translate/segment/post-check/validation attempt on
+   failure at the same/lower level first, escalates only after repeated
+   failures, and reaches `max` last, where the max planner re-segments the
+   complex item over low/off subagents; then pushes once under the global push
+   gate and verifies the remote before marking the task done in
+   /persist/agent-queue/state.json.
+
+Segment agents still use `pi --mode rpc` with `/goal @<segment-goal> @<context>`
+(the mandatory P0 docs snapshot is inlined as context); one-shot translator,
+post-check and validation calls use non-interactive `pi --print`. The queue
+never uses deepseek-v4-pro.
 
 Endpoint URL and PSK/token are read only from runtime secret files materialized
 from SOPS. While the internal Git endpoint is unset or empty, the worker falls
-back to GitHub using the existing gh-token secret so pending P0 tasks are still
+back to GitHub using the existing gh-token secret so pending tasks are still
 picked up. Endpoint/network errors are logged and retried; only an explicit
 operator `agentctl pause` creates /persist/agent-queue/PAUSE.
-
-This is deliberately a small serial worker, not a scheduler. The queue file is
-operator-owned; tasks are immutable once started and are keyed by `id`.
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import fcntl
 import hashlib
 import json
@@ -37,7 +57,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib import error as urlerror
@@ -55,6 +75,54 @@ TESTING_QUEUE_PATH = os.environ.get(
 TESTING_VM_NAME = os.environ.get("AGENT_QUEUE_TESTING_VM", "s-testing-lowprio")
 POLL_SECONDS = int(os.environ.get("AGENT_QUEUE_POLL_SECONDS", "30"))
 MODEL = os.environ.get("AGENT_QUEUE_MODEL", "deepseek-flash")
+THINKING_LEVEL_RANK = {
+    "off": 0,
+    "minimal": 1,
+    "low": 2,
+    "medium": 3,
+    "high": 4,
+    "xhigh": 5,
+    "max": 6,
+}
+
+
+def normalize_thinking_level(value: object, default: str = "off") -> str:
+    level = str(value or "").strip().lower()
+    if level == "none":
+        level = "off"
+    return level if level in THINKING_LEVEL_RANK else default
+
+
+def parse_thinking_ladder(raw: object) -> list[str]:
+    if isinstance(raw, (list, tuple)):
+        items = [str(item) for item in raw]
+    else:
+        items = str(raw or "").split(",")
+    levels = [normalize_thinking_level(item, "") for item in items if str(item).strip()]
+    levels = [level for level in levels if level]
+    return levels or ["off", "off", "off", "low", "low", "high", "max"]
+
+
+def clamp_thinking_level(requested: object, ceiling: object) -> str:
+    req = normalize_thinking_level(requested, "off")
+    cap = normalize_thinking_level(ceiling, "off")
+    return req if THINKING_LEVEL_RANK[req] <= THINKING_LEVEL_RANK[cap] else cap
+
+
+# Start every agent at off/none and escalate only after repeated failures; max
+# is the last resort and can re-segment the work over lower-level subagents.
+THINKING_LADDER = parse_thinking_ladder(
+    os.environ.get("AGENT_QUEUE_THINKING_LADDER", "off,off,off,low,low,high,max")
+)
+TASK_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_TASK_WORKERS", "2")))
+SEGMENT_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_SEGMENT_WORKERS", "4")))
+MAX_SEGMENTS = max(1, int(os.environ.get("AGENT_QUEUE_MAX_SEGMENTS", "12")))
+SEGMENT_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS", "1800")
+)
+ONE_SHOT_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS", "1800")
+)
 # The goal extension allows up to 24 h per goal. Give the RPC process a small
 # grace beyond that cap instead of killing a live goal loop after one hour.
 GOAL_LOOP_MAX_SECONDS = 24 * 60 * 60
@@ -107,6 +175,11 @@ BAND_P200 = "P200-P999"
 MAIN_BRANCH = "main"
 MIN_GOAL_COMPACT_CHARS = 20
 GOAL_PROMPT_ID = "goal-prompt-1"
+STATE_LOCK = threading.RLock()
+ACTIVE_LOCK = threading.Lock()
+ACTIVE_TASKS: set[str] = set()
+CONSUME_LOCK = threading.Lock()
+PUSH_LOCK = threading.Lock()
 # Mandatory P0 operating docs copied from the fresh job checkout every run.
 # AGENTS.md is already loaded by pi as project context (system prompt section
 # project_context), so it is not duplicated here. Keep this list in sync with
@@ -204,6 +277,8 @@ def env() -> dict[str, str]:
     )
     e["PI_TELEMETRY"] = "0"
     e["PI_SKIP_VERSION_CHECK"] = "1"
+    # Keep Python bytecode out of the repo/store checkouts; write to /dev/shm.
+    e.setdefault("PYTHONPYCACHEPREFIX", "/dev/shm")
     if DEEPSEEK_KEY_FILE.is_file() and not e.get("DEEPSEEK_API_KEY"):
         e["DEEPSEEK_API_KEY"] = DEEPSEEK_KEY_FILE.read_text().strip()
     return e
@@ -890,8 +965,9 @@ def build_goal_document(task: dict) -> str:
     if is_protected_main_branch(branch):
         push_rule = (
             "- Priority P000-P099 (prod/urgent/direct fix) must be pushed directly to `main`: "
-            "commit and push every coherent change to main immediately (push-first), never "
-            "leave work local or on a side branch, and validate/fix forward after pushing.\n"
+            "commit every coherent change (push-first), never leave work local or on a side "
+            "branch, and let the queue coordinator perform the single push after its max "
+            "post-check and pre-prod validation gates.\n"
         )
     else:
         push_rule = (
@@ -996,6 +1072,808 @@ def write_p0_context(
     return context_path, content, manifest
 
 
+def extract_json_object(text: str) -> dict | None:
+    """Extract the first JSON object from assistant output (tolerates prose/fences)."""
+    decoder = json.JSONDecoder()
+    raw = str(text or "")
+    for index, char in enumerate(raw):
+        if char != "{":
+            continue
+        try:
+            obj, _end = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def parse_segments(text: str, max_segments: int | None = None) -> list[dict]:
+    limit = MAX_SEGMENTS if max_segments is None else max_segments
+    obj = extract_json_object(text)
+    if not isinstance(obj, dict):
+        raise GoalRPCError("translator returned no JSON object with segments")
+    raw_segments = obj.get("segments")
+    if not isinstance(raw_segments, list) or not raw_segments:
+        raise GoalRPCError("translator returned no segments")
+    if len(raw_segments) > limit:
+        raise GoalRPCError(
+            f"translator returned {len(raw_segments)} segments (max {limit})"
+        )
+    id_map: dict[str, str] = {}
+    used: set[str] = set()
+    normalized: list[dict] = []
+    for index, raw_segment in enumerate(raw_segments):
+        if not isinstance(raw_segment, dict):
+            raise GoalRPCError(f"translator segment {index} is not an object")
+        raw_id = str(raw_segment.get("id") or f"segment-{index + 1}").strip()
+        base = re.sub(r"[^A-Za-z0-9._-]+", "-", raw_id).strip("-._") or f"segment-{index + 1}"
+        seg_id = base[:60]
+        suffix = 2
+        while seg_id in used:
+            seg_id = f"{base[:56]}-{suffix}"
+            suffix += 1
+        used.add(seg_id)
+        id_map[raw_id] = seg_id
+        instruction = raw_segment.get("instruction")
+        acceptance = raw_segment.get("acceptance")
+        if not isinstance(instruction, str) or not instruction.strip():
+            raise GoalRPCError(f"translator segment {seg_id} has no instruction")
+        if not isinstance(acceptance, str) or not acceptance.strip():
+            raise GoalRPCError(f"translator segment {seg_id} has no acceptance")
+        deps_raw = raw_segment.get("depends_on") or []
+        if not isinstance(deps_raw, list) or not all(isinstance(d, str) for d in deps_raw):
+            raise GoalRPCError(f"translator segment {seg_id} has invalid depends_on")
+        normalized.append(
+            {
+                "id": seg_id,
+                "raw_id": raw_id,
+                "instruction": instruction.strip(),
+                "acceptance": acceptance.strip(),
+                "thinking": normalize_thinking_level(raw_segment.get("thinking"), "off"),
+                "depends_on": [d.strip() for d in deps_raw if d.strip()],
+            }
+        )
+    for segment in normalized:
+        deps: list[str] = []
+        for dep in segment.pop("depends_on"):
+            mapped = id_map.get(dep, dep)
+            if mapped not in used:
+                raise GoalRPCError(
+                    f"translator segment {segment['id']} depends on unknown segment {dep!r}"
+                )
+            if mapped == segment["id"]:
+                raise GoalRPCError(f"translator segment {segment['id']} depends on itself")
+            if mapped not in deps:
+                deps.append(mapped)
+        segment["depends_on"] = deps
+        segment.pop("raw_id", None)
+    return normalized
+
+
+def segment_waves(segments: list[dict]) -> list[list[dict]]:
+    remaining = list(segments)
+    done: set[str] = set()
+    waves: list[list[dict]] = []
+    while remaining:
+        ready = [
+            seg for seg in remaining
+            if all(dep in done for dep in seg.get("depends_on", []))
+        ]
+        if not ready:
+            raise GoalRPCError("translator segments contain a dependency cycle")
+        waves.append(ready)
+        for seg in ready:
+            remaining.remove(seg)
+            done.add(seg["id"])
+    return waves
+
+
+def build_segment_goal_document(task: dict, segment: dict) -> str:
+    task_text, acceptance = validate_goal_task(task)
+    priority, branch = validate_task_push_policy(task)
+    return (
+        "# Immutable P0 segment goal\n\n"
+        f"task_id: {task['id']}\n"
+        f"segment_id: {segment['id']}\n"
+        f"repository: {task['repo']}\n"
+        f"priority: {priority}\n"
+        f"integration_branch: {branch}\n\n"
+        f"## Parent task (immutable)\n{task_text}\n\n"
+        f"## Segment instruction (immutable)\n{segment['instruction']}\n\n"
+        f"## Segment acceptance (immutable)\n{segment['acceptance']}\n\n"
+        f"## Parent acceptance (immutable)\n{acceptance}\n\n"
+        "## Execution rules (immutable)\n"
+        "- Work only in this segment worktree. Commit every change there; do NOT push, "
+        "do NOT touch the remote, and do not edit the queue. The queue coordinator "
+        "integrates all segment commits and performs the single policy-checked push.\n"
+        "- Check the testing push street `testing` (including "
+        f"`{TESTING_QUEUE_PATH}`) and the testing VM `{TESTING_VM_NAME}` for duplicate "
+        "work when relevant.\n"
+        "- Never touch protected prod-network paths or secrets, never expand SSH "
+        "access, and never print or commit secret values.\n"
+        "- Never run `nixos-rebuild` (`switch` or `boot`) inside s-agents.\n"
+        "- Run the segment acceptance verification before GOAL DONE and show the "
+        "command/output evidence in your final message and commit body.\n"
+    )
+
+
+def write_segment_goal_file(
+    job_dir: Path, task: dict, segment: dict
+) -> tuple[Path, str, str]:
+    content = build_segment_goal_document(task, segment)
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    job_dir.mkdir(parents=True, exist_ok=True)
+    goal_path = job_dir / "goal.md"
+    tmp = job_dir / ".goal.md.tmp"
+    tmp.write_text(content, encoding="utf-8")
+    tmp.replace(goal_path)
+    return goal_path, content, digest
+
+
+def run_pi_once(
+    phase: str,
+    prompt_text: str,
+    repo_dir: Path,
+    job_dir: Path,
+    *,
+    thinking: str,
+    timeout: float,
+    tools: str | None,
+    task_env: dict[str, str] | None = None,
+) -> str:
+    """Run one non-interactive pi print call and return its final assistant text."""
+    job_dir.mkdir(parents=True, exist_ok=True)
+    prompt_file = job_dir / f"{phase}-prompt.md"
+    prompt_file.write_text(prompt_text, encoding="utf-8")
+    cmd = [
+        PI,
+        "--print",
+        "--no-session",
+        "--approve",
+        "--provider",
+        "deepseek",
+        "--model",
+        MODEL,
+        "--thinking",
+        thinking,
+    ]
+    if tools:
+        cmd += ["--tools", tools]
+    cmd += [
+        "--",
+        f"@{prompt_file}",
+        f"Follow the attached {phase} instruction file exactly and output only the requested result.",
+    ]
+    phase_env = dict(task_env or env())
+    phase_env["AGENT_QUEUE_PHASE"] = phase
+    stdout_path = job_dir / f"{phase}-stdout.log"
+    stderr_path = job_dir / f"{phase}-stderr.log"
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_dir),
+            env=phase_env,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise GoalTimeoutError(f"{phase} timed out after {timeout:g}s") from None
+    stdout_path.write_text(proc.stdout or "", encoding="utf-8")
+    stderr_path.write_text(proc.stderr or "", encoding="utf-8")
+    if proc.returncode != 0:
+        detail = sanitize_reason((proc.stderr or proc.stdout or "")[-500:])
+        raise GoalRPCError(f"{phase} pi exited {proc.returncode}: {detail}")
+    if not proc.stdout.strip():
+        raise GoalRPCError(f"{phase} returned no output")
+    return proc.stdout
+
+
+def translate_task_segments(
+    task: dict,
+    goal_text: str,
+    context_text: str,
+    repo_dir: Path,
+    job_dir: Path,
+    timeout: float,
+    task_env: dict[str, str] | None = None,
+    *,
+    thinking: str = "off",
+    feedback: str = "",
+    attempt: int = 1,
+) -> list[dict]:
+    thinking = normalize_thinking_level(thinking, "off")
+    prompt = (
+        "You are the PXXX translator/segmenter for the agent queue. "
+        f"This is attempt {attempt} with thinking level `{thinking}`. "
+        f"Turn the queue item into 1..{MAX_SEGMENTS} executable segments. "
+        "Return ONLY a JSON object, no prose, in this shape:\n"
+        '{"summary":"...","segments":[{"id":"s1","instruction":"...","acceptance":"...","thinking":"off","depends_on":[]}]}\n'
+        "Rules: each segment must be concrete and independently executable in the target repo; "
+        "keep segments in disjoint files where possible; use depends_on only for real ordering "
+        "constraints; put concrete verification in each segment acceptance; preserve the parent "
+        "task acceptance, push policy, protected-path/secret/SSH rules and no-nixos-rebuild rule; "
+        "never include secrets or credentials. Start subagents at thinking `off`; you may set a "
+        f"segment's `thinking` to off/low/high/max, but the worker clamps it to your current `{thinking}` "
+        "level. Only escalate segments when the task genuinely needs it (max may redistribute over "
+        "low/off agents).\n\n"
+        + (f"## Previous failed attempts (feedback)\n{feedback}\n\n" if feedback.strip() else "")
+        + "## Parent goal (immutable)\n" + goal_text + "\n\n"
+        "## Mandatory P0 context\n" + context_text
+    )
+    output = run_pi_once(
+        "translate",
+        prompt,
+        repo_dir,
+        job_dir,
+        thinking=thinking,
+        timeout=min(timeout, ONE_SHOT_TIMEOUT_SECONDS),
+        tools="read,grep,find,ls",
+        task_env=task_env,
+    )
+    segments = parse_segments(output)
+    (job_dir / "segments.json").write_text(
+        json.dumps(segments, indent=2) + "\n", encoding="utf-8"
+    )
+    return segments
+
+
+def run_post_check(
+    task: dict,
+    goal_text: str,
+    repo_dir: Path,
+    base_head: str,
+    head: str,
+    job_dir: Path,
+    timeout: float,
+    task_env: dict[str, str],
+    cfg: GitConfig,
+    askpass: Path,
+    *,
+    thinking: str = "off",
+) -> dict:
+    stat_proc = run_git(
+        ["diff", "--stat", f"{base_head}..{head}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    diff_proc = run_git(
+        ["diff", "--no-color", f"{base_head}..{head}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    stat = stat_proc.stdout.strip() if stat_proc.returncode == 0 else "(diff stat unavailable)"
+    diff = diff_proc.stdout if diff_proc.returncode == 0 else ""
+    if len(diff) > 60000:
+        diff = diff[:60000] + "\n[diff truncated]\n"
+    prompt = (
+        "You are the POST-CHECK reviewer for a completed agent-queue item. "
+        f"Current thinking level is `{thinking}`; start with `off` and let the worker escalate "
+        "only when repeated failures show it is necessary. "
+        "Review the immutable task and acceptance against the integrated diff. "
+        "Do not modify files. Return ONLY JSON: "
+        '{"ok": true|false, "issues": ["..."], "needs_validation": true|false, "validation_hint": "..."}\n'
+        "ok=true only when the diff plausibly satisfies the task and acceptance with no obvious "
+        "policy/privacy/protected-path/completeness violation. List concrete issues. Set "
+        "needs_validation=true when runtime tests, builds or acceptance commands must be run "
+        "before prod testing.\n\n"
+        "## Parent goal (immutable)\n" + goal_text + "\n\n"
+        "## Integrated diff stat\n" + stat + "\n\n"
+        "## Integrated diff\n" + diff
+    )
+    output = run_pi_once(
+        "postcheck",
+        prompt,
+        repo_dir,
+        job_dir,
+        thinking=thinking,
+        timeout=min(timeout, ONE_SHOT_TIMEOUT_SECONDS),
+        tools="read,grep,find,ls",
+        task_env=task_env,
+    )
+    obj = extract_json_object(output)
+    if not isinstance(obj, dict) or not isinstance(obj.get("ok"), bool):
+        raise GoalRPCError("post-check returned invalid JSON (missing boolean ok)")
+    issues = obj.get("issues") if isinstance(obj.get("issues"), list) else []
+    issues = [str(item) for item in issues]
+    result = {
+        "ok": bool(obj["ok"]),
+        "issues": issues,
+        "needs_validation": bool(obj.get("needs_validation", False)),
+        "validation_hint": str(obj.get("validation_hint") or ""),
+    }
+    (job_dir / "postcheck.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8"
+    )
+    if not result["ok"]:
+        detail = "; ".join(issues)[:500] or "no issues provided"
+        raise GoalRPCError(f"post-check rejected: {detail}")
+    return result
+
+
+def run_preprod_validation(
+    task: dict,
+    goal_text: str,
+    postcheck: dict,
+    repo_dir: Path,
+    job_dir: Path,
+    timeout: float,
+    task_env: dict[str, str],
+    *,
+    thinking: str = "off",
+) -> dict:
+    hint = str(postcheck.get("validation_hint") or "")
+    prompt = (
+        "You are the pre-prod validation agent for a completed agent-queue item. "
+        f"Current thinking level is `{thinking}`; start with `off` and escalate only when needed. "
+        "Use bash/read/grep/find/ls only: run the acceptance checks and tests needed before "
+        "the change is pushed/deployed to prod testing. Do not edit files, do not commit, "
+        "do not push, and leave the working tree clean. Return ONLY JSON: "
+        '{"ok": true|false, "evidence": "...", "commands": ["..."]}\n\n'
+        f"Validation hint from max post-check: {hint or '(none)'}\n"
+        f"Post-check JSON: {json.dumps(postcheck)}\n\n"
+        "## Parent goal (immutable)\n" + goal_text
+    )
+    output = run_pi_once(
+        "validate",
+        prompt,
+        repo_dir,
+        job_dir,
+        thinking=thinking,
+        timeout=min(timeout, ONE_SHOT_TIMEOUT_SECONDS),
+        tools="read,bash,grep,find,ls",
+        task_env=task_env,
+    )
+    obj = extract_json_object(output)
+    if not isinstance(obj, dict) or not isinstance(obj.get("ok"), bool):
+        raise GoalRPCError("pre-prod validation returned invalid JSON (missing boolean ok)")
+    result = {
+        "ok": bool(obj["ok"]),
+        "evidence": str(obj.get("evidence") or ""),
+        "commands": obj.get("commands") if isinstance(obj.get("commands"), list) else [],
+    }
+    (job_dir / "validation.json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8"
+    )
+    if not result["ok"]:
+        detail = result["evidence"][:500] or "validation reported failure"
+        raise GoalRPCError(f"pre-prod validation failed: {detail}")
+    return result
+
+
+def python_parse_errors(
+    repo_dir: Path, base_head: str, head: str, cfg: GitConfig, askpass: Path
+) -> dict[str, str]:
+    proc = run_git(
+        ["diff", "--name-only", "--diff-filter=ACMR", f"{base_head}..{head}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if proc.returncode != 0:
+        return {}
+    errors: dict[str, str] = {}
+    for rel in [line.strip() for line in proc.stdout.splitlines() if line.strip()]:
+        if not rel.endswith(".py"):
+            continue
+        path = repo_dir / rel
+        if not path.is_file():
+            continue
+        try:
+            compile(path.read_text(encoding="utf-8"), str(path), "exec")
+        except (SyntaxError, IndentationError, UnicodeDecodeError, ValueError) as exc:
+            errors[rel] = sanitize_reason(str(exc))[:500]
+    return errors
+
+
+def repair_python_parse_errors(
+    task: dict,
+    goal_text: str,
+    repo_dir: Path,
+    base_head: str,
+    head: str,
+    job_dir: Path,
+    timeout: float,
+    task_env: dict[str, str],
+    cfg: GitConfig,
+    askpass: Path,
+    log,
+) -> str:
+    """If changed .py files have parse errors, spawn a high-thinking self-check agent."""
+    errors = python_parse_errors(repo_dir, base_head, head, cfg, askpass)
+    if not errors:
+        return head
+    log.write(
+        f"[{now()}] ESCAPE HATCH: python parse error(s) detected: "
+        + ", ".join(sorted(errors))
+        + "; spawning self-check agent with model="
+        f"{MODEL} thinking=high\n"
+    )
+    log.flush()
+    error_text = "\n".join(f"- {rel}: {msg}" for rel, msg in sorted(errors.items()))
+    prompt = (
+        "ESCAPE HATCH: You are the self-check repair agent for the agent queue. "
+        "Python parse/compile errors were detected in changed files after segment "
+        "integration. This is an explicit, audited escape hatch, not a normal path: "
+        f"use `{MODEL}` with thinking `high` to inspect and fix ONLY the parsing/syntax "
+        "errors in the listed files, re-check by parsing them, and commit the repair "
+        "with a subject starting `fix(parse-selfcheck):`. Do not touch any other file "
+        "or make unrelated changes, do not push, and leave the working tree clean. "
+        "Never touch protected prod-network paths, secrets, queue files or SSH access; "
+        "never use deepseek-v4-pro. Return ONLY JSON: "
+        "{\"fixed\": true, \"files\": [\"...\"]}.\n\n"
+        f"Parse errors:\n{error_text}\n\n"
+        "## Parent goal (immutable)\n" + goal_text
+    )
+    output = run_pi_once(
+        "selfcheck",
+        prompt,
+        repo_dir,
+        job_dir,
+        thinking="high",
+        timeout=min(timeout, ONE_SHOT_TIMEOUT_SECONDS),
+        tools="read,edit,write,bash,grep,find,ls",
+        task_env=task_env,
+    )
+    obj = extract_json_object(output)
+    if not isinstance(obj, dict) or obj.get("fixed") is not True:
+        raise GoalRPCError("python parse self-check agent did not report fixed=true")
+    ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+    new_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    changed_proc = run_git(
+        ["diff", "--name-only", f"{head}..{new_head}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    touched = {
+        line.strip()
+        for line in (changed_proc.stdout or "").splitlines()
+        if line.strip()
+    }
+    unrelated = sorted(touched - set(errors))
+    if unrelated:
+        raise GoalRPCError(
+            "parse self-check escape hatch touched unrelated file(s): "
+            + ", ".join(unrelated)
+        )
+    subject_proc = run_git(
+        ["log", "-1", "--format=%s", new_head],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    subject = subject_proc.stdout.strip() if subject_proc.returncode == 0 else ""
+    if not subject.startswith("fix(parse-selfcheck):"):
+        proc = run_git(
+            [
+                "commit",
+                "--amend",
+                "-m",
+                "fix(parse-selfcheck): repair python parse error in "
+                + ", ".join(sorted(errors)),
+            ],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "failed to label parse self-check escape hatch commit: "
+                + (git_failure_detail(proc, cfg) or "unknown error")
+            )
+        new_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    remaining = python_parse_errors(repo_dir, base_head, new_head, cfg, askpass)
+    if remaining:
+        detail = "; ".join(
+            f"{rel}: {msg}" for rel, msg in sorted(remaining.items())
+        )[:500]
+        raise GoalRPCError(f"python parse self-check did not fix: {detail}")
+    info = {
+        "escape_hatch": True,
+        "trigger": "python_parse_error",
+        "model": MODEL,
+        "thinking": "high",
+        "files": sorted(errors),
+        "errors": errors,
+        "before_commit": head,
+        "after_commit": new_head,
+        "commit_subject": "fix(parse-selfcheck): repair python parse error",
+    }
+    (job_dir / "parse-selfcheck.json").write_text(
+        json.dumps(info, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    log.write(
+        f"[{now()}] ESCAPE HATCH: python parse self-check repaired commit={new_head} "
+        f"files={','.join(sorted(errors))}\n"
+    )
+    log.flush()
+    return new_head
+
+
+def add_segment_worktree(
+    repo_dir: Path, dest: Path, cfg: GitConfig, askpass: Path
+) -> None:
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    proc = run_git(
+        ["worktree", "add", "--detach", str(dest), "HEAD"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"git worktree add failed: {git_failure_detail(proc, cfg) or 'unknown error'}"
+        )
+
+
+def remove_segment_worktree(
+    repo_dir: Path, dest: Path, cfg: GitConfig, askpass: Path
+) -> None:
+    if dest.exists():
+        run_git(
+            ["worktree", "remove", "--force", str(dest)],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+    run_git(
+        ["worktree", "prune"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+
+
+def integrate_segment_commit(
+    repo_dir: Path, commit: str, cfg: GitConfig, askpass: Path
+) -> str:
+    proc = run_git(
+        ["cherry-pick", commit],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if proc.returncode != 0:
+        run_git(
+            ["cherry-pick", "--abort"],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        raise GoalRPCError(
+            f"segment integration conflict for {commit[:12]}: "
+            f"{git_failure_detail(proc, cfg) or 'unknown error'}"
+        )
+    return rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+
+
+def rebase_onto_remote(
+    repo_dir: Path, branch: str, cfg: GitConfig, askpass: Path
+) -> str:
+    proc = run_git(
+        ["fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"fetch before push failed: {git_failure_detail(proc, cfg) or 'unknown error'}"
+        )
+    remote_tip = rev_parse(
+        repo_dir, f"refs/remotes/origin/{branch}", cfg, askpass, cfg.psk_file
+    )
+    head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    if remote_tip != head:
+        proc = run_git(
+            ["rebase", remote_tip],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        if proc.returncode != 0:
+            run_git(
+                ["rebase", "--abort"],
+                cwd=repo_dir,
+                cfg=cfg,
+                askpass=askpass,
+                psk_file=cfg.psk_file,
+            )
+            raise RuntimeError(
+                f"rebase onto remote {branch} failed: "
+                f"{git_failure_detail(proc, cfg) or 'unknown error'}"
+            )
+    return rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+
+
+@dataclass
+class SegmentWork:
+    task: dict
+    segment: dict
+    worktree: Path
+    integration_dir: Path
+    job_dir: Path
+    goal_file: Path
+    context_file: Path
+    spec_hash: str
+    base_head: str
+    timeout: float
+    thinking: str
+    task_env: dict[str, str]
+    cfg: GitConfig
+    askpass: Path
+    session_dir: Path
+    done: threading.Event = field(default_factory=threading.Event)
+    result: GoalRunResult | None = None
+    error: BaseException | None = None
+
+
+SEGMENT_QUEUE: pyqueue.Queue[SegmentWork | None] = pyqueue.Queue()
+SEGMENT_WORKERS_LOCK = threading.Lock()
+SEGMENT_WORKERS_STARTED = 0
+
+
+def execute_segment(work: SegmentWork) -> GoalRunResult:
+    seg_env = dict(work.task_env)
+    seg_env["AGENT_QUEUE_SEGMENT_ID"] = str(work.segment["id"])
+    result = run_goal_rpc(
+        work.goal_file,
+        work.context_file,
+        work.spec_hash,
+        work.task,
+        work.worktree,
+        work.job_dir,
+        work.session_dir,
+        work.timeout,
+        task_env=seg_env,
+        thinking=work.thinking,
+    )
+    solution = resolve_new_solution_commit(
+        work.worktree,
+        result.solution,
+        work.base_head,
+        work.cfg,
+        work.askpass,
+    )
+    result.solution = solution
+    ensure_working_tree_clean(
+        work.worktree, work.cfg, work.askpass, work.cfg.psk_file
+    )
+    return result
+
+
+def segment_worker_loop() -> None:
+    while True:
+        work = SEGMENT_QUEUE.get()
+        if work is None:
+            SEGMENT_QUEUE.task_done()
+            return
+        try:
+            work.result = execute_segment(work)
+        except BaseException as exc:  # noqa: BLE001 - propagated through work.error
+            work.error = exc
+        finally:
+            work.done.set()
+            SEGMENT_QUEUE.task_done()
+
+
+def ensure_segment_workers() -> None:
+    global SEGMENT_WORKERS_STARTED
+    with SEGMENT_WORKERS_LOCK:
+        while SEGMENT_WORKERS_STARTED < SEGMENT_WORKERS:
+            SEGMENT_WORKERS_STARTED += 1
+            thread = threading.Thread(
+                target=segment_worker_loop,
+                name=f"agent-segment-{SEGMENT_WORKERS_STARTED}",
+                daemon=True,
+            )
+            thread.start()
+
+
+def run_segments(
+    task: dict,
+    segments: list[dict],
+    repo_dir: Path,
+    context_path: Path,
+    context_text: str,
+    job_dir: Path,
+    timeout: float,
+    task_env: dict[str, str],
+    cfg: GitConfig,
+    askpass: Path,
+    log,
+    *,
+    planner_level: str = "off",
+) -> tuple[GoalRunResult | None, str]:
+    ensure_segment_workers()
+    blocked_result: GoalRunResult | None = None
+    segment_timeout = min(timeout, SEGMENT_TIMEOUT_SECONDS)
+    for wave in segment_waves(segments):
+        works: list[tuple[dict, SegmentWork]] = []
+        try:
+            for segment in wave:
+                seg_job_dir = job_dir / "segments" / segment["id"]
+                seg_job_dir.mkdir(parents=True, exist_ok=True)
+                worktree = job_dir / "worktrees" / segment["id"]
+                add_segment_worktree(repo_dir, worktree, cfg, askpass)
+                goal_path, goal_text, _goal_sha = write_segment_goal_file(
+                    seg_job_dir, task, segment
+                )
+                spec_hash = hashlib.sha256(
+                    (goal_text + context_text).encode("utf-8")
+                ).hexdigest()
+                work = SegmentWork(
+                    task=task,
+                    segment=segment,
+                    worktree=worktree,
+                    integration_dir=repo_dir,
+                    job_dir=seg_job_dir,
+                    goal_file=goal_path,
+                    context_file=context_path,
+                    spec_hash=spec_hash,
+                    base_head=rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file),
+                    timeout=segment_timeout,
+                    thinking=clamp_thinking_level(
+                        segment.get("thinking"), planner_level
+                    ),
+                    task_env=task_env,
+                    cfg=cfg,
+                    askpass=askpass,
+                    session_dir=STATE_DIR / "sessions",
+                )
+                works.append((segment, work))
+                log.write(
+                    f"[{now()}] queued segment {segment['id']} wave={len(works)} "
+                    f"base={work.base_head[:12]}\n"
+                )
+                log.flush()
+                SEGMENT_QUEUE.put(work)
+            for _segment, work in works:
+                work.done.wait()
+            error = next((work.error for _seg, work in works if work.error is not None), None)
+            if error is not None:
+                raise error
+            for _segment, work in works:
+                assert work.result is not None
+                integrated = integrate_segment_commit(
+                    repo_dir, work.result.solution, cfg, askpass
+                )
+                log.write(
+                    f"[{now()}] integrated segment {work.segment['id']} "
+                    f"commit={integrated}\n"
+                )
+                log.flush()
+                if work.result.kind == "blocked":
+                    blocked_result = work.result
+        finally:
+            for _segment, work in works:
+                remove_segment_worktree(repo_dir, work.worktree, cfg, askpass)
+        if blocked_result is not None:
+            break
+    return blocked_result, rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+
+
 def task_timeout_seconds(task: dict) -> float:
     raw = task.get("timeout_seconds")
     if raw is None:
@@ -1090,6 +1968,8 @@ def run_goal_rpc(
     session_dir: Path,
     timeout: float,
     task_env: dict[str, str] | None = None,
+    *,
+    thinking: str = "off",
 ) -> GoalRunResult:
     """Run pi --mode rpc, dispatch /goal @<goal> @<context>, and wait for settle."""
     cmd = [
@@ -1101,6 +1981,8 @@ def run_goal_rpc(
         "deepseek",
         "--model",
         MODEL,
+        "--thinking",
+        thinking,
         "--session-dir",
         str(session_dir),
     ]
@@ -1114,6 +1996,7 @@ def run_goal_rpc(
             "AGENT_QUEUE_TASK_ID": task_id,
             "AGENT_QUEUE_TASK_PRIORITY": str(task.get("priority") or "P000"),
             "AGENT_QUEUE_TASK_REPO": task_repo,
+            "AGENT_QUEUE_PHASE": "segment",
         }
     )
     events_file = events_path.open("w", encoding="utf-8")
@@ -1722,24 +2605,28 @@ def ensure_clean_repo(
 
 
 def load_state() -> dict:
-    if STATE_FILE.is_file():
-        try:
-            data = json.loads(STATE_FILE.read_text())
-            if isinstance(data, dict):
-                data.setdefault("tasks", {})
-                data.setdefault("notifications", {})
-                data.setdefault("seen_tasks", {})
-                return data
-        except json.JSONDecodeError:
-            pass
-    return {"tasks": {}, "notifications": {}, "seen_tasks": {}}
+    with STATE_LOCK:
+        if STATE_FILE.is_file():
+            try:
+                data = json.loads(STATE_FILE.read_text())
+                if isinstance(data, dict):
+                    data.setdefault("tasks", {})
+                    data.setdefault("notifications", {})
+                    data.setdefault("seen_tasks", {})
+                    return data
+            except json.JSONDecodeError:
+                pass
+        return {"tasks": {}, "notifications": {}, "seen_tasks": {}}
 
 
 def save_state(state: dict) -> None:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = STATE_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
-    tmp.replace(STATE_FILE)
+    with STATE_LOCK:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_name(
+            f".{STATE_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+        tmp.replace(STATE_FILE)
 
 
 def poll_queue(state: dict) -> list[dict] | None:
@@ -1748,7 +2635,8 @@ def poll_queue(state: dict) -> list[dict] | None:
         testing_result: list[dict] = []
         try:
             testing_result = read_testing_queue()
-            state["testing_queue"] = {"status": "ok", "at": now()}
+            with STATE_LOCK:
+                state["testing_queue"] = {"status": "ok", "at": now()}
         except InternalGitError as exc:
             reason = sanitize_reason(str(exc)) or "testing queue unavailable"
             print(
@@ -1756,11 +2644,12 @@ def poll_queue(state: dict) -> list[dict] | None:
                 file=sys.stderr,
                 flush=True,
             )
-            state["testing_queue"] = {
-                "status": "blocked",
-                "reason": reason,
-                "at": now(),
-            }
+            with STATE_LOCK:
+                state["testing_queue"] = {
+                    "status": "blocked",
+                    "reason": reason,
+                    "at": now(),
+                }
         combined: list[dict] = []
         seen: set[object] = set()
         for task in result + testing_result:
@@ -1771,8 +2660,10 @@ def poll_queue(state: dict) -> list[dict] | None:
             seen.add(key)
             combined.append(task)
         for task in combined:
-            notify_task_band_event(task, state)
-        state["endpoint"] = {"status": "ok", "at": now()}
+            with STATE_LOCK:
+                notify_task_band_event(task, state)
+        with STATE_LOCK:
+            state["endpoint"] = {"status": "ok", "at": now()}
         save_state(state)
         return combined
     except InternalGitError as exc:
@@ -1782,7 +2673,8 @@ def poll_queue(state: dict) -> list[dict] | None:
             file=sys.stderr,
             flush=True,
         )
-        state["endpoint"] = {"status": "blocked", "reason": reason, "at": now()}
+        with STATE_LOCK:
+            state["endpoint"] = {"status": "blocked", "reason": reason, "at": now()}
         save_state(state)
         return None
 
@@ -1808,12 +2700,13 @@ def run_task(
     session_dir = STATE_DIR / "sessions"
     session_dir.mkdir(parents=True, exist_ok=True)
 
-    state["tasks"][task_id] = {
-        "status": "running",
-        "started_at": started,
-        "repo": task_repo,
-        "job_dir": str(job_dir),
-    }
+    with STATE_LOCK:
+        state["tasks"][task_id] = {
+            "status": "running",
+            "started_at": started,
+            "repo": task_repo,
+            "job_dir": str(job_dir),
+        }
     save_state(state)
     with log_path.open("a", encoding="utf-8") as log:
         log.write(f"[{now()}] starting task {task_id} repo {task_repo}\n")
@@ -1822,40 +2715,46 @@ def run_task(
             priority, branch = validate_task_push_policy(task)
             priority_number = int(priority[1:])
             metadata = task_metadata(task)
-            state["tasks"][task_id].update({"priority": priority, "branch": branch, **metadata})
-            notify_task_band_event(task, state)
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {"priority": priority, "branch": branch, **metadata}
+                )
+                notify_task_band_event(task, state)
             queue_path = (
                 TESTING_QUEUE_PATH if priority_number >= 200 else QUEUE_PATH
             )
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
-            ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
-            queue_repo_name = REPO.partition("/")[2] or task_repo
-            queue_repo_dir = repo_dir
-            if task_repo != queue_repo_name:
-                queue_repo_dir = job_dir / "queue-repo"
-                ensure_clean_repo(queue_repo_name, queue_repo_dir, branch, cfg, askpass)
-            try:
-                consume_queue_entry(
-                    task_id,
-                    queue_repo_dir,
-                    branch,
-                    cfg,
-                    askpass,
-                    required=from_queue,
-                    priority=priority,
-                    queue_path=queue_path,
-                )
-            except RuntimeError as exc:
-                # Queue consume push/verify failed before pi launched:
-                # infrastructure failure, keep the task pending and retry.
-                msg = str(exc)
-                if (
-                    "mandatory git push failed" in msg
-                    or "remote branch verification fetch failed" in msg
-                ):
-                    raise InternalGitError(f"queue consume failed: {msg}") from exc
-                raise
+            # Queue grabs are serialized globally: clone/fetch the latest branch,
+            # consume this task's entry, push that removal, then work on the
+            # fresh checkout. Different tasks can execute their work concurrently
+            # and rebase onto the latest branch at push time.
+            with CONSUME_LOCK:
+                ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
+                queue_repo_name = REPO.partition("/")[2] or task_repo
+                queue_repo_dir = repo_dir
+                if task_repo != queue_repo_name:
+                    queue_repo_dir = job_dir / "queue-repo"
+                    ensure_clean_repo(queue_repo_name, queue_repo_dir, branch, cfg, askpass)
+                try:
+                    consume_queue_entry(
+                        task_id,
+                        queue_repo_dir,
+                        branch,
+                        cfg,
+                        askpass,
+                        required=from_queue,
+                        priority=priority,
+                        queue_path=queue_path,
+                    )
+                except RuntimeError as exc:
+                    msg = str(exc)
+                    if (
+                        "mandatory git push failed" in msg
+                        or "remote branch verification fetch failed" in msg
+                    ):
+                        raise InternalGitError(f"queue consume failed: {msg}") from exc
+                    raise
             log.write(f"[{now()}] consumed task {task_id}\n")
             log.flush()
 
@@ -1866,13 +2765,15 @@ def run_task(
             spec_hash = hashlib.sha256(
                 (goal_text + context_text).encode("utf-8")
             ).hexdigest()
-            state["tasks"][task_id].update(
-                {
-                    "goal_file": str(goal_path),
-                    "context_file": str(context_path),
-                    "context_docs": context_docs,
-                }
-            )
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {
+                        "goal_file": str(goal_path),
+                        "context_file": str(context_path),
+                        "context_docs": context_docs,
+                        "spec_hash": spec_hash,
+                    }
+                )
             timeout = task_timeout_seconds(task)
             log.write(
                 f"[{now()}] goal file {goal_path} context file {context_path} "
@@ -1881,105 +2782,240 @@ def run_task(
             )
             log.flush()
 
-            base_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
-            task_env = env()
-            task_env.update(git_env(cfg, askpass, cfg.psk_file))
-            result = run_goal_rpc(
-                goal_path,
-                context_path,
-                spec_hash,
-                task,
-                repo_dir,
-                job_dir,
-                session_dir,
-                timeout,
-                task_env=task_env,
-            )
-            solution = resolve_new_solution_commit(
-                repo_dir,
-                result.solution,
-                base_head,
-                cfg,
-                askpass,
-            )
+            ladder = list(THINKING_LADDER)
+            blocked_result: GoalRunResult | None = None
+            solution: str | None = None
+            postcheck: dict | None = None
+            validation: dict | None = None
+            feedback = ""
+            last_error: Exception | None = None
+            for attempt_index, attempt_level in enumerate(ladder):
+                attempt_job_dir = (
+                    job_dir if attempt_index == 0
+                    else job_dir / f"attempt-{attempt_index + 1}"
+                )
+                attempt_job_dir.mkdir(parents=True, exist_ok=True)
+                if attempt_index > 0:
+                    with PUSH_LOCK:
+                        ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
+                base_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+                task_env = env()
+                task_env.update(git_env(cfg, askpass, cfg.psk_file))
+                try:
+                    log.write(
+                        f"[{now()}] attempt {attempt_index + 1}/{len(ladder)} "
+                        f"level={attempt_level} translate/segment with model={MODEL}\n"
+                    )
+                    log.flush()
+                    segments = translate_task_segments(
+                        task,
+                        goal_text,
+                        context_text,
+                        repo_dir,
+                        attempt_job_dir,
+                        timeout,
+                        task_env=task_env,
+                        thinking=attempt_level,
+                        feedback=feedback,
+                        attempt=attempt_index + 1,
+                    )
+                    with STATE_LOCK:
+                        state["tasks"][task_id].update(
+                            {
+                                "segments": [seg["id"] for seg in segments],
+                                "segment_count": len(segments),
+                                "attempts": attempt_index + 1,
+                                "last_thinking": attempt_level,
+                            }
+                        )
+                    log.write(
+                        f"[{now()}] segmented into {len(segments)} item(s): "
+                        + ",".join(
+                            f"{seg['id']}:{clamp_thinking_level(seg.get('thinking'), attempt_level)}"
+                            for seg in segments
+                        )
+                        + "\n"
+                    )
+                    log.flush()
+                    blocked_result, solution = run_segments(
+                        task,
+                        segments,
+                        repo_dir,
+                        context_path,
+                        context_text,
+                        attempt_job_dir,
+                        timeout,
+                        task_env,
+                        cfg,
+                        askpass,
+                        log,
+                        planner_level=attempt_level,
+                    )
+                    if blocked_result is None:
+                        solution = repair_python_parse_errors(
+                            task,
+                            goal_text,
+                            repo_dir,
+                            base_head,
+                            solution,
+                            attempt_job_dir,
+                            timeout,
+                            task_env,
+                            cfg,
+                            askpass,
+                            log,
+                        )
+                        selfcheck_file = attempt_job_dir / "parse-selfcheck.json"
+                        if selfcheck_file.is_file():
+                            with STATE_LOCK:
+                                state["tasks"][task_id]["parse_selfcheck"] = str(
+                                    selfcheck_file
+                                )
+                                state["tasks"][task_id]["escape_hatch"] = True
+                        log.write(
+                            f"[{now()}] post-check with model={MODEL} "
+                            f"thinking={attempt_level}\n"
+                        )
+                        log.flush()
+                        postcheck = run_post_check(
+                            task,
+                            goal_text,
+                            repo_dir,
+                            base_head,
+                            solution,
+                            attempt_job_dir,
+                            timeout,
+                            task_env,
+                            cfg,
+                            askpass,
+                            thinking=attempt_level,
+                        )
+                        with STATE_LOCK:
+                            state["tasks"][task_id]["postcheck"] = postcheck
+                        if priority_number < 100 or postcheck.get("needs_validation"):
+                            log.write(
+                                f"[{now()}] pre-prod validation with model={MODEL} "
+                                f"thinking={attempt_level}\n"
+                            )
+                            log.flush()
+                            validation = run_preprod_validation(
+                                task,
+                                goal_text,
+                                postcheck,
+                                repo_dir,
+                                attempt_job_dir,
+                                timeout,
+                                task_env,
+                                thinking=attempt_level,
+                            )
+                            with STATE_LOCK:
+                                state["tasks"][task_id]["validation"] = validation
+                    last_error = None
+                    break
+                except (GoalRPCError, GoalTimeoutError, RuntimeError) as exc:
+                    last_error = exc
+                    reason = sanitize_reason(str(exc))
+                    feedback += (
+                        f"- attempt {attempt_index + 1} at thinking `{attempt_level}` "
+                        f"failed: {reason}\n"
+                    )
+                    log.write(
+                        f"[{now()}] attempt {attempt_index + 1} level={attempt_level} "
+                        f"failed, escalating: {reason}\n"
+                    )
+                    log.flush()
+                    if attempt_index == len(ladder) - 1:
+                        raise
+            if last_error is not None and solution is None:
+                raise last_error
+
             if bool(task.get("push", True)) is False:
                 raise RuntimeError("mandatory git push missing: task disabled push")
-            ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
-            push_branch(repo_dir, branch, cfg, askpass, priority=priority)
-            ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
-            verify_remote_branch_contains(repo_dir, branch, solution, cfg, askpass)
-            if result.kind == "blocked":
+            with PUSH_LOCK:
+                solution = rebase_onto_remote(repo_dir, branch, cfg, askpass)
+                ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+                push_branch(repo_dir, branch, cfg, askpass, priority=priority)
+                verify_remote_branch_contains(
+                    repo_dir, branch, solution, cfg, askpass
+                )
+                ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+            with STATE_LOCK:
+                if blocked_result is not None:
+                    state["tasks"][task_id].update(
+                        {
+                            "status": "failed",
+                            "finished_at": now(),
+                            "exit_code": 0,
+                            "commit": solution,
+                            "spec_hash": spec_hash,
+                            "goal_file": str(goal_path),
+                            "blocked": True,
+                            "error": "goal extension accepted GOAL BLOCKED",
+                        }
+                    )
+                    log.write(
+                        f"[{now()}] task blocked commit={solution} spec={spec_hash}\n"
+                    )
+                else:
+                    state["tasks"][task_id].update(
+                        {
+                            "status": "done",
+                            "finished_at": now(),
+                            "exit_code": 0,
+                            "commit": solution,
+                            "spec_hash": spec_hash,
+                            "goal_file": str(goal_path),
+                            "rpc_verified": True,
+                        }
+                    )
+                    maybe_notify_p1_in_p0_merge(
+                        task, state, solution, branch, repo_dir, cfg, askpass
+                    )
+                    log.write(
+                        f"[{now()}] task done commit={solution} spec={spec_hash}\n"
+                    )
+        except PushPolicyError as exc:
+            reason = sanitize_reason(str(exc))
+            with STATE_LOCK:
                 state["tasks"][task_id].update(
                     {
                         "status": "failed",
                         "finished_at": now(),
-                        "exit_code": 0,
-                        "commit": solution,
-                        "spec_hash": result.spec_hash,
-                        "goal_file": str(goal_path),
-                        "blocked": True,
-                        "error": "goal extension accepted GOAL BLOCKED",
+                        "error": f"push policy rejected: {reason}",
                     }
                 )
-                log.write(
-                    f"[{now()}] task blocked commit={solution} spec={result.spec_hash}\n"
-                )
-            else:
-                state["tasks"][task_id].update(
-                    {
-                        "status": "done",
-                        "finished_at": now(),
-                        "exit_code": 0,
-                        "commit": solution,
-                        "spec_hash": result.spec_hash,
-                        "goal_file": str(goal_path),
-                        "rpc_verified": True,
-                    }
-                )
-                maybe_notify_p1_in_p0_merge(
-                    task, state, solution, branch, repo_dir, cfg, askpass
-                )
-                log.write(
-                    f"[{now()}] task done commit={solution} spec={result.spec_hash}\n"
-                )
-        except PushPolicyError as exc:
-            reason = sanitize_reason(str(exc))
-            state["tasks"][task_id].update(
-                {
-                    "status": "failed",
-                    "finished_at": now(),
-                    "error": f"push policy rejected: {reason}",
-                }
-            )
             log.write(f"[{now()}] push policy rejected: {reason}\n")
         except GoalRejected as exc:
             reason = sanitize_reason(str(exc))
-            state["tasks"][task_id].update(
-                {
-                    "status": "failed",
-                    "finished_at": now(),
-                    "error": f"goal rejected: {reason}",
-                }
-            )
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {
+                        "status": "failed",
+                        "finished_at": now(),
+                        "error": f"goal rejected: {reason}",
+                    }
+                )
             log.write(f"[{now()}] goal rejected: {reason}\n")
         except InternalGitError as exc:
             reason = sanitize_reason(str(exc))
-            state["tasks"].pop(task_id, None)
-            state["endpoint"] = {
-                "status": "blocked",
-                "reason": reason or "queue endpoint unavailable",
-                "at": now(),
-            }
+            with STATE_LOCK:
+                state["tasks"].pop(task_id, None)
+                state["endpoint"] = {
+                    "status": "blocked",
+                    "reason": reason or "queue endpoint unavailable",
+                    "at": now(),
+                }
             log.write(f"[{now()}] queue endpoint unavailable (retrying): {reason}\n")
         except Exception as exc:
             reason = sanitize_reason(str(exc))
-            state["tasks"][task_id].update(
-                {
-                    "status": "failed",
-                    "finished_at": now(),
-                    "error": reason[:1000],
-                }
-            )
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {
+                        "status": "failed",
+                        "finished_at": now(),
+                        "error": reason[:1000],
+                    }
+                )
             log.write(f"[{now()}] task failed: {reason}\n")
         finally:
             if trigger_source is not None:
@@ -1990,7 +3026,6 @@ def run_task(
                 )
             save_state(state)
 
-
 def selftest() -> int:
     import http.server
     import threading
@@ -1999,7 +3034,7 @@ def selftest() -> int:
     global REPO, QUEUE_PATH, BRANCH, TESTING_BRANCH, TESTING_QUEUE_PATH, TESTING_VM_NAME
     global GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
     global GH_TOKEN_FILE
-    global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS
+    global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS, THINKING_LADDER
 
     saved = {
         "STATE_DIR": STATE_DIR,
@@ -2021,6 +3056,7 @@ def selftest() -> int:
         "GOALS_DIR": GOALS_DIR,
         "PI": PI,
         "TIMEOUT_SECONDS": TIMEOUT_SECONDS,
+        "THINKING_LADDER": THINKING_LADDER,
     }
     git_env_keys = [
         "GIT_AUTHOR_NAME",
@@ -2029,6 +3065,12 @@ def selftest() -> int:
         "GIT_COMMITTER_EMAIL",
         "FAKE_PI_MODE",
         "FAKE_PI_RECORD",
+        "FAKE_PI_PHASE_RECORD",
+        "FAKE_PI_SEGMENTS",
+        "FAKE_PI_POSTCHECK",
+        "FAKE_PI_VALIDATE",
+        "FAKE_PI_NEEDS_VALIDATION",
+        "FAKE_PI_BROKEN_PY",
         "FAKE_NOTIFY_RECORD",
         "FAKE_NOTIFY_EXIT",
         "AGENT_QUEUE_NOTIFY_CMD",
@@ -2058,6 +3100,7 @@ def selftest() -> int:
         TESTING_QUEUE_PATH = "agent-queue/testing-queue.json"
         TESTING_VM_NAME = "s-testing-lowprio"
         ENDPOINT_TIMEOUT_SECONDS = 5.0
+        THINKING_LADDER = ["off", "low", "max"]
 
         # Local temporary bare repository: clone and push through the
         # internal-git placeholder without putting the endpoint in git config.
@@ -2234,6 +3277,7 @@ import time
 from pathlib import Path
 
 record_path = os.environ.get("FAKE_PI_RECORD")
+phase_record = os.environ.get("FAKE_PI_PHASE_RECORD")
 mode = os.environ.get("FAKE_PI_MODE", "success")
 
 
@@ -2241,6 +3285,69 @@ def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\\n")
     sys.stdout.flush()
 
+
+def append_record(path, obj):
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(obj) + "\\n")
+
+
+if "--print" in sys.argv:
+    phase = os.environ.get("AGENT_QUEUE_PHASE", "unknown")
+    prompt_text = ""
+    for arg in sys.argv:
+        if arg.startswith("@") and Path(arg[1:]).is_file():
+            prompt_text = Path(arg[1:]).read_text(encoding="utf-8")
+    append_record(phase_record, {
+        "phase": phase,
+        "argv": sys.argv,
+        "cwd": os.getcwd(),
+        "prompt_len": len(prompt_text),
+        "prompt_has_goal": "## Parent goal" in prompt_text,
+    })
+    if phase == "translate":
+        count = max(1, int(os.environ.get("FAKE_PI_SEGMENTS", "1")))
+        segments = [
+            {
+                "id": f"s{i + 1}",
+                "instruction": f"Implement segment {i + 1} of the parent task.",
+                "acceptance": "Commit the segment change and show verification output.",
+                "depends_on": [],
+            }
+            for i in range(count)
+        ]
+        out = {"summary": f"{count} segments", "segments": segments}
+    elif phase == "postcheck":
+        if os.environ.get("FAKE_PI_POSTCHECK") == "reject":
+            out = {
+                "ok": False,
+                "issues": ["post-check selftest rejection"],
+                "needs_validation": False,
+                "validation_hint": "",
+            }
+        else:
+            out = {
+                "ok": True,
+                "issues": [],
+                "needs_validation": os.environ.get("FAKE_PI_NEEDS_VALIDATION") == "1",
+                "validation_hint": "run the acceptance checks",
+            }
+    elif phase == "validate":
+        if os.environ.get("FAKE_PI_VALIDATE") == "reject":
+            out = {"ok": False, "evidence": "validation selftest rejection", "commands": []}
+        else:
+            out = {"ok": True, "evidence": "selftest validation passed", "commands": ["true"]}
+    elif phase == "selfcheck":
+        Path("bad.py").write_text("VALUE = 1\\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "fix: repair python parse error"],
+                       check=True)
+        out = {"fixed": True, "files": ["bad.py"]}
+    else:
+        out = {"ok": True}
+    print(json.dumps(out))
+    sys.exit(0)
 
 line = sys.stdin.readline()
 cmd = json.loads(line)
@@ -2261,16 +3368,16 @@ for path in goal_files:
               "success": False, "error": f"goal file missing: {path}"})
         sys.exit(2)
 goal_path = goal_files[0]
-if record_path:
-    with open(record_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({
-            "argv": sys.argv,
-            "cwd": os.getcwd(),
-            "message": message,
-            "files": [str(path) for path in goal_files],
-            "file_texts": {str(path): path.read_text(encoding="utf-8") for path in goal_files},
-            "mode": mode,
-        }) + "\\n")
+segment_id = os.environ.get("AGENT_QUEUE_SEGMENT_ID", "single")
+append_record(record_path, {
+    "argv": sys.argv,
+    "cwd": os.getcwd(),
+    "message": message,
+    "segment_id": segment_id,
+    "files": [str(path) for path in goal_files],
+    "file_texts": {str(path): path.read_text(encoding="utf-8") for path in goal_files},
+    "mode": mode,
+})
 
 if mode == "timeout":
     emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
@@ -2280,13 +3387,17 @@ if mode == "timeout":
     sys.exit(0)
 
 if mode in ("success", "blocked"):
-    Path("solution.txt" if mode == "success" else "blocker.txt").write_text(
-        "work\\n", encoding="utf-8"
-    )
+    out_file = Path(f"solution-{segment_id}.txt" if mode == "success"
+                    else f"blocker-{segment_id}.txt")
+    out_file.write_text("work\\n", encoding="utf-8")
+    if os.environ.get("FAKE_PI_BROKEN_PY") == "1":
+        Path("bad.py").write_text("def broken(:\\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], check=True)
-    subject = "solution: implement goal" if mode == "success" else "BLOCKED: upstream is down"
+    subject = ("solution: implement goal" if mode == "success"
+               else "BLOCKED: upstream is down")
     subprocess.run(["git", "commit", "-q", "-m", subject, "-m",
-                    "tried: probe\\noutput: refused\\ncannot: no route"], check=True)
+                    f"segment: {segment_id}\\ntried: probe\\noutput: refused\\ncannot: no route"],
+                   check=True)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     spec_hash = hashlib.sha256()
     for path in goal_files:
@@ -2587,6 +3698,27 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "p0-b", "p0-d", "p1-a", "p1-e", "p2-c", "p2-f"
         ], f"band ordering/FIFO wrong: {ordered}"
 
+        parsed_segments = parse_segments(
+            '{"segments":[{"id":"b","instruction":"second",'
+            '"acceptance":"check b","depends_on":["a"]},'
+            '{"id":"a","instruction":"first","acceptance":"check a"}]}'
+        )
+        assert [seg["id"] for seg in parsed_segments] == ["b", "a"]
+        assert segment_waves(parsed_segments) == [[parsed_segments[1]], [parsed_segments[0]]]
+        try:
+            segment_waves([
+                {"id": "x", "instruction": "x", "acceptance": "x", "depends_on": ["y"]},
+                {"id": "y", "instruction": "y", "acceptance": "y", "depends_on": ["x"]},
+            ])
+            raise AssertionError("segment dependency cycle allowed")
+        except GoalRPCError:
+            pass
+        assert extract_json_object('prose\n```json\n{"ok": true}\n```') == {"ok": True}
+        assert parse_thinking_ladder("none, none, low, max") == ["off", "off", "low", "max"]
+        assert clamp_thinking_level("max", "off") == "off"
+        assert clamp_thinking_level("low", "high") == "low"
+        assert clamp_thinking_level("none", "low") == "off"
+
         # Success: goal file, RPC dispatch, verified proof, push, queue removal,
         # and at-most-once second invocation. P0 direct-main is the exception.
         bare_ok, task_ok, state_ok, record_ok, job_ok = run_case("success", "success")
@@ -2618,16 +3750,19 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             for line in record_ok.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        assert len(records_ok) == 1, "fake pi should be launched exactly once"
+        assert len(records_ok) == 1, "fake pi should be launched once per segment"
         assert "--mode" in records_ok[0]["argv"] and "rpc" in records_ok[0]["argv"]
+        segment_goal_ok = job_ok / "segments" / "s1" / "goal.md"
+        assert segment_goal_ok.is_file(), "segment goal file was not written"
         assert records_ok[0]["message"] == (
-            f"/goal @{goal_file_ok} @{context_file_ok}"
+            f"/goal @{segment_goal_ok} @{context_file_ok}"
         )
         assert records_ok[0]["files"] == [
-            str(goal_file_ok),
+            str(segment_goal_ok),
             str(context_file_ok),
         ]
         assert records_ok[0]["file_texts"][str(context_file_ok)] == context_text_ok
+        assert records_ok[0]["argv"][records_ok[0]["argv"].index("--thinking") + 1] == "off"
         solution_ok = entry_ok["commit"]
         assert bare_head(bare_ok) == solution_ok, "verified remote should be at solution commit"
         remote_queue_ok = json.loads(
@@ -2647,6 +3782,18 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout
         assert status_ok_local == "", "working tree should be clean after success"
+        assert entry_ok.get("segments") == ["s1"]
+        assert (job_ok / "segments.json").is_file()
+        assert (job_ok / "postcheck.json").is_file()
+        assert (job_ok / "validation.json").is_file()
+        worker_log_ok = (job_ok / "worker.log").read_text(encoding="utf-8")
+        assert "attempt 1/3 level=off translate/segment" in worker_log_ok
+        assert "post-check with model=" in worker_log_ok and "thinking=off" in worker_log_ok
+        assert "pre-prod validation with model=" in worker_log_ok and "thinking=off" in worker_log_ok
+        assert (job_ok / "segments.json").is_file()
+        assert record_ok.read_text(encoding="utf-8").count("\n") == 1
+        record_ok_obj = json.loads(record_ok.read_text(encoding="utf-8").splitlines()[0])
+        assert record_ok_obj["argv"][record_ok_obj["argv"].index("--thinking") + 1] == "off"
 
         # Same queue task again must not launch pi a second time.
         state_again: dict = {"tasks": {}}
@@ -3100,6 +4247,101 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert merge_events[0]["related_priority"] == "P100"
         assert merge_events[0]["requester"] == "future-requester"
 
+        # Post-check uses max and gates the push; validation uses high and gates push.
+        os.environ["FAKE_PI_POSTCHECK"] = "reject"
+        try:
+            bare_pc, task_pc, state_pc, record_pc, job_pc = run_case(
+                "postcheck-reject", "success"
+            )
+        finally:
+            os.environ["FAKE_PI_POSTCHECK"] = "0"
+        entry_pc = state_pc["tasks"][task_pc["id"]]
+        assert entry_pc["status"] == "failed", f"post-check reject allowed: {entry_pc}"
+        assert "post-check rejected" in entry_pc.get("error", "")
+        assert (job_pc / "postcheck.json").is_file()
+        assert record_count(record_pc) == len(THINKING_LADDER)
+        log_pc = (job_pc / "worker.log").read_text(encoding="utf-8")
+        assert "attempt 1/3 level=off" in log_pc and "level=max" in log_pc
+        remote_subjects_pc = subprocess.run(
+            ["git", "--git-dir", str(bare_pc), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert not any(subj.startswith("solution:") for subj in remote_subjects_pc)
+
+        os.environ["FAKE_PI_VALIDATE"] = "reject"
+        try:
+            bare_vr, task_vr, state_vr, record_vr, job_vr = run_case(
+                "validate-reject", "success"
+            )
+        finally:
+            os.environ["FAKE_PI_VALIDATE"] = "0"
+        entry_vr = state_vr["tasks"][task_vr["id"]]
+        assert entry_vr["status"] == "failed", f"validation reject allowed: {entry_vr}"
+        assert "pre-prod validation failed" in entry_vr.get("error", "")
+        assert (job_vr / "postcheck.json").is_file()
+        assert (job_vr / "validation.json").is_file()
+        assert record_count(record_vr) == len(THINKING_LADDER)
+        log_vr = (job_vr / "worker.log").read_text(encoding="utf-8")
+        assert "attempt 1/3 level=off" in log_vr and "level=max" in log_vr
+        remote_subjects_vr = subprocess.run(
+            ["git", "--git-dir", str(bare_vr), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert not any(subj.startswith("solution:") for subj in remote_subjects_vr)
+
+        # Segment queue grabber executes multiple segments in parallel lanes and
+        # integrates both commits into one verified push.
+        os.environ["FAKE_PI_SEGMENTS"] = "2"
+        try:
+            bare_ms, task_ms, state_ms, record_ms, job_ms = run_case(
+                "multi-segment", "success"
+            )
+        finally:
+            os.environ["FAKE_PI_SEGMENTS"] = "1"
+        entry_ms = state_ms["tasks"][task_ms["id"]]
+        assert entry_ms["status"] == "done", f"multi-segment failed: {entry_ms}"
+        assert entry_ms.get("segments") == ["s1", "s2"]
+        assert record_count(record_ms) == 2, "segment workers did not execute both segments"
+        assert bare_head(bare_ms) == entry_ms["commit"]
+        assert read_bare_text(bare_ms, "solution-s1.txt") == "work\n"
+        assert read_bare_text(bare_ms, "solution-s2.txt") == "work\n"
+
+        # Python parse errors in changed files spawn a high self-check agent.
+        os.environ["FAKE_PI_BROKEN_PY"] = "1"
+        try:
+            bare_py, task_py, state_py, record_py, job_py = run_case(
+                "python-parse-selfcheck", "success"
+            )
+        finally:
+            os.environ["FAKE_PI_BROKEN_PY"] = "0"
+        entry_py = state_py["tasks"][task_py["id"]]
+        assert entry_py["status"] == "done", f"python parse self-check failed: {entry_py}"
+        assert (job_py / "selfcheck-prompt.md").is_file()
+        assert (job_py / "selfcheck-stdout.log").is_file()
+        assert (job_py / "parse-selfcheck.json").is_file()
+        selfcheck_info = json.loads((job_py / "parse-selfcheck.json").read_text(encoding="utf-8"))
+        assert selfcheck_info["escape_hatch"] is True
+        assert selfcheck_info["files"] == ["bad.py"]
+        assert read_bare_text(bare_py, "bad.py") == "VALUE = 1\n"
+        assert record_count(record_py) == 1
+        log_py = (job_py / "worker.log").read_text(encoding="utf-8")
+        assert "ESCAPE HATCH: python parse error(s) detected" in log_py
+        assert "self-check agent with model=deepseek-flash thinking=high" in log_py or "thinking=high" in log_py
+        selfcheck_subject = subprocess.run(
+            ["git", "--git-dir", str(bare_py), "log", "--format=%s", "-n", "3", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+        assert "fix(parse-selfcheck):" in selfcheck_subject
+
         # Missing push: task disables push; commit exists locally but not remote.
         bare_mp, task_mp, state_mp, record_mp, job_mp = run_case(
             "missing-push", "success", task_patch={"push": False}
@@ -3116,7 +4358,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ).stdout.strip()
         assert local_mp_head != bare_head(bare_mp), "unsuccessful push must not land"
         assert record_count(record_mp) == 1
-        assert (job_mp / "goal.md").is_file() and (job_mp / "rpc-events.jsonl").is_file()
+        assert (job_mp / "goal.md").is_file() and (job_mp / "segments/s1/rpc-events.jsonl").is_file()
 
         # Remote mismatch: push succeeds but remote hook rolls main back so the
         # remote branch does not contain the solution commit.
@@ -3164,8 +4406,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert elapsed_t < 15, f"timeout took too long: {elapsed_t}"
         assert (job_to / "worker.log").is_file()
         assert (job_to / "goal.md").is_file()
-        assert (job_to / "rpc-events.jsonl").is_file()
-        assert record_count(record_to) == 1
+        assert (job_to / "segments/s1/rpc-events.jsonl").is_file()
+        assert record_count(record_to) == len(THINKING_LADDER)
         remote_queue_to = json.loads(
             read_bare_text(bare_to, "agent-queue/queue.json")
         )
@@ -3327,9 +4569,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "main/preprod/testing push-policy boundaries (P099/P100/P199/P200), "
             "P100-P199 preprod/task-branch route, P200-P999 testing-branch route, "
             "short priority forms rejected, cross-band event metadata/dedup/failure isolation, "
-            "testing-branch/VM precheck, goal RPC dispatch, "
-            "verified push, missing-push, remote-mismatch, timeout, "
-            "trivial-goal rejection, single-consumption and atomic cleanup"
+            "testing-branch/VM precheck, adaptive off→low→max ladder with retries, "
+            "goal RPC segment dispatch, high python parse self-check, adaptive post-check/validation "
+            "gates, multi-segment queue-grab integration, verified push, missing-push, "
+            "remote-mismatch, timeout, trivial-goal rejection, single-consumption and atomic cleanup"
         )
         return 0
     except Exception as exc:
@@ -3410,55 +4653,106 @@ def main(argv: list[str] | None = None) -> int:
                 entry["finished_at"] = now()
         save_state(state)
         print(
-            f"[{now()}] agent-queue started internal-repo={REPO}/{QUEUE_PATH}@{BRANCH}",
+            f"[{now()}] agent-queue started internal-repo={REPO}/{QUEUE_PATH}@{BRANCH} "
+            f"task_workers={TASK_WORKERS} segment_workers={SEGMENT_WORKERS} "
+            f"thinking_ladder={','.join(THINKING_LADDER)}",
             flush=True,
         )
+        ensure_segment_workers()
+        task_pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=TASK_WORKERS, thread_name_prefix="agent-task"
+        )
+        futures: dict[concurrent.futures.Future, str] = {}
+        last_poll = 0.0
+
+        def launch_task(task: dict, **kwargs) -> None:
+            tid = str(task["id"])
+            with ACTIVE_LOCK:
+                ACTIVE_TASKS.add(tid)
+
+            def runner() -> None:
+                try:
+                    run_task(task, state, **kwargs)
+                finally:
+                    with ACTIVE_LOCK:
+                        ACTIVE_TASKS.discard(tid)
+
+            futures[task_pool.submit(runner)] = tid
+
         while True:
+            for fut in list(futures):
+                if not fut.done():
+                    continue
+                tid = futures.pop(fut)
+                try:
+                    fut.result()
+                except Exception as exc:
+                    print(
+                        f"[{now()}] task worker {tid} crashed: {sanitize_reason(str(exc))}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
             if PAUSE_FILE.exists():
                 time.sleep(5)
                 continue
-            claimed = claim_trigger_file()
-            if claimed is not None:
+            while len(futures) < TASK_WORKERS:
+                claimed = claim_trigger_file()
+                if claimed is None:
+                    break
                 trigger_task, trigger_job_dir, source, archive = claimed
-                if trigger_task["id"] in state["tasks"]:
+                tid = str(trigger_task["id"])
+                with ACTIVE_LOCK:
+                    active = tid in ACTIVE_TASKS
+                with STATE_LOCK:
+                    seen = tid in state["tasks"]
+                if seen or active:
                     cleanup_consumed_trigger(GOALS_DIR, source, archive)
                     continue
-                run_task(
+                launch_task(
                     trigger_task,
-                    state,
                     job_dir=trigger_job_dir,
                     from_queue=False,
                     trigger_source=source,
                     trigger_archive=archive,
                     goals_dir=GOALS_DIR,
                 )
+            if len(futures) >= TASK_WORKERS:
+                time.sleep(1)
+                continue
+            current = time.monotonic()
+            if futures and current - last_poll < POLL_SECONDS:
+                time.sleep(1)
                 continue
             tasks = poll_queue(state)
+            last_poll = time.monotonic()
             if tasks is None:
-                time.sleep(POLL_SECONDS)
+                time.sleep(1 if futures else POLL_SECONDS)
                 continue
-            pending = None
-
+            with ACTIVE_LOCK:
+                active_tasks = set(ACTIVE_TASKS)
+            with STATE_LOCK:
+                state_snapshot = {
+                    tid: dict(entry)
+                    for tid, entry in state.get("tasks", {}).items()
+                    if isinstance(entry, dict)
+                }
             for task in order_queue_tasks(tasks):
+                if len(futures) >= TASK_WORKERS:
+                    break
                 if not task_is_valid(task):
                     continue
-                tid = task["id"]
-                entry = state["tasks"].get(tid)
+                tid = str(task["id"])
+                if tid in active_tasks:
+                    continue
+                entry = state_snapshot.get(tid)
                 if entry is not None:
                     status = entry.get("status")
                     error = str(entry.get("error") or "")
-                    # A task still present in the queue was not consumed; retry
-                    # previous infrastructure failures, but do not loop on a
-                    # task deliberately left for operator re-routing.
                     if status != "failed" or error.startswith("push policy rejected:"):
                         continue
-                pending = task
-                break
-            if pending is None:
-                time.sleep(POLL_SECONDS)
-                continue
-            run_task(pending, state)
-            time.sleep(POLL_SECONDS)
+                launch_task(task)
+                active_tasks.add(tid)
+            time.sleep(1 if futures else POLL_SECONDS)
 
 
 if __name__ == "__main__":

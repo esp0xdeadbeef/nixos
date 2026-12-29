@@ -84,6 +84,7 @@ in
     environment = {
       HOME = "/home/deadbeef";
       PYTHONUNBUFFERED = "1";
+      PYTHONPYCACHEPREFIX = "/dev/shm";
       PI_TELEMETRY = "0";
       PI_SKIP_VERSION_CHECK = "1";
       AGENT_QUEUE_STATE_DIR = queueStateDir;
@@ -92,6 +93,15 @@ in
       AGENT_QUEUE_BRANCH = "main";
       AGENT_QUEUE_POLL_SECONDS = "30";
       AGENT_QUEUE_MODEL = "deepseek-flash";
+      # Adaptive queue-grabber reasoning: every agent starts at off/none and
+      # retries at that level before escalating; max is the last resort and can
+      # re-segment over low/off subagents. deepseek-v4-pro is never used here.
+      AGENT_QUEUE_THINKING_LADDER = "off,off,off,low,low,high,max";
+      AGENT_QUEUE_TASK_WORKERS = "2";
+      AGENT_QUEUE_SEGMENT_WORKERS = "4";
+      AGENT_QUEUE_MAX_SEGMENTS = "12";
+      AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS = "1800";
+      AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS = "1800";
       # 24 h goal loop cap + 10 min grace; tasks may override with timeout_seconds.
       AGENT_QUEUE_TIMEOUT_SECONDS = "87000";
       AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS = "10";
