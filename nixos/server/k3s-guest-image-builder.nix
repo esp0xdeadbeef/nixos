@@ -88,7 +88,7 @@ let
               local link="$state/web-image.tar"
               local tag_file="$state/web-image.tag"
               local rev_file="$state/web-image.revision"
-              local webpkg expr image rev
+              local expr image rev
 
               if [[ ! -f "$checkout/flake.nix" ]] \
                 || ! git -C "$checkout" rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -105,19 +105,15 @@ let
                 return 0
               fi
               echo "k3s-image-builder: building web image for $guest at $rev"
-              if ! webpkg=$(nix --extra-experimental-features 'nix-command flakes' \
-                build --no-link --print-out-paths --option builders "" \
-                --no-update-lock-file --no-write-lock-file "path:$checkout#default"); then
-                return 1
-              fi
               expr=$(mktemp --suffix=.nix) || return 1
               cat > "$expr" <<EOF
       let
         nixos = builtins.getFlake "path:/home/deadbeef/github/nixos";
         pkgs = nixos.inputs.nixpkgs.legacyPackages.x86_64-linux;
+        www = builtins.getFlake "path:$checkout";
       in
       import (nixos.outPath + "/nixos/virtual-machine/nixos-shell-vm/s-k3s-web-image.nix") { inherit pkgs; } {
-        webPackage = $webpkg;
+        webPackage = www.packages.x86_64-linux.default;
         revision = "$rev";
       }
       EOF
