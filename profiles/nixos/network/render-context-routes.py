@@ -2,12 +2,16 @@
 """Render nginx stream/HTTP context routing and portal upstreams from SOPS JSON.
 
 Input is a JSON object keyed by the environment primary domain, e.g.
-``{"<domain>": {"tls_port": 9445, "http_port": 9082, "host": "127.0.0.1",
-"admin_app_upstream": "127.0.0.1:8080", "portal_upstream": "127.0.0.1:8080"}}``.
-Context hostnames are the one-label portal/app hosts and explicit custom rules;
-everything else reaches the default nginx TLS vhost. Context TLS is passed raw
-to the owning environment's edge filter, while portal hostnames go to the
-environment's Traefik ingress (the production cluster uses its own probes).
+``{"<domain>": {"environment": "prod", "overlay": "prod", "tls_port": 9445,
+"http_port": 9082, "host": "100.67.0.23", "admin_app_upstream":
+"100.67.0.23:80", "portal_upstream": "100.67.0.23:80"}}``.
+The target `host` is the cluster ingress endpoint on that environment's own
+Nebula overlay; the same table works from any edge host that is a member of
+the three trust-zone overlays (s-delta or s-gamma). Context hostnames are the
+one-label portal/app hosts and explicit custom rules; everything else reaches
+the default nginx TLS vhost. Context TLS is passed raw to the owning
+environment's edge filter, while portal hostnames go to the environment's
+Traefik ingress.
 """
 from __future__ import annotations
 
@@ -83,6 +87,13 @@ def main(argv: list[str]) -> int:
         edge_host = str(entry.get("host") or "127.0.0.1").strip()
         if not HOST_RE.fullmatch(edge_host):
             raise SystemExit(f"invalid context edge host for {domain}")
+        environment = entry.get("environment")
+        overlay = entry.get("overlay")
+        for label, value in (("environment", environment), ("overlay", overlay)):
+            if value is not None and value not in ("prod", "preprod", "testing"):
+                raise SystemExit(f"invalid context route {label} for {domain}: {value!r}")
+        if environment is not None and overlay is not None and environment != overlay:
+            raise SystemExit(f"context route environment/overlay mismatch for {domain}")
         admin_host, admin_port = parse_upstream(
             entry.get("admin_app_upstream") or "127.0.0.1:8080", "admin_app"
         )

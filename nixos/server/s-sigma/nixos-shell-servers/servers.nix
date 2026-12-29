@@ -10,6 +10,7 @@
       startOnBootInstances = [
         "s-k3s-sigma"
         "s-k3s-sigma-prod"
+        "s-k3s-sigma-testing"
         "s-infra"
         "s-nebula"
         "s-agents"

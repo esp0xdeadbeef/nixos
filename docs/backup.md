@@ -24,10 +24,11 @@ So the backup has two halves:
 | s-k3s-tau, s-k3s-sigma | `/persist-state` (state disk, host `state.qcow2`) | the etcd member data (`/persist-state/etcd`), the Longhorn replica store (`/persist-state/longhorn.img`), and the containerd image store |
 | s-k3s-sigma | `/var/lib/rancher` (share of host `/persist/vm-persists/s-k3s-sigma/var/lib/rancher`) | control-plane TLS/credential material, rendered manifests, and daily etcd snapshots |
 | s-k3s-sigma-prod, s-k3s-tau-prod | `/var/lib/rancher` | production control-plane credentials/manifests and its own daily etcd snapshots |
-| s-delta | `/var/lib/etcd` (persisted under `/persist/var/lib/etcd`) | shared cluster's third external etcd member |
+| s-delta | `/var/lib/etcd` (persisted under `/persist/var/lib/etcd`) | preprod cluster's third external etcd member |
 | s-delta | `/persist/var/lib/etcd-prod` | production cluster's third external etcd member (separate ports `12379/12380`) |
+| s-delta | `/persist/var/lib/etcd-testing` | testing cluster's third external etcd member (separate ports `13379/13380`) |
 
-Each external-etcd cluster (shared/preprod-testing and prod) has its own
+Each external-etcd cluster (`prod`, `preprod`, `testing`) has its own
 three-member etcd cluster and SOPS document. On each k3s server the
 `k3s-etcd-snapshot` timer writes a consistent `etcdctl snapshot save` file
 `/var/lib/rancher/k3s/server/db/snapshots/etcd-<host>-<timestamp>.db` daily and
@@ -141,18 +142,23 @@ etcdutl snapshot restore etcd-s-k3s-sigma-prod-<timestamp>.db \
   --initial-advertise-peer-urls https://100.67.0.23:2380
 ```
 
-For the shared/preprod-testing cluster the same procedure uses
-`secrets/etcd-cluster.yaml` member names `s-delta`, `s-k3s-tau`,
-`s-k3s-sigma`, ports `2379/2380` and token `autopersist-etcd`:
+For the preprod cluster the same procedure uses
+`secrets/etcd-preprod-cluster.yaml` member names `s-delta`, `s-k3s-tau`,
+`s-k3s-sigma`, ports `2379/2380` and token `autopersist-etcd-preprod`:
 
 ```bash
 etcdutl snapshot restore etcd-s-k3s-tau-<timestamp>.db \
   --data-dir /persist-state/etcd-restore \
   --name s-k3s-tau \
   --initial-cluster s-delta=https://100.66.0.20:2380,s-k3s-tau=https://100.66.0.21:2380,s-k3s-sigma=https://100.66.0.22:2380 \
-  --initial-cluster-token autopersist-etcd \
+  --initial-cluster-token autopersist-etcd-preprod \
   --initial-advertise-peer-urls https://100.66.0.21:2380
 ```
+
+For the testing cluster use `secrets/etcd-testing-cluster.yaml`, members
+`s-delta-testing` (`100.68.0.20:13380`), `s-k3s-sigma-testing`
+(`100.68.0.21:2380`) and `s-k3s-tau-testing` (`100.68.0.22:2380`) with token
+`autopersist-etcd-testing`.
 
 Then replace the external member's data dir with the restored directory on
 every member before starting the servers. The daily PostgreSQL dump remains a

@@ -9,6 +9,7 @@
       startOnBootInstances = [
         "s-k3s-tau"
         "s-k3s-tau-prod"
+        "s-k3s-tau-testing"
         "s-llm-inference"
         "s-mail-classifier"
         "s-test"

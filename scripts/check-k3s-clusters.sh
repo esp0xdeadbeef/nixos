@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Eval-level checks for the parameterized k3s/etcd clusters, prod external-etcd
-# conversion, snapshots and NAS backup wiring. Never prints secret values or
-# decrypts SOPS documents.
+# Eval-level checks for the three isolated trust-zone k3s/etcd clusters
+# (prod, preprod, testing), the parameterized Nebula overlays and edge routes.
+# Never prints secret values or decrypts SOPS documents.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -11,7 +11,6 @@ python3 - <<'PY'
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 def nix_eval(attr, apply=None):
@@ -26,14 +25,24 @@ def fail(msg):
 
 # etcd profile must stay generic: no cluster literals.
 etcd_profile = Path("profiles/nixos/containers/etcd.nix").read_text()
-for literal in ["100.66.", "100.67.", "autopersist-etcd", "etcd-cluster.yaml", "s-delta", "s-k3s-tau", "s-k3s-sigma"]:
+for literal in ["100.66.", "100.67.", "100.68.", "autopersist-etcd", "etcd-cluster.yaml", "s-delta", "s-k3s-tau", "s-k3s-sigma"]:
     if literal in etcd_profile:
         fail(f"etcd.nix still hardcodes {literal!r}")
+
+# Parameterized Nebula profile must not hardcode an environment's addresses,
+# CA names or tun device.
+nebula_profile = Path("profiles/nixos/network/nebula-cluster.nix").read_text()
+for literal in ["100.66.", "100.67.", "100.68.", "nebula-cluster-ca-crt", "nebula-prod-ca-crt", "nebula.preprod", "nebula.prod", "nebula.testing"]:
+    if literal in nebula_profile:
+        fail(f"nebula-cluster.nix still hardcodes {literal!r}")
 
 selector = """c: {
   role = c.local.k3s.role;
   datastore = c.local.k3s.datastore;
   etcdCluster = c.local.k3s.etcdCluster;
+  flannelInterface = c.local.k3s.flannelInterface;
+  k3sAfter = c.systemd.services.k3s.after;
+  k3sWants = c.systemd.services.k3s.wants;
   snapshotEnable = c.local.k3s.etcdSnapshot.enable;
   snapshotScript = c.systemd.services.k3s-etcd-snapshot.script or "";
   snapshotTimer = c.systemd.timers.k3s-etcd-snapshot.timerConfig.OnCalendar or "";
@@ -44,22 +53,87 @@ selector = """c: {
   etcdCerts = c.services.etcd.certFile;
   etcdCA = c.services.etcd.trustedCaFile;
   localEtcd = c.local.etcd;
+  overlays = c.local.network.nebula-clusters;
   sopsSecrets = builtins.mapAttrs (_: v: v.sopsFile) c.sops.secrets;
   systemdServices = builtins.attrNames c.systemd.services;
+  sopsTemplates = builtins.attrNames c.sops.templates;
   firewallPorts = c.networking.firewall.allowedTCPPorts;
+  firewallUdpPorts = c.networking.firewall.allowedUDPPorts;
+  extraCommands = c.networking.firewall.extraCommands;
   nasSources = if c ? local && c.local ? backup && c.local.backup ? nasMirror
     then map (s: { inherit (s) name path; }) c.local.backup.nasMirror.sources else [];
 }"""
 
-prod_members = {
-    "s-delta-prod": ("100.67.0.20", 12379, 12380),
-    "s-k3s-sigma-prod": ("100.67.0.23", 2379, 2380),
-    "s-k3s-tau-prod": ("100.67.0.24", 2379, 2380),
-}
-shared_members = {
-    "s-delta": ("100.66.0.20", 2379, 2380),
-    "s-k3s-tau": ("100.66.0.21", 2379, 2380),
-    "s-k3s-sigma": ("100.66.0.22", 2379, 2380),
+edge_selector = """c: {
+  overlays = c.local.network.nebula-clusters;
+  sopsSecrets = builtins.mapAttrs (_: v: v.sopsFile) c.sops.secrets;
+  systemdServices = builtins.attrNames c.systemd.services;
+  sopsTemplates = builtins.attrNames c.sops.templates;
+  firewallUdpPorts = c.networking.firewall.allowedUDPPorts;
+  extraCommands = c.networking.firewall.extraCommands;
+  ingressEnable = c.local.ingress.enable;
+  ingressRuntimeSops = toString c.local.ingress.runtimeSopsFile;
+  ingressUpstreams = c.local.ingress.upstreams;
+}"""
+
+clusters = {
+    "prod": {
+        "servers": ["s-k3s-sigma-prod", "s-k3s-tau-prod"],
+        "members": {
+            "s-delta-prod": ("100.67.0.20", 12379, 12380),
+            "s-k3s-sigma-prod": ("100.67.0.23", 2379, 2380),
+            "s-k3s-tau-prod": ("100.67.0.24", 2379, 2380),
+        },
+        "etcdFile": "secrets/etcd-prod-cluster.yaml",
+        "token": "autopersist-etcd-prod",
+        "prefix": "prod_",
+        "nebulaService": "nebula-prod.service",
+        "tun": "nebula.prod",
+        "subnet": "100.67.",
+        "secretPrefix": "nebula-prod",
+        "hostFiles": {
+            "s-k3s-sigma-prod": "secrets/s-k3s-sigma-prod.yaml",
+            "s-k3s-tau-prod": "secrets/s-k3s-tau-prod.yaml",
+        },
+    },
+    "preprod": {
+        "servers": ["s-k3s-sigma", "s-k3s-tau"],
+        "members": {
+            "s-delta": ("100.66.0.20", 2379, 2380),
+            "s-k3s-tau": ("100.66.0.21", 2379, 2380),
+            "s-k3s-sigma": ("100.66.0.22", 2379, 2380),
+        },
+        "etcdFile": "secrets/etcd-preprod-cluster.yaml",
+        "token": "autopersist-etcd-preprod",
+        "prefix": "preprod_",
+        "nebulaService": "nebula-preprod.service",
+        "tun": "nebula.preprod",
+        "subnet": "100.66.",
+        "secretPrefix": "nebula-preprod",
+        "hostFiles": {
+            "s-k3s-sigma": "secrets/s-k3s-sigma.yaml",
+            "s-k3s-tau": "secrets/s-k3s-tau.yaml",
+        },
+    },
+    "testing": {
+        "servers": ["s-k3s-sigma-testing", "s-k3s-tau-testing"],
+        "members": {
+            "s-delta-testing": ("100.68.0.20", 13379, 13380),
+            "s-k3s-sigma-testing": ("100.68.0.21", 2379, 2380),
+            "s-k3s-tau-testing": ("100.68.0.22", 2379, 2380),
+        },
+        "etcdFile": "secrets/etcd-testing-cluster.yaml",
+        "token": "autopersist-etcd-testing",
+        "prefix": "testing_",
+        "nebulaService": "nebula-testing.service",
+        "tun": "nebula.testing",
+        "subnet": "100.68.",
+        "secretPrefix": "nebula-testing",
+        "hostFiles": {
+            "s-k3s-sigma-testing": "secrets/s-k3s-sigma-testing.yaml",
+            "s-k3s-tau-testing": "secrets/s-k3s-tau-testing.yaml",
+        },
+    },
 }
 
 def check_members(members, expected, label):
@@ -69,80 +143,164 @@ def check_members(members, expected, label):
     if len(members) != 3:
         fail(f"{label}: expected 3 members, got {len(members)}")
 
-prod = {}
-for host in ["s-k3s-sigma-prod", "s-k3s-tau-prod"]:
-    c = nix_eval(f".#nixosConfigurations.{host}.config", selector)
-    prod[host] = c
-    if c["role"] != "server" or c["datastore"] != "external-etcd":
-        fail(f"{host}: role/datastore = {c['role']}/{c['datastore']}")
-    if c["etcdCluster"] != "prod":
-        fail(f"{host}: etcdCluster = {c['etcdCluster']}")
-    if not c["etcdServiceEnable"]:
-        fail(f"{host}: services.etcd is not enabled")
-    if c["etcdToken"] != "autopersist-etcd-prod":
-        fail(f"{host}: etcd token is not the prod token")
-    if c["etcdName"] != host:
-        fail(f"{host}: etcd name = {c['etcdName']}")
-    check_members(c["localEtcd"]["prod"]["members"], prod_members, f"{host} prod")
-    if not c["localEtcd"]["prod"]["enable"]:
-        fail(f"{host}: local.etcd.prod is not enabled")
-    if c["localEtcd"]["prod"]["sopsFile"].endswith("/secrets/etcd-prod-cluster.yaml") is False:
-        fail(f"{host}: prod etcd sops file is not etcd-prod-cluster.yaml")
-    if not any(k.startswith("prod_etcd_") for k in c["sopsSecrets"]):
-        fail(f"{host}: prod etcd SOPS secret declarations missing")
-    if not c["snapshotEnable"] or c["snapshotTimer"] == "":
-        fail(f"{host}: etcd snapshot timer not enabled")
-    for marker in ["100.67.0.20:12379", "100.67.0.23:2379", "100.67.0.24:2379",
-                   "/run/secrets/prod_etcd_ca_crt",
-                   "/run/secrets/prod_etcd_%s_crt" % host.replace("-", "_")]:
-        if marker not in c["snapshotScript"]:
-            fail(f"{host}: snapshot script missing {marker}")
-    if "100.66." in c["snapshotScript"]:
-        fail(f"{host}: prod snapshot script references shared cluster")
-    if c["etcdCA"] != "/run/secrets/prod_etcd_ca_crt":
-        fail(f"{host}: prod datastore CA = {c['etcdCA']}")
-    if c["etcdCerts"] != "/run/secrets/prod_etcd_%s_crt" % host.replace("-", "_"):
-        fail(f"{host}: prod datastore cert = {c['etcdCerts']}")
+all_members = {}
+for env, spec in clusters.items():
+    all_members[env] = spec["members"]
+    for host in spec["servers"]:
+        c = nix_eval(f".#nixosConfigurations.{host}.config", selector)
+        if c["role"] != "server" or c["datastore"] != "external-etcd":
+            fail(f"{host}: role/datastore = {c['role']}/{c['datastore']}")
+        if c["etcdCluster"] != env:
+            fail(f"{host}: etcdCluster = {c['etcdCluster']}, expected {env}")
+        if not c["etcdServiceEnable"]:
+            fail(f"{host}: services.etcd is not enabled")
+        if c["etcdToken"] != spec["token"]:
+            fail(f"{host}: etcd token is not the {env} token")
+        if c["etcdName"] != host:
+            fail(f"{host}: etcd name = {c['etcdName']}")
+        check_members(c["localEtcd"][env]["members"], spec["members"], f"{host} {env}")
+        if not c["localEtcd"][env]["enable"]:
+            fail(f"{host}: local.etcd.{env} is not enabled")
+        if not c["localEtcd"][env]["sopsFile"].endswith("/" + spec["etcdFile"]):
+            fail(f"{host}: {env} etcd sops file is not {spec['etcdFile']}")
+        if c["localEtcd"][env]["nebulaService"] != spec["nebulaService"]:
+            fail(f"{host}: etcd nebulaService = {c['localEtcd'][env]['nebulaService']}")
+        if not any(k.startswith(spec["prefix"] + "etcd_") for k in c["sopsSecrets"]):
+            fail(f"{host}: {env} etcd SOPS secret declarations missing")
+        if c["etcdCA"] != f"/run/secrets/{spec['prefix']}etcd_ca_crt":
+            fail(f"{host}: {env} datastore CA = {c['etcdCA']}")
+        if c["etcdCerts"] != "/run/secrets/%setcd_%s_crt" % (spec["prefix"], host.replace("-", "_")):
+            fail(f"{host}: {env} datastore cert = {c['etcdCerts']}")
+        if not c["snapshotEnable"] or c["snapshotTimer"] == "":
+            fail(f"{host}: etcd snapshot timer not enabled")
+        for marker in [f"{m['ip']}:{m['clientPort']}" for m in c["localEtcd"][env]["members"]] + [
+            f"/run/secrets/{spec['prefix']}etcd_ca_crt",
+            "/run/secrets/%setcd_%s_crt" % (spec["prefix"], host.replace("-", "_")),
+        ]:
+            if marker not in c["snapshotScript"]:
+                fail(f"{host}: snapshot script missing {marker}")
+        for other, ospec in clusters.items():
+            if other == env:
+                continue
+            if ospec["subnet"] in c["snapshotScript"]:
+                fail(f"{host}: {env} snapshot script references {other} overlay")
+        # k3s Flannel/API/etcd must use only this cluster's overlay.
+        if c["flannelInterface"] != spec["tun"]:
+            fail(f"{host}: flannelInterface = {c['flannelInterface']}, expected {spec['tun']}")
+        if spec["nebulaService"] not in c["k3sAfter"] or spec["nebulaService"] not in c["k3sWants"]:
+            fail(f"{host}: k3s does not depend on {spec['nebulaService']}")
+        if set(c["overlays"]) != {env}:
+            fail(f"{host}: enabled overlays = {sorted(c['overlays'])}, expected only {env}")
+        ov = c["overlays"][env]
+        if not ov["enable"] or ov.get("isLighthouse", False):
+            fail(f"{host}: {env} overlay flags are wrong")
+        if not ov["sopsFile"].endswith("/" + spec["hostFiles"][host]):
+            fail(f"{host}: {env} overlay sopsFile = {ov['sopsFile']}")
+        for suffix in ["ca-crt", "host-crt", "host-key", "lighthouse-endpoint"]:
+            name = f"{spec['secretPrefix']}-{suffix}"
+            if name not in c["sopsSecrets"]:
+                fail(f"{host}: missing overlay SOPS secret {name}")
+            if not c["sopsSecrets"][name].endswith("/" + spec["hostFiles"][host]) or c["sopsSecrets"][name] != ov["sopsFile"]:
+                fail(f"{host}: overlay secret {name} uses wrong SOPS file")
+        for other, ospec in clusters.items():
+            if other == env:
+                continue
+            for suffix in ["ca-crt", "host-crt", "host-key", "lighthouse-endpoint"]:
+                if f"{ospec['secretPrefix']}-{suffix}" in c["sopsSecrets"]:
+                    fail(f"{host}: {env} host declares {other} overlay secret")
+        if spec["nebulaService"].removesuffix(".service") not in c["systemdServices"]:
+            fail(f"{host}: missing {spec['nebulaService']}")
+        if f"nebula-{env}.json" not in c["sopsTemplates"]:
+            fail(f"{host}: missing nebula-{env}.json template")
+        if not any(t.startswith("nebula-") and t.endswith(".json") for t in c["sopsTemplates"]):
+            fail(f"{host}: no Nebula template declared")
 
-# Shared/preprod-testing servers stay external-etcd and parameterized.
-for host in ["s-k3s-sigma", "s-k3s-tau"]:
-    c = nix_eval(f".#nixosConfigurations.{host}.config", selector)
-    if c["role"] != "server" or c["datastore"] != "external-etcd":
-        fail(f"{host}: role/datastore = {c['role']}/{c['datastore']}")
-    if c["etcdCluster"] != "shared":
-        fail(f"{host}: etcdCluster = {c['etcdCluster']}")
-    check_members(c["localEtcd"]["shared"]["members"], shared_members, f"{host} shared")
-    if not c["snapshotEnable"]:
-        fail(f"{host}: shared etcd snapshot timer not enabled")
-    if not c["localEtcd"]["shared"]["sopsFile"].endswith("/secrets/etcd-cluster.yaml"):
-        fail(f"{host}: shared etcd sops file is not etcd-cluster.yaml")
-    if "100.67." in c["snapshotScript"]:
-        fail(f"{host}: shared snapshot script references prod cluster")
-
-# s-delta carries both third members with distinct ports/data dirs/secrets/tokens.
+# s-delta runs the third etcd member of all three clusters with distinct
+# addresses/ports/data dirs/tokens/SOPS files, and is lighthouse in all three.
 delta = nix_eval(".#nixosConfigurations.s-delta.config", selector)
-shared = delta["localEtcd"]["shared"]
-prod_delta = delta["localEtcd"]["prod"]
-if not (shared["enable"] and prod_delta["enable"]):
-    fail("s-delta: both shared and prod etcd members must be enabled")
-if (shared["ip"], shared["clientPort"], shared["peerPort"]) == (prod_delta["ip"], prod_delta["clientPort"], prod_delta["peerPort"]):
-    fail("s-delta: shared and prod etcd members share address/ports")
-if shared["dataDir"] == prod_delta["dataDir"]:
-    fail("s-delta: shared and prod etcd members share dataDir")
-if shared["initialClusterToken"] == prod_delta["initialClusterToken"]:
-    fail("s-delta: shared and prod etcd members share token")
-if shared["sopsFile"] == prod_delta["sopsFile"]:
-    fail("s-delta: shared and prod etcd members share SOPS file")
-for unit in ["etcd", "etcd-prod"]:
+for env, spec in clusters.items():
+    inst = delta["localEtcd"].get(env)
+    if not inst or not inst["enable"]:
+        fail(f"s-delta: {env} etcd member missing/disabled")
+    if not inst["sopsFile"].endswith("/" + spec["etcdFile"]):
+        fail(f"s-delta: {env} etcd sops file mismatch")
+for a in clusters:
+    for b in clusters:
+        if a >= b:
+            continue
+        ia, ib = delta["localEtcd"][a], delta["localEtcd"][b]
+        for field in ["ip", "clientPort", "peerPort", "dataDir", "initialClusterToken", "sopsFile"]:
+            if ia[field] == ib[field]:
+                fail(f"s-delta: {a}/{b} etcd members share {field}")
+for unit in ["etcd", "etcd-prod", "etcd-testing"]:
     if unit not in delta["systemdServices"]:
         fail(f"s-delta: missing {unit}")
-for port in [2379, 2380, 12379, 12380]:
+for port in [2379, 2380, 12379, 12380, 13379, 13380]:
     if port not in delta["firewallPorts"]:
         fail(f"s-delta: firewall missing etcd port {port}")
+if set(delta["overlays"]) != set(clusters):
+    fail(f"s-delta: enabled overlays = {sorted(delta['overlays'])}")
+delta_overlay_files = set()
+delta_ports = set()
+for env, spec in clusters.items():
+    ov = delta["overlays"][env]
+    if not ov["enable"] or not ov.get("isLighthouse", False):
+        fail(f"s-delta: {env} overlay must be enabled lighthouse")
+    if ov["listenPort"] in delta_ports:
+        fail(f"s-delta: duplicate overlay listen port {ov['listenPort']}")
+    delta_ports.add(ov["listenPort"])
+    delta_overlay_files.add(ov["sopsFile"])
+if len(delta_overlay_files) != 3:
+    fail("s-delta: overlays do not have distinct SOPS files")
+if "nebula.prod" not in delta["extraCommands"] or "nebula.preprod" not in delta["extraCommands"] or "nebula.testing" not in delta["extraCommands"]:
+    fail("s-delta: cross-overlay forwarding isolation missing")
 
-# NAS backup includes both prod server state trees and both shared server trees.
+# s-gamma is the interchangeable edge role: it is a member of all three
+# overlays, has its own per-environment overlay SOPS files and the same
+# edge-ingress runtime contract, without depending on k3s agent membership.
+gamma = nix_eval(".#nixosConfigurations.s-gamma.config", edge_selector)
+if set(gamma["overlays"]) != set(clusters):
+    fail(f"s-gamma: enabled overlays = {sorted(gamma['overlays'])}")
+gamma_ports = set()
+gamma_files = set()
+for env, spec in clusters.items():
+    ov = gamma["overlays"][env]
+    if not ov["enable"] or ov.get("isLighthouse", False):
+        fail(f"s-gamma: {env} overlay flags are wrong")
+    if ov["listenPort"] in gamma_ports:
+        fail(f"s-gamma: duplicate overlay listen port {ov['listenPort']}")
+    gamma_ports.add(ov["listenPort"])
+    gamma_files.add(ov["sopsFile"])
+    if not ov["sopsFile"].endswith(f"/secrets/s-gamma-{env}-nebula.yaml"):
+        fail(f"s-gamma: wrong {env} overlay sopsFile")
+if len(gamma_files) != 3:
+    fail("s-gamma: overlays do not have distinct SOPS files")
+if not gamma["ingressRuntimeSops"].endswith("/secrets/s-gamma-edge.yaml"):
+    fail("s-gamma: edge runtime SOPS file is not s-gamma-edge.yaml")
+if "nebula.prod" not in gamma["extraCommands"] or "nebula.preprod" not in gamma["extraCommands"] or "nebula.testing" not in gamma["extraCommands"]:
+    fail("s-gamma: cross-overlay forwarding isolation missing")
+if "nebula-ingress" in gamma["systemdServices"]:
+    fail("s-gamma: unexpected nginx service")
+if "k3s.service" in gamma["systemdServices"]:
+    fail("s-gamma: edge capability must not require k3s")
+
+# Both edge hosts carry the same overlay membership and the same portable
+# ingress contract; s-delta currently enables it, s-gamma imports it for the
+# active-passive switch.
+delta_edge = nix_eval(".#nixosConfigurations.s-delta.config", edge_selector)
+if not delta_edge["ingressEnable"]:
+    fail("s-delta: ingress is not enabled")
+if not delta_edge["ingressRuntimeSops"].endswith("/secrets/s-delta-runtime.yaml"):
+    fail("s-delta: wrong ingress runtime SOPS file")
+if set(delta_edge["overlays"]) != set(gamma["overlays"]):
+    fail("edge hosts do not share the same three overlay memberships")
+edge_profile = Path("profiles/nixos/network/edge-ingress.nix").read_text()
+if "services.k3s" in edge_profile:
+    fail("edge-ingress profile still depends on k3s membership")
+
+# NAS/offsite backup wiring for the three clusters.
 for host, expected in {
-    "s-sigma": {"s-k3s-sigma/k3s-server", "s-k3s-sigma-prod/k3s-server"},
+    "s-sigma": {"s-k3s-sigma/k3s-server", "s-k3s-sigma-prod/k3s-server", "s-k3s-sigma-testing/k3s-server"},
     "s-tau": {"s-k3s-tau/k3s-server", "s-k3s-tau-prod/k3s-server"},
 }.items():
     sources = nix_eval(
@@ -172,7 +330,7 @@ if "offsite-rsyncd" not in target["units"] or "offsite_rsync_password" not in ta
     fail("s-gamma offsite rsyncd service or secret missing")
 
 for host, names in {
-    "s-sigma": ["s-k3s-sigma-snapshots", "s-k3s-sigma-prod-snapshots"],
+    "s-sigma": ["s-k3s-sigma-snapshots", "s-k3s-sigma-prod-snapshots", "s-k3s-sigma-testing-snapshots"],
     "s-tau": ["s-k3s-tau-snapshots", "s-k3s-tau-prod-snapshots"],
 }.items():
     off = nix_eval(
@@ -209,12 +367,7 @@ for test_script in ["scripts/test-etcd-restore.sh", "scripts/test-offsite-backup
     if not os.access(test_script, os.X_OK):
         fail(f"{test_script} is not executable")
 
-# No prod k3s server config asks for embedded SQLite.
-for host in prod:
-    if "datastore = \"embedded\"" in Path(f"nixos/virtual-machine/nixos-shell-vm/{host}/default.nix").read_text():
-        fail(f"{host}: still configures embedded datastore")
-
-print("check-k3s-clusters: PASS (prod + shared/preprod-testing external-etcd, s-delta dual members, snapshots, NAS/offsite backup, restore docs)")
+print("check-k3s-clusters: PASS (prod + preprod + testing isolated external-etcd/Nebula overlays, s-delta tri-member, edge capability, snapshots/backup)")
 PY
 
 ./scripts/test-etcd-restore.sh

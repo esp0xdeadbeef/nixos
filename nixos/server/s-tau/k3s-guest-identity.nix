@@ -84,4 +84,26 @@ in
       echo "seeded s-k3s-tau-prod SOPS identity"
     '';
   };
+
+  systemd.services.install-s-k3s-tau-testing-age-identity = {
+    description = "Seed the testing k3s server guest's SOPS identity";
+    wantedBy = [ "s-k3s-tau-testing-vm.service" ];
+    before = [ "s-k3s-tau-testing-vm.service" ];
+    wants = [ "sops-install-secrets.service" ];
+    after = [ "sops-install-secrets.service" ];
+    serviceConfig.Type = "oneshot";
+    serviceConfig.RemainAfterExit = true;
+    path = [ pkgs.coreutils ];
+    script = ''
+      set -euo pipefail
+      dst=/persist/vm-persists/s-k3s-tau-testing/root/.config/sops/age/keys.txt
+      src=${config.sops.secrets."s-k3s-tau-testing-age-identity".path}
+      install -d -m 0700 "$(dirname "$dst")"
+      if [ -s "$dst" ]; then
+        exit 0
+      fi
+      install -m 0600 "$src" "$dst"
+      echo "seeded s-k3s-tau-testing SOPS identity"
+    '';
+  };
 }

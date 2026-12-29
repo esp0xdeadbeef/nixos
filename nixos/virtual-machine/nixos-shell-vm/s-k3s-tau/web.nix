@@ -95,6 +95,11 @@ in
       fi
       mkdir -p /var/lib/rancher/k3s/server/manifests
       out=/var/lib/rancher/k3s/server/manifests/public-site-ingress.yaml
+      domains=$(tr -s ' \n' '\n' < ${config.sops.secrets."web_domains".path} | grep -v '^$' || true)
+      if [ -z "$domains" ]; then
+        rm -f "$out"
+        exit 0
+      fi
       {
         echo "apiVersion: networking.k8s.io/v1"
         echo "kind: Ingress"
@@ -104,7 +109,7 @@ in
         echo "spec:"
         echo "  ingressClassName: traefik"
         echo "  rules:"
-        tr -s ' \n' '\n' < ${config.sops.secrets."web_domains".path} | grep -v '^$' | while read -r d; do
+        printf '%s\n' "$domains" | while read -r d; do
           printf '    - host: %s\n' "$d"
           printf '      http:\n        paths:\n          - path: /\n            pathType: Prefix\n'
           printf '            backend:\n              service:\n                name: public-site\n'

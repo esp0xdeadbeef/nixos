@@ -165,7 +165,7 @@ in
         # their response policy. None of those hosts may inherit the catch-all.
         map $host $portal_upstream {
           hostnames;
-          default 127.0.0.1:8080;
+          default ${lib.head cfg.upstreams};
           include ${cfg.runtimeDir}/portal-map.inc;
         }
 

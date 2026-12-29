@@ -24,16 +24,6 @@ in
   sops.age.sshKeyPaths = lib.mkForce [ ];
   sops.useSystemdActivation = true;
 
-  sops.secrets = lib.genAttrs [
-    "nebula-prod-ca-crt"
-    "nebula-prod-host-crt"
-    "nebula-prod-host-key"
-    "nebula-prod-lighthouse-endpoint"
-  ]
-    (_: {
-      sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma-prod.yaml";
-    });
-
   systemd.services.generate-persist-ssh-host-keys = {
     description = "Generate the persistent SSH host key on first boot";
     wantedBy = [ "multi-user.target" ];
@@ -66,9 +56,10 @@ in
 
   networking.firewall.trustedInterfaces = [ "nebula.prod" ];
 
-  local.network.nebula-prod-cluster = {
+  local.network.nebula-clusters.prod = {
     enable = true;
     listenPort = 4244;
+    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma-prod.yaml";
   };
 
   local.k3s = {
@@ -77,7 +68,6 @@ in
     tlsSans = [ "100.67.0.23" ];
     datastore = "external-etcd";
     etcdCluster = "prod";
-    flannelInterface = "nebula.prod";
     ingress.enable = true;
     tokenSecretFile = relativeRepo.sourcePath "secrets/k3s-prod-cluster.yaml";
     tokenSecretKey = "k3s/token";
@@ -88,7 +78,7 @@ in
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
-    profiles.nixos.network.nebula-prod-cluster
+    profiles.nixos.network.nebula-cluster
     ../s-k3s-tau/ingress.nix
     ./autopersist.nix
     ./home-page.nix

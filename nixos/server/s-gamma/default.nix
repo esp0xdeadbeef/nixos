@@ -23,9 +23,12 @@ in
     inputs.disko.nixosModules.disko
     profiles.nixos.mail.mailbox-sets
     profiles.nixos.network.nebula-mesh
-    # Same public-edge role as s-delta; stays disabled until this host's
-    # runtime SOPS document carries the edge route/TLS keys, then enable it
-    # without depending on k3s agent membership.
+    # The edge role is imported here exactly as on s-delta. It stays disabled
+    # while s-gamma serves mail/DNS/web; enabling it is the active-passive
+    # switch to move the public edge to this host without rejoining any k3s
+    # cluster. The overlay memberships below are what let either edge host
+    # reach all three cluster ingress endpoints.
+    profiles.nixos.network.nebula-cluster
     profiles.nixos.network.edge-ingress
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.nix.remote-builder-client
@@ -71,6 +74,26 @@ in
     accountNames = profiles.mail.inventory.hostedMailAccounts;
   };
 
+  local.network.nebula-clusters = {
+    preprod = {
+      enable = true;
+      listenPort = 4250;
+      sopsFile = relativeRepo.sourcePath "secrets/s-gamma-preprod-nebula.yaml";
+    };
+    prod = {
+      enable = true;
+      listenPort = 4251;
+      sopsFile = relativeRepo.sourcePath "secrets/s-gamma-prod-nebula.yaml";
+    };
+    testing = {
+      enable = true;
+      listenPort = 4252;
+      sopsFile = relativeRepo.sourcePath "secrets/s-gamma-testing-nebula.yaml";
+    };
+  };
+
+  local.ingress.runtimeSopsFile = relativeRepo.sourcePath "secrets/s-gamma-edge.yaml";
+
   sops.secrets = lib.genAttrs [
     "nebula-ca-crt"
     "nebula-host-crt"
@@ -81,6 +104,29 @@ in
     (_: {
       sopsFile = nebulaSopsFile;
     });
+
+
+  # The edge host is a member of all three trust-zone overlays, but it must
+  # not become a bridge between them (or to nebula.mesh): forwarding between
+  # distinct Nebula interfaces is dropped. The edge itself may still dial each
+  # cluster's ingress endpoint over that cluster's own overlay.
+  networking.firewall.extraCommands = lib.mkAfter ''
+    set -eu
+    overlays="nebula.prod nebula.preprod nebula.testing"
+    for in_if in $overlays; do
+      for out_if in $overlays nebula.mesh; do
+        [ "$in_if" = "$out_if" ] && continue
+        iptables -C FORWARD -i "$in_if" -o "$out_if" -j DROP 2>/dev/null ||
+          iptables -I FORWARD 1 -i "$in_if" -o "$out_if" -j DROP
+      done
+    done
+    for in_if in nebula.mesh; do
+      for out_if in $overlays; do
+        iptables -C FORWARD -i "$in_if" -o "$out_if" -j DROP 2>/dev/null ||
+          iptables -I FORWARD 1 -i "$in_if" -o "$out_if" -j DROP
+      done
+    done
+  '';
 
   system.stateVersion = "26.05";
 }

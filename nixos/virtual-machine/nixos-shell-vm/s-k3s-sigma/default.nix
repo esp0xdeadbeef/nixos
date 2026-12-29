@@ -28,20 +28,6 @@ in
   sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
   sops.useSystemdActivation = true;
 
-  # An agent needs the cluster's node token; it is a secret, so it comes from
-  # SOPS rather than being embedded in the store path of a flag.
-  # The mesh identity comes from this host's own SOPS document; without these
-  # declarations nebula has no certificate and therefore no route to the server.
-  sops.secrets = lib.genAttrs [
-    "nebula-cluster-ca-crt"
-    "nebula-cluster-host-crt"
-    "nebula-cluster-host-key"
-    "nebula-cluster-lighthouse-endpoint"
-  ]
-    (_: {
-      sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma.yaml";
-    });
-
   # This guest rides VLAN 4 (the LAN behind the VPN gateway) instead of the
   # base host-config's default VLAN 2. The host-config still creates the VLAN 2
   # bridge/interface; only its L3 configuration is turned off.
@@ -56,18 +42,19 @@ in
     LinkLocalAddressing = lib.mkForce "ipv6";
   };
 
-  # s-k3s-sigma and s-k3s-tau share the same NAT/VPN egress IP. With both
-  # Nebula instances bound to UDP 4242, the lighthouse cannot demultiplex the
-  # replies and only one tunnel survives. Use a distinct listen port here.
-  local.network.nebula-cluster.listenPort = 4243;
+  # s-k3s-sigma and s-k3s-tau share the same NAT/VPN egress IP, so each
+  # Nebula instance needs a distinct listen port.
+  local.network.nebula-clusters.preprod = {
+    enable = true;
+    listenPort = 4243;
+    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-sigma.yaml";
+  };
 
   local.k3s = {
     enable = true;
     role = "server";
-    etcdCluster = "shared";
+    etcdCluster = "preprod";
     tlsSans = [ "100.66.0.22" ];
-    # tokenFile comes from the k3s profile, which reads the shared cluster token
-    # (secrets/k3s-cluster.yaml).
   };
 
 

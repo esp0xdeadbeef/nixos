@@ -239,6 +239,18 @@ let
       stopGraceSeconds = 30;
     }
     {
+      name = "s-k3s-sigma-testing";
+      description = "Dedicated testing k3s server VM (nixos-shell)";
+      storageSize = "40G";
+      stopGraceSeconds = 30;
+    }
+    {
+      name = "s-k3s-tau-testing";
+      description = "Dedicated testing k3s control-plane server VM (nixos-shell)";
+      storageSize = "40G";
+      stopGraceSeconds = 30;
+    }
+    {
       name = "s-nebula";
       description = "Nebula VM (nixos-shell)";
     }

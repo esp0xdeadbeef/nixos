@@ -206,8 +206,8 @@ in
 
     flannelInterface = lib.mkOption {
       type = lib.types.str;
-      default = "nebula.cluster";
-      description = "Underlay interface for flannel VXLAN traffic.";
+      default = cluster.flannelInterface;
+      description = "Underlay interface for flannel VXLAN traffic; pinned to this cluster's own overlay.";
     };
 
     storageNode = lib.mkOption {
@@ -339,6 +339,10 @@ in
         assertion = cfg.role != "server" || cfg.tlsSans != [ ];
         message = "local.k3s: a server needs tlsSans (its nebula address) for nodeIP and etcd.";
       }
+      {
+        assertion = cfg.flannelInterface == cluster.flannelInterface;
+        message = "local.k3s: flannelInterface must be the ${cfg.etcdCluster} cluster overlay (${cluster.flannelInterface}).";
+      }
     ];
 
     # The VM root is rebuilt from the image on every start, so k3s state has to
@@ -411,8 +415,8 @@ in
     # the tmpfiles directories without a second fragile nested mount unit.
     systemd.services.k3s = {
       unitConfig.RequiresMountsFor = lib.concatStringsSep " " (lib.unique [ "/persist" cfg.stateRoot ]);
-      after = [ "nebula-cluster.service" ];
-      wants = [ "nebula-cluster.service" ];
+      after = [ cluster.nebulaService ];
+      wants = [ cluster.nebulaService ];
       preStart = prepareK3sState;
     };
 

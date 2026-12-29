@@ -43,16 +43,6 @@
     ./ingress.nix
   ];
 
-  sops.secrets = lib.genAttrs [
-    "nebula-cluster-ca-crt"
-    "nebula-cluster-host-crt"
-    "nebula-cluster-host-key"
-    "nebula-cluster-lighthouse-endpoint"
-  ]
-    (_: {
-      sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
-    });
-
   # This guest rides VLAN 4 (the LAN behind the VPN gateway) instead of the
   # base host-config's default VLAN 2. The host-config still creates the VLAN 2
   # bridge/interface; only its L3 configuration is turned off.
@@ -67,10 +57,16 @@
     LinkLocalAddressing = lib.mkForce "ipv6";
   };
 
+  local.network.nebula-clusters.preprod = {
+    enable = true;
+    listenPort = 4242;
+    sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau.yaml";
+  };
+
   local.k3s = {
     enable = true;
     role = "server";
-    etcdCluster = "shared";
+    etcdCluster = "preprod";
     ingress.enable = true;
     # The API is dialled over the mesh; this is the address agents join with.
     tlsSans = [ "100.66.0.21" ];

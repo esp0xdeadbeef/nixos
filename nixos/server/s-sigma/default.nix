@@ -74,7 +74,7 @@ in
 
   local.k3sGuestImageBuilder = {
     enable = true;
-    guests = [ "s-k3s-sigma" "s-k3s-sigma-prod" ];
+    guests = [ "s-k3s-sigma" "s-k3s-sigma-prod" "s-k3s-sigma-testing" ];
   };
 
   local.nix.cacheServer = {
@@ -199,6 +199,10 @@ in
         name = "s-k3s-sigma-prod-snapshots";
         path = "/persist/vm-persists/s-k3s-sigma-prod/var/lib/rancher/k3s/server/db/snapshots";
       }
+      {
+        name = "s-k3s-sigma-testing-snapshots";
+        path = "/persist/vm-persists/s-k3s-sigma-testing/var/lib/rancher/k3s/server/db/snapshots";
+      }
     ];
   };
 
@@ -216,6 +220,10 @@ in
         # etcd snapshots, rendered manifests and k3s credentials.
         name = "s-k3s-sigma-prod/k3s-server";
         path = "/persist/vm-persists/s-k3s-sigma-prod/var/lib/rancher/k3s/server";
+      }
+      {
+        name = "s-k3s-sigma-testing/k3s-server";
+        path = "/persist/vm-persists/s-k3s-sigma-testing/var/lib/rancher/k3s/server";
       }
       {
         # The accounting NAS spool: admin-app is pinned to s-k3s-sigma and

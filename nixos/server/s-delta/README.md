@@ -8,9 +8,13 @@ public-edge `traefik-ingress` DaemonSet on 8080/8443; nginx owns public 80/443
 and proxies HTTP only to that local ingress at `127.0.0.1:8080`, while the
 existing third etcd member continues to run on the host. The host also carries
 the production cluster's third etcd member (`etcd-prod.service`, `100.67.0.20`
-ports `12379/12380`, data `/persist/var/lib/etcd-prod`) with its own prod SOPS
-credentials and token, separate from the shared cluster member (`etcd.service`,
-`100.66.0.20` ports `2379/2380`, `/var/lib/etcd`). The public nginx edge role is
+ports `12379/12380`, data `/persist/var/lib/etcd-prod`) and the testing
+cluster's third member (`etcd-testing.service`, `100.68.0.20` ports `13379/13380`,
+data `/persist/var/lib/etcd-testing`), each with its own SOPS credentials and
+token, separate from the preprod member (`etcd.service`, `100.66.0.20` ports
+`2379/2380`, `/var/lib/etcd`). The host is a member/lighthouse of all three
+trust-zone Nebula overlays; `s-gamma` carries the same portable edge role and
+overlay memberships for active-passive switching. The public nginx edge role is
 the portable `profiles/nixos/network/edge-ingress.nix` profile, which `s-gamma`
 also imports.
 

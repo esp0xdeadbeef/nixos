@@ -1,50 +1,47 @@
 # k3s clusters: state, storage, and high availability
 
-## Dedicated production cluster
+## Three isolated trust-zone clusters
 
-The production trust zone is its own k3s cluster with its own Nebula overlay
-(`100.67.0.0/24`), etcd cluster, tokens and SOPS documents:
+Each environment runs its own k3s control plane, three-member external etcd
+datastore and Nebula overlay. The parameterized registry is
+`profiles/nixos/containers/k3s-clusters.nix`; overlay data is in
+`profiles/nixos/network/nebula-clusters.nix` and consumed by
+`profiles/nixos/network/nebula-cluster.nix`. `nebula.mesh` (`100.64.0.0/24`)
+remains separate for fleet management, builds and Git-mirror traffic.
 
-- `s-k3s-sigma-prod` (`100.67.0.23`) and `s-k3s-tau-prod` (`100.67.0.24`)
-  are both `role = server` control-plane nodes using
-  `datastore = "external-etcd"`.
-- The three-member production etcd cluster is parameterized in
-  `profiles/nixos/containers/k3s-clusters.nix`: `s-delta-prod` on the
-  always-on edge host (`100.67.0.20`, client `12379`, peer `12380`),
-  `s-k3s-sigma-prod` (`100.67.0.23:2379/2380`) and `s-k3s-tau-prod`
-  (`100.67.0.24:2379/2380`). `s-delta` runs this member as `etcd-prod.service`
-  with data under `/persist/var/lib/etcd-prod`, alongside the older shared
-  cluster's `etcd.service` on `100.66.0.20:2379/2380` and `/var/lib/etcd`.
-- Production etcd CA/member certificates come from
-  `secrets/etcd-prod-cluster.yaml` with `prod_`-prefixed keys, and the token is
-  `autopersist-etcd-prod` (distinct from the shared cluster). k3s join token
-  and secrets encryption config come from `secrets/k3s-prod-cluster.yaml`.
-  Production VMs never receive the shared cluster's etcd secrets.
-- Each production server sets its k3s datastore client pool to its own local
-  member plus `s-delta-prod`; losing either VM leaves quorum on the other VM
-  and the always-on member. Both run `k3s-etcd-snapshot.timer`, writing daily
-  snapshots under `/var/lib/rancher/k3s/server/db/snapshots`, and hosts copy
-  `s-k3s-sigma-prod/k3s-server` and `s-k3s-tau-prod/k3s-server` to the NAS.
+| Environment | Cluster servers | Third etcd member | Overlay / tun | Lighthouse | Overlay SOPS |
+| --- | --- | --- | --- | --- | --- |
+| `prod` | `s-k3s-sigma-prod` (`100.67.0.23`), `s-k3s-tau-prod` (`100.67.0.24`) | `s-delta-prod` (`100.67.0.20:12379/12380`) | `100.67.0.0/24`, `nebula.prod` | `100.67.0.20:4246` | `secrets/s-k3s-*-prod.yaml`, `secrets/s-delta-prod-nebula.yaml`, CA `secrets/nebula-prod-ca.yaml` |
+| `preprod` | `s-k3s-sigma` (`100.66.0.22`), `s-k3s-tau` (`100.66.0.21`) | `s-delta` (`100.66.0.20:2379/2380`) | `100.66.0.0/24`, `nebula.preprod` | `100.66.0.20:4242` | `secrets/s-k3s-sigma.yaml`, `secrets/s-k3s-tau.yaml`, CA `secrets/nebula-preprod-ca.yaml` |
+| `testing` | `s-k3s-sigma-testing` (`100.68.0.21`), `s-k3s-tau-testing` (`100.68.0.22`) | `s-delta-testing` (`100.68.0.20:13379/13380`) | `100.68.0.0/24`, `nebula.testing` | `100.68.0.20:4247` | `secrets/s-k3s-*-testing.yaml`, `secrets/s-delta-testing-nebula.yaml`, CA `secrets/nebula-testing-ca.yaml` |
 
-## Shared preprod/testing cluster
+Each cluster has its own etcd token, CA/member certificates in a per-environment
+SOPS document (`secrets/etcd-{prod,preprod,testing}-cluster.yaml`), k3s join
+token/encryption config (`secrets/k3s-prod-cluster.yaml`,
+`secrets/k3s-cluster.yaml`, `secrets/k3s-testing-cluster.yaml`) and domain
+document (`secrets/k3s-cluster-{prod,staging,testing}.yaml`; the legacy
+`staging` filename is the `preprod` environment). `preprod` keeps the
+`pending` deploy-key/registry items in `secrets/k3s-cluster.yaml`; its
+`domains/web` list is retired and empty so no domain is served by two
+clusters. k3s Flannel is pinned to that environment's overlay interface, and
+etcd/k3s snapshot scripts only know their own members.
 
-The legacy shared cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
-`100.66.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.66.0.22`), with an
-external three-member etcd datastore. The third etcd member runs on `s-delta`
-(`100.66.0.20`), which also joins as a tainted, ingress-only k3s agent
-(`ingress-node=true`, taint `ingress=true:NoSchedule`). No regular workloads
-schedule there; it only runs the `traefik-ingress` DaemonSet for the public
-edge. Any one etcd member can be lost while the other two retain quorum.
-`profiles/nixos/containers/etcd.nix` is generic; the shared and production
-clusters differ only by their entry in `k3s-clusters.nix` (member names,
-addresses, ports, token, SOPS file and secret prefix).
+`s-delta` is the public edge and the always-on third etcd voter for all three
+clusters (distinct ports/data dirs/tokens/SOPS). It is also lighthouse in all
+three overlays. `s-gamma` is a member of the same three overlays (each with its
+own per-environment certificate document) and imports the same portable
+`profiles/nixos/network/edge-ingress.nix` role, so the public edge can move to
+`s-gamma` without rejoining a cluster. Forwarding between distinct `nebula.*`
+devices is dropped on both edge hosts; the only cross-overlay path is the edge
+host itself dialing each cluster ingress endpoint over that cluster's overlay.
 
-The public edge ingress (nginx TLS/ACME + route fragments) is the shared role in
-`profiles/nixos/network/edge-ingress.nix`. `s-delta` enables it; `s-gamma`
-imports the same profile with its host-derived runtime dir and can enable it
-with its own `runtimeSopsFile`, so switching the edge does not require a k3s
-rejoin. The in-cluster `traefik-ingress` DaemonSet selects
-`ingress-node=true` rather than a hardcoded node hostname.
+`secrets/s-delta-runtime.yaml` `context_edge_routes` maps each environment's
+domain set to its own cluster ingress on its own overlay (`100.67.0.23`,
+`100.66.0.21`, `100.68.0.21` with per-environment ports/upstreams);
+`security_txt_domains` and `ingress/env` carry the same domain set. The same
+table is shipped as `secrets/s-gamma-edge.yaml` for the `s-gamma` edge role.
+The old local shared ingress (`127.0.0.1:8080`) is no longer referenced by any
+route.
 
 ## Control-plane state
 
@@ -55,12 +52,13 @@ rejoin. The in-cluster `traefik-ingress` DaemonSet selects
   (`/persist-state/etcd`) live on each VM's local `/persist-state` disk
   (`state.qcow2` on the host, `/dev/vdb` in the guest) because overlayfs
   cannot run on the virtiofs share and etcd needs a local block filesystem.
-- The etcd members are `https://100.66.0.20:2379` (`s-delta`),
-  `https://100.66.0.21:2379` (`s-k3s-tau`) and `https://100.66.0.22:2379`
-  (`s-k3s-sigma`), using the mutual-TLS certificates from
-  `secrets/etcd-cluster.yaml`. Each k3s server's datastore client list contains
-  only its own local member plus `s-delta`; the other k3s VM is deliberately
-  not in that client pool so its outage cannot stall the surviving API server.
+- Each environment has its own three etcd members (see the table above) with
+  mutual-TLS certificates from `secrets/etcd-{prod,preprod,testing}-cluster.yaml`
+  and its own token. Each k3s server's datastore client list contains only its
+  own local member plus that environment's always-on `s-delta` member; the
+  other server VM is deliberately not in that client pool so its outage cannot
+  stall the surviving API server. No server reads another environment's etcd
+  document or overlay.
   The controller-manager and cloud-controller-manager leader leases use
   60s/40s deadlines and node-monitor-grace-period is 30s.
 - Secrets at rest use the `k3s/encryption_config` key in the shared
@@ -197,11 +195,11 @@ sudo kubectl get nodes -o wide
 sudo kubectl get storageclass
 sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
 sudo systemctl list-timers | grep k3s-etcd-snapshot
-# Shared cluster etcd health
+# Preprod cluster etcd health
 sudo etcdctl --endpoints=https://100.66.0.20:2379 \
-  --cacert=/run/secrets/etcd_ca_crt \
-  --cert=/run/secrets/etcd_s_k3s_tau_crt \
-  --key=/run/secrets/etcd_s_k3s_tau_key \
+  --cacert=/run/secrets/preprod_etcd_ca_crt \
+  --cert=/run/secrets/preprod_etcd_s_k3s_tau_crt \
+  --key=/run/secrets/preprod_etcd_s_k3s_tau_key \
   endpoint health -w table
 # Production cluster etcd health (run on a prod server or s-delta)
 sudo etcdctl --endpoints=https://100.67.0.23:2379,https://100.67.0.24:2379,https://100.67.0.20:12379 \
