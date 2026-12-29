@@ -113,28 +113,39 @@ def git(repo: Path, *args: str) -> bytes:
 
 
 def discover_public_address(repo: Path, version: int) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-    result = run(
-        [
-            "curl",
-            f"-{version}",
-            "-fsS",
-            "--max-time",
-            "15",
-            "https://ifconfig.me",
-        ],
-        cwd=repo,
+    endpoints = ("https://ifconfig.me", "https://ifconfig.co")
+    errors: list[str] = []
+    for endpoint in endpoints:
+        result = run(
+            [
+                "curl",
+                f"-{version}",
+                "-fsS",
+                "--max-time",
+                "15",
+                endpoint,
+            ],
+            cwd=repo,
+        )
+        if result.returncode != 0:
+            errors.append(f"{endpoint}: request failed")
+            continue
+
+        try:
+            address = ipaddress.ip_address(result.stdout.decode("ascii").strip())
+        except ValueError:
+            errors.append(f"{endpoint}: invalid data")
+            continue
+
+        if address.version != version:
+            errors.append(f"{endpoint}: wrong address family")
+            continue
+
+        return address
+
+    raise PrivacyCheckError(
+        f"public IPv{version} discovery failed ({'; '.join(errors)})"
     )
-    if result.returncode != 0:
-        raise PrivacyCheckError(f"public IPv{version} discovery failed")
-
-    try:
-        address = ipaddress.ip_address(result.stdout.decode("ascii").strip())
-    except ValueError as error:
-        raise PrivacyCheckError(f"public IPv{version} discovery returned invalid data") from error
-
-    if address.version != version:
-        raise PrivacyCheckError(f"public IPv{version} discovery returned the wrong address family")
-    return address
 
 
 def is_expected_sops_file(path: str) -> bool:

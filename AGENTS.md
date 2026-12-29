@@ -235,8 +235,8 @@ Conventional commits: `type(scope): description`
 - RFC1918 IPv4 addresses and IPv6 ULA addresses are private infrastructure and
   are allowed; do not treat them as public-address findings.
 - Before every push, discover the current public addresses without printing them
-  (`curl -4 -fsS https://ifconfig.me` and
-  `curl -6 -fsS https://ifconfig.me`). Check the exact IPv4 address and derive
+  (`curl -4 -fsS https://ifconfig.me` with `https://ifconfig.co` as fallback,
+  and the same for IPv6). Check the exact IPv4 address and derive
   the IPv6 network using the known delegated prefix, or conservatively `/64`
   when the delegated prefix is unknown. Normalize candidate IPv6 addresses and
   test subnet membership; a textual prefix grep alone is insufficient.
