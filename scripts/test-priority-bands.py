@@ -69,6 +69,38 @@ def main() -> int:
         except worker.PushPolicyError:
             pass
 
+    # The commit gate rejects legacy priorities, wrong-band branches and bad metadata.
+    base = {
+        "id": "example-task",
+        "repo": "nixos",
+        "task": "Do something useful.",
+        "acceptance": "Show the check output.",
+    }
+    def checker_rc(task: dict) -> int:
+        return checker.validate("negative-example", json.dumps({"tasks": [task]}))
+
+    assert checker_rc(dict(base, priority="P999", branch="testing")) == 0
+    assert checker_rc(dict(
+        base,
+        priority="P100",
+        branch="preprod/example-task",
+        requester="operator",
+        origin="mail-lane",
+        linked_issue="issue-1",
+        promoted_from="p200-source",
+        notify=["operator", "p000-queue"],
+    )) == 0
+    for bad in (
+        dict(base, priority="P0"),
+        dict(base, priority="P100", branch="main"),
+        dict(base, priority="P199", branch="testing"),
+        dict(base, priority="P200", branch="agent/p2"),
+        dict(base, priority="P999", branch="main"),
+        dict(base, priority="P999", branch="testing", notify=[""]),
+        dict(base, priority="P100", branch="preprod/x", linked_issue=7),
+    ):
+        assert checker_rc(bad) != 0, f"checker accepted invalid task: {bad}"
+
     # Both queue files are fully migrated and accepted by the commit gate.
     for rel in checker.QUEUE_FILES:
         raw = (ROOT / rel).read_text(encoding="utf-8")
