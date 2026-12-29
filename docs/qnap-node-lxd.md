@@ -90,9 +90,17 @@ in the LXD instance config, not in the image:
   access beyond the dedicated share.
 
 QTS Container Station's LXD integration expects LXD containers to be created
-in privileged mode on this NAS; the image still drops host capabilities and
-device access is limited to the container's own rootfs plus the single share
-mount. Do not add host mounts to work around missing files.
+in privileged mode on this NAS, and privileged LXD is **host-root equivalent**
+(initial user namespace, full-ish capability bounding set). Do not add host
+mounts, and treat the container as a host-level trust boundary until the QNAP
+privileged-LXD constraint is removed and the container can run with a userns
+idmap like the normal unprivileged LXC containers. The normal LXC containers in
+this repo use `lxc.idmap = u 0 100000 65535` / `g 0 100000 65535` and
+`lxc.include .../userns.conf`; an unprivileged LXD copy on this QTS kernel
+currently fails during NixOS systemd boot with `Failed to create /init.scope
+control group: Permission denied`, and dropping CAP_SYS_ADMIN from a privileged
+container breaks systemd-networkd/Nebula/k3s (they need CAP_SYS_ADMIN in the
+privileged container). Do not claim the image drops host capabilities.
 
 ## k3s and Nebula join (testing cluster)
 
