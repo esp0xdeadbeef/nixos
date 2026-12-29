@@ -1,6 +1,6 @@
 { config, lib, pkgs, ... }:
 
-# Cobalt host-side platform binding for the s-router-cobalt-new VM
+# Cobalt host-side platform binding for the container-hosted router on s-nodus
 # (Banana Pi BPI-R4 Pro 4E).
 #
 # Role:
@@ -8,7 +8,7 @@
 #   mxl_lan1 -> access port, untagged (VLAN 30)  (clients)
 #   mxl_lan2 -> access port, untagged (VLAN 50)  (cobalt-iot; lab/OSEE bench)
 #   lan5     -> management (DHCP, host uplink/nebula) -- NOT part of the bridges
-#   sfp1/sfp2 -> SFP+ cages; sfp2 is the WAN source for VM activation
+#   sfp1/sfp2 -> SFP+ cages; sfp2 is the WAN source
 #
 # This host is the cobalt router's platform binding.  l-envil carried the same
 # role during the NAT phase through a Thunderbolt-docked NIC set
@@ -22,8 +22,8 @@
 #
 # This binds realization mechanics (which physical port carries which role,
 # runtime interface names, bridge/IPAM plumbing).  It adds no network meaning:
-# trunk/VLAN/service semantics live in the canonical realization bundle the VM
-# consumes (FS-176, FS-187; URS "platform binding").
+# trunk/VLAN/service semantics live in the canonical realization bundle the
+# rendered containers consume (FS-176, FS-187; URS "platform binding").
 #
 # The board has TWO switch chips; ./lan-port-map.nix is the single source of
 # truth for every real jack (MT7988 internal ports 0/2/3 and the MxL86252
@@ -94,30 +94,6 @@ let
   lanNetworks = lib.listToAttrs (map mkPortNetwork managedPorts);
 in
 {
-  options.local.sNodusCobaltBridges.managePhysicalPorts = lib.mkOption {
-    type = lib.types.bool;
-    default = true;
-    description = ''
-      Emit the host-side networkd rules for the physical WAN/trunk ports
-      (`eth1` and the `mxl_lan0` trunk). The container shape
-      (`cobalt-router-new`) sets this false because the renderer owns those
-      ports on the container host; leaving the production rules enabled creates
-      two matching .network files and the first (wrong) one wins.
-    '';
-  };
-
-  options.local.sNodusCobaltBridges.ownVlan30Netdev = lib.mkOption {
-    type = lib.types.bool;
-    default = true;
-    description = ''
-      Create the host-side `vlan30.netdev`. The container shape (cobalt-router-new)
-      sets this false because the renderer's transit bridge for cobalt-clients is
-      already `vlan30` and emits `40-vlan30.netdev`; two .netdev files with the same
-      Name collide in systemd-networkd. The host's `20-vlan30.network` remains and
-      still supplies DHCP.
-    '';
-  };
-
   config = {
     # networkd owns the cobalt ports and the bridges; the scripted/dhcpcd client
     # would fight it for the same interfaces.
@@ -154,8 +130,9 @@ in
         };
       })
       accessVlans)
-    # Untagged segment the access ports of each VLAN join. The container shape
-    # leaves vlan30 to the renderer's transit bridge netdev (see the option).
+    # Untagged segment the access ports of each non-clients VLAN join. The
+    # renderer owns the vlan30 transit bridge netdev (40-vlan30.netdev); the
+    # host keeps only its 20-vlan30.network DHCP rule below.
     // lib.listToAttrs (map
       (vlan: {
         name = accessBridge vlan;
@@ -164,15 +141,10 @@ in
           Kind = "bridge";
         };
       })
-      (lib.filter
-        (vlan: config.local.sNodusCobaltBridges.ownVlan30Netdev || vlan != clientsVlan)
-        accessVlans));
+      (lib.filter (vlan: vlan != clientsVlan) accessVlans));
 
     systemd.network.networks =
-      (if config.local.sNodusCobaltBridges.managePhysicalPorts then
-        lanNetworks
-      else
-        lib.removeAttrs lanNetworks [ "10-eth1" "10-mxl_lan0" ])
+      lib.removeAttrs lanNetworks [ "10-eth1" "10-mxl_lan0" ]
       // {
         "10-br-cobalt-lan" = {
           matchConfig.Name = "br-cobalt-lan";
@@ -195,7 +167,7 @@ in
         # The access bridge carrying the host's own DHCP management address (the
         # host's management/underlay, used by nebula and for SSH, rides the trunk as
         # tagged VLAN 30 rather than a dedicated mgmt jack, so it survives a
-        # missing/moved mgmt cable).  The cobalt VM still owns routing/NAT here.
+        # missing/moved mgmt cable). The rendered containers own routing/NAT here.
         #
         # Only VLAN 30 is host-addressed.  VLAN 50's bridge deliberately gets NO
         # address: it is a pass-through for the bench, and the host must not take a
@@ -209,18 +181,9 @@ in
           };
         };
       }
-      # The SFP+ WAN MAC (eth1) is the bridge member the cobalt VM's WAN NIC
-      # attaches to. The VM terminates VLAN 300 on it itself (eth1.300), so the
-      # host only hands over the raw L2 port. In the container shape the
-      # renderer owns eth1 and this production rule is omitted by the owning
-      # option, so it cannot shadow the rendered 20-eth1.
-      // lib.optionalAttrs config.local.sNodusCobaltBridges.managePhysicalPorts {
-        "10-eth1" = {
-          matchConfig.Name = "eth1";
-          linkConfig.RequiredForOnline = "no";
-          networkConfig.Bridge = "br-cobalt-wan";
-        };
-      }
+      # The renderer owns eth1 (Bridge=br-cobalt-wan) and mxl_lan0
+      # (Bridge=br-lan-trunk); host-side rules for those ports would shadow the
+      # rendered ones.
       # Every remaining access VLAN still needs a `.network` file, even though it
       # is deliberately unaddressed.  Without one, systemd-networkd never matches
       # the bridge and leaves it `unmanaged`/DOWN: the .netdev creates vlan50, the
@@ -228,7 +191,7 @@ in
       # traffic, so the IoT bench jack is dead while looking wired up.
       #
       # These are pure L2 pass-throughs, so they take no address and no DHCP; the
-      # cobalt VM is the only thing that may address them.
+      # rendered access containers are the only thing that may address them.
       // lib.listToAttrs
         (map
           (vlan: {
@@ -255,26 +218,6 @@ in
             };
           })
           accessVlans);
-
-    # QEMU attaches the VM's NICs with the setuid qemu-bridge-helper, which
-    # refuses any bridge not listed in /etc/qemu/bridge.conf.  The libvirtd
-    # module normally provides both the file and the setuid wrapper; s-nodus runs
-    # QEMU directly through nixos-shell, so declare them here (same owner/group
-    # and source as the libvirtd module).
-    environment.etc."qemu/bridge.conf".text = ''
-      allow br-cobalt-lan
-      allow br-cobalt-wan
-    '';
-
-    security.wrappers.qemu-bridge-helper = {
-      setuid = true;
-      owner = "root";
-      group = "root";
-      source = "${pkgs.qemu}/libexec/qemu-bridge-helper";
-    };
-
-    # The bridge helper needs tun/tap.
-    boot.kernelModules = [ "tun" ];
 
     # The bridges are host-private L2 plumbing; no host firewall/nat on them.
     networking.firewall.checkReversePath = false;

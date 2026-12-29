@@ -20,15 +20,12 @@
 # reuses `vlan30` as its clients bridge (a port cannot belong to two bridges,
 # and sharing the L2 is exactly the intent) and creates the other three.
 #
-# WHICH trunk those VLANs come off is realization data, not a constant: prod
-# terminates the access VLANs off `br-cobalt-lan` (fed by the router VM's vhost
-# tap), while the container shapes (cobalt-router-new) hand the physical trunk
-# jack `mxl_lan0` to `br-lan-trunk` instead (prod-network inventory
-# `uplinks.trunk.bridge`) and leave `br-cobalt-lan` with no member at all.
-# Building the AP VLAN children on `br-cobalt-lan` there yields NO-CARRIER
-# bridges, and every AP's preStart then loops forever waiting for `state UP`.
-# `trunkBridge` therefore defaults to the prod value so this module's prod
-# output is unchanged, and a container-shaped host overrides it.
+# WHICH trunk those VLANs come off is realization data, not a constant. The
+# production container shape hands the physical trunk jack `mxl_lan0` to
+# `br-lan-trunk` (prod inventory `uplinks.trunk.bridge`) and leaves
+# `br-cobalt-lan` without a member. Building the AP VLAN children on
+# `br-cobalt-lan` would yield NO-CARRIER bridges, so `trunkBridge` defaults to
+# `br-lan-trunk`.
 #
 # All interface names are <= IFNAMSIZ (15): plane bridges <= 14, VAPs are
 # <base>-N, VLAN children cobalt-lan.NN are 13.
@@ -90,20 +87,11 @@ in
   options.local.sNodusWifi = {
     trunkBridge = lib.mkOption {
       type = lib.types.str;
-      default = "br-cobalt-lan";
+      default = "br-lan-trunk";
       description = ''
         Bridge the access VLANs are terminated on, i.e. the bridge that carries
-        the cobalt LAN trunk into the router.
-
-        This is realization data from the deployment inventory
-        (prod-network/*/inventory-cobalt.nix `uplinks.trunk.bridge`), not a
-        constant: prod terminates the access VLANs off `br-cobalt-lan` (kept
-        alive by the router VM's vhost tap), while the container shapes give
-        the physical trunk port `mxl_lan0` to `br-lan-trunk` and leave
-        `br-cobalt-lan` memberless.
-
-        The default preserves the production wiring, so a host that does not
-        override this emits exactly the units it always did.
+        the cobalt LAN trunk into the router. The production inventory realizes
+        the physical trunk port `mxl_lan0` on `br-lan-trunk`.
       '';
     };
 
@@ -454,23 +442,14 @@ in
     # `after=` on a unit that is not actually started is harmless: it orders
     # if present, and does nothing otherwise. That is exactly the semantics
     # needed here.
-    # TEST-SPECIALISATION ONLY.
-    #
-    # This unit exists to connect the AP planes to the *router trial's*
-    # containers (`access-clients`, `access-clients-vpn`, `access-mgmt`). Those
-    # containers are defined by `cobalt-router-new.nix`'s specialisation, NOT by
-    # this host module -- but a specialisation is `base // delta`, so anything
-    # written here also lands on the PROD boot. That is how a prod boot came to
-    # start (and fail) router containers: the test path was leaking into prod.
-    #
-    # So the unit is gated on the containers it anchors actually existing in
-    # the configuration being built. On a prod boot there is no `access-*`
-    # container, the condition is false, and neither the unit nor anything it
-    # pulls in is present. In the specialisation they exist and it is emitted.
+    # This unit connects the AP planes to the rendered router containers
+    # (`access-clients`, `access-clients-vpn`, `access-mgmt`) defined by
+    # `cobalt-router.nix`. It is gated on those containers actually existing in
+    # the evaluated configuration, so a host without them emits neither this
+    # unit nor the containers it names.
     #
     # `cfg.planeAnchors != { }` is NOT a sufficient gate: that option has a
-    # non-empty default, so it is always true, which is precisely why the unit
-    # used to be emitted unconditionally.
+    # non-empty default, so it is always true.
     systemd.services.ap-plane-anchors = lib.mkIf (anchoredContainers != [ ]) {
       description = "Enslave tenant veths into the cobalt AP planes";
       wantedBy = [ "multi-user.target" ];

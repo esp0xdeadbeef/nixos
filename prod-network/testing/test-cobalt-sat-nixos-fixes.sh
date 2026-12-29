@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 #
-# Focused NixOS host/specialization regressions found while bringing up the
-# emulated cobalt-new HAT: Wi-Fi AP plane anchoring and veth discovery, no host
-# VLAN shadowing of the renderer's container-shaped ports, no mkForce in -new
-# prefixes, carrier controls disabled in the container specialization, and the
-# renderer-owned WAN veth attachment (no obsolete local anchor fallback).
+# Focused NixOS production-host regressions: Wi-Fi AP plane anchoring and veth
+# discovery, no host VLAN shadowing of the renderer's container-shaped ports, no
+# mkForce in the shared cobalt host modules, and the renderer-owned WAN veth
+# attachment (no obsolete local anchor fallback).
 set -euo pipefail
 
 repo="${NIXOS_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -35,7 +34,7 @@ fi
 
 # No lib.mkForce may remain in -new router fixtures or shared cobalt host modules.
 if grep -n 'lib\.mkForce' \
-  "${repo}/nixos/server/s-nodus/cobalt-router-new.nix" \
+  "${repo}/nixos/server/s-nodus/cobalt-router.nix" \
   "${repo}/nixos/server/s-nodus/wifi-ap.nix" \
   "${repo}/nixos/server/s-nodus/cobalt-bridges.nix" \
   "${repo}/nixos/virtual-machine/nixos-shell-vm/s-router-neon-new/default.nix"; then
@@ -47,7 +46,7 @@ NIXOS_SRC="${nixos_src}" nix eval --no-write-lock-file --impure --json --expr '
 let
   flake = builtins.getFlake ("path:" + builtins.getEnv "NIXOS_SRC");
   base = flake.nixosConfigurations.s-nodus.config;
-  new = base.specialisation.cobalt-router-new.configuration;
+  new = base;
   neonNew = flake.nixosConfigurations.s-router-neon-new.config;
   anchorScript = new.systemd.services.ap-plane-anchors.script;
   wanNet = new.systemd.network.networks."40-cor-wan-eca" or {};
@@ -59,28 +58,25 @@ let
   repo = builtins.getEnv "NIXOS_SRC";
   api = base.local.sNodusWifi.planeAnchors;
   expectedDeviceSecrets = map (id: "cobalt-device-${id}")
-    (builtins.attrNames (import (repo + "/prod-network/testing/cobalt-reservations.nix")));
+    (builtins.attrNames (import (repo + "/prod-network/prod/cobalt-reservations.nix")));
   actualDeviceSecrets = builtins.filter (n: lib.hasPrefix "cobalt-device-" n)
     (builtins.attrNames new.sops.secrets);
   checks = {
     apUnlockAnchored = (api ? ap-unlock) && api.ap-unlock == "access-unlock:unlock";
-    baseHasNoAnchorUnit = !(base.systemd.services ? ap-plane-anchors);
     newHasAnchorUnit = new.systemd.services ? ap-plane-anchors;
     newHasRendererOwnedPlanes = lib.hasInfix "renderer_owned_bridges=1" planeScript;
     newAnchorDiscoversHostPeer = lib.hasInfix "@if\\([0-9]" anchorScript;
     newAnchorLinksBridges = lib.hasInfix "link_bridges" anchorScript;
-    newDisablesCarrier = new.local.sNodusCarrierControls.enable == false;
     newNoCarrierUnit = !(new.systemd.services ? nixos-shell-wan-router-vms);
-    newDisablesHostPhysicalPorts = new.local.sNodusCobaltBridges.managePhysicalPorts == false;
-    newDisablesHostVlan30Netdev = new.local.sNodusCobaltBridges.ownVlan30Netdev == false;
+    newNoHostVlan30Netdev = !(new.systemd.network.netdevs ? vlan30);
     newNoHostEth1 = !(new.systemd.network.networks ? "10-eth1");
     newNoHostMxl = !(new.systemd.network.networks ? "10-mxl_lan0");
     newTrunkBridge = new.local.sNodusWifi.trunkBridge == "br-lan-trunk";
     newDeviceSecretsOnlyCobaltReservations = actualDeviceSecrets == expectedDeviceSecrets;
     neonNewHostName = neonNew.networking.hostName == "s-router-neon-new";
     neonNewStateVersion = neonNew.system.stateVersion == "26.05";
-    cobaltSpecialisationHostName = new.networking.hostName == "s-nodus";
-    cobaltSpecialisationStateVersion = new.system.stateVersion == "26.05";
+    cobaltProdHostName = new.networking.hostName == "s-nodus";
+    cobaltProdStateVersion = new.system.stateVersion == "26.05";
     newWanAttachedByRenderer =
       (wanNet.matchConfig.Name or null) == "cor-wan-eca"
       && (wanNet.networkConfig.Bridge or null) == "br-cobalt-wan";
@@ -143,7 +139,7 @@ python3 - "${out}" "${repo}" <<'PY'
 import json, pathlib, re, sys
 d = json.load(open(sys.argv[1]))
 repo = pathlib.Path(sys.argv[2])
-# Site FS-030/FS-140, platform FS-970: the trial secrets must be readable by
+# Site FS-030/FS-140, platform FS-970: the production secrets must be readable by
 # the active s-nodus key anchor in .sops.yaml (the same source
 # scripts/check-sops-recipients.sh rotates), not a stale script constant.
 sops_yaml = (repo / ".sops.yaml").read_text()

@@ -259,7 +259,7 @@ transition" guard).
 
 ## LAN ports and the cobalt trunk
 
-s-nodus feeds the `s-router-cobalt-new` VM through host-private L2 bridges
+s-nodus runs the cobalt router containers through host-private L2 bridges
 (`./cobalt-bridges.nix`). The host itself has no address on them; the VM owns
 all routing/NAT (`./network.nix`).
 
@@ -284,9 +284,8 @@ drift apart:
 
 `br-cobalt-lan` terminates the access VLANs off the trunk (`cobalt-lan.30`,
 `cobalt-lan.50`) into the untagged `vlan30`/`vlan50` bridges that the access
-jacks join. The cobalt VM attaches its LAN NIC to `br-cobalt-lan` and its WAN
-NIC to `br-cobalt-wan`; it starts only while the WAN SFP is present
-(`./vm-host.nix`), but `mxl_lan0` stays wired regardless.
+jacks join. The rendered cobalt containers attach their LAN/WAN veths through the host
+bridges; `mxl_lan0` stays wired regardless.
 
 Every 2.5G jack on this board is `mxl_lanN` (the mainline DSA port labels),
 not the bare `lanN` of the vendor DTS. All four jacks currently report

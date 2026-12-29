@@ -86,24 +86,19 @@ in
     # Host-level Wi-Fi AP (MT7996), reusing the cobalt AP-VM implementation.
     ./wifi-ap.nix
 
-    # Run the aarch64 cobalt router VM here (see ./vm-host.nix for why this is
-    # a single-instance config rather than the shared fleet inventory).
-    inputs.nixos-shell-vm-manager.nixosModules.default
-    ./vm-host.nix
-
     # Cobalt Tang (NBDE) as a host container instead of a nixos-shell VM.  The
     # VM only ever wrapped this container and cost a whole QEMU process
     # (250 MiB resident + 413 MiB swapped, 2 vCPU) for a ~25 MiB daemon on a
-    # 4-core / 3.8 GiB board that also hosts s-router-cobalt-new.  Its key
+    # 4-core / 3.8 GiB board that also hosts the cobalt router.  Its key
     # database lives on /persist (not SOPS) so rotation is a file operation.
     ./tang.nix
 
-    # Trial boot entry: runs the candidate cobalt router in place of production
-    # and reboots back to the default entry when the window ends.
-    ./cobalt-router-new.nix
+    # Production cobalt router as host containers, rendered from the
+    # production model through the pinned -prod network-* inputs.
+    ./cobalt-router.nix
 
-    # Host-side attachment of a container's WAN veth to the provider bridge.
-    # Disabled by default; only the container shape (cobalt-router-new) enables it.
+    # Alert-only check that the rendered core WAN veth is attached to the
+    # provider bridge.
     ./wan-anchor.nix
 
     # The board's USB-serial console adapter (04d9:b534) needs an explicit
@@ -128,24 +123,6 @@ in
 
   networking.hostName = lib.mkForce name;
 
-  # Build the `cobalt-router-new` trial boot entry again.
-  #
-  # The module's own default stays `false` (cobalt-router-new.nix:267) because
-  # the specialisation is only sound once the renderer publishes
-  # `canonicalFirewallRules` for the container target. Enabling it here, at the
-  # host site, keeps that conservative default intact for any other consumer of
-  # the module while opting THIS host in.
-  #
-  # Before this is deployed, confirm two things that the disable-note in
-  # cobalt-router-new.nix:273-288 made preconditions:
-  #   1. the pinned renderer chain no longer aborts with
-  #      FS-310 (missing `canonicalFirewallRules`);
-  #   2. `nixosConfigurations.s-nodus` still EVALUATES and BUILDS -- the whole
-  #      host closure is blocked by an eval failure here, not just the entry.
-  # Re-run `nix build .#nixosConfigurations.s-nodus.config.system.build.toplevel`
-  # after any renderer bump; a plain reboot never selects this entry.
-  local.cobaltRouterNew.enableSpecialisation = true;
-
   # The board carries many managed bridges whose members are often carrier-less
   # (AP radios before hostapd starts, the cobalt LAN/WAN taps, the dmz/vpn
   # planes). systemd-networkd-wait-online treats every managed link as required
@@ -168,7 +145,7 @@ in
 
   local.internetGuard.enable = true;
 
-  # 4 cores is very little for a box that also forwards a 10G WAN into a VM.
+  # 4 cores is very little for a box that also forwards a 10G WAN.
   # Measured with `nix run nixpkgs#fast` on the live prod router:
   #   schedutil : 682-779 Mbps down / 626-627 up
   #   performance: 836 Mbps down / 658 up   (12 ms, best of all variants)
@@ -291,9 +268,9 @@ in
   # peers of those interfaces.  The board itself does not route -- the cobalt
   # router VM does (see the overview at the top of ./default.nix) -- so the
   # host-side uplink is lan5 (DHCP, carries the nebula underlay), and the
-  # bridges are taps into the guest listed in ./vm-host.nix.  Those are nodes
-  # owned by the VMs' own topology blocks; the connections are declared there,
-  # where the guest's NIC names are known.
+  # bridges are the host side of the rendered router containers
+  # (./cobalt-router.nix); those nodes and their connections are declared by the
+  # renderer's topology output.
   local.topology = {
     enable = true;
     hardwareInfo = "Banana Pi BPI-R4 Pro 4E (MediaTek MT7988A, 4x Cortex-A73, 4 GiB)";
@@ -361,8 +338,7 @@ in
 
   # Mostly-remote builds, with a small local allowance.
   #
-  # The board has 4 Cortex-A73 cores and 4 GiB of RAM, and the QEMU-inclusive
-  # closures it needs (nixos-shell-vm-manager pulls in qemu -> spice/gtk) are
+  # The board has 4 Cortex-A73 cores and 4 GiB of RAM, and large closures are
   # far beyond what it can build locally -- an attempt gets SIGKILLed by the OOM
   # killer.  Those must go to the ssh-ng builders from
   # profiles.nixos.nix.remote-builder-client.
