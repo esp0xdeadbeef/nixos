@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-per-host-duplication-sweep",
-      "repo": "nixos",
-      "priority": "P201",
-      "branch": "testing",
-      "task": "Continue the category-by-category sweep of host hardware/*.nix files for duplicated settings that belong in a shared profile. Migrate only genuine sibling duplicates, one host per commit, leaving machine-specific disk/key/hardware facts in the host.",
-      "acceptance": "For each migrated category, show the duplicate occurrences removed, evaluate the affected host options before and after to prove no effective config drift, run nix flake check for touched hosts, and keep prod/protected paths untouched.",
-      "acceptance_checks": [
-        "rg check showing no remaining duplicate option in sibling hosts",
-        "nix eval before/after for affected config paths",
-        "nix flake check --no-build",
-        "single-purpose commit per host"
-      ]
-    },
-    {
       "id": "p2-build-distribution-activation",
       "repo": "nixos",
       "priority": "P202",
