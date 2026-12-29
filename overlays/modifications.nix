@@ -185,6 +185,18 @@ in
         '';
     });
 
+  # yascreen's Makefile.main invokes bare `gcc-ar`/`gcc-ranlib`; the cross
+  # stdenv only provides the target-prefixed names.
+  yascreen = prev.yascreen.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    postPatch =
+      (old.postPatch or "")
+      + ''
+        substituteInPlace Makefile.main \
+          --replace-warn 'gcc-ar' '${prev.stdenv.cc.targetPrefix}gcc-ar' \
+          --replace-warn 'gcc-ranlib' '${prev.stdenv.cc.targetPrefix}gcc-ranlib'
+      '';
+  });
+
   # `kubectl` cannot be cross-built on 26.11, so it is *dropped* from cross
   # builds rather than fixed.
   #
