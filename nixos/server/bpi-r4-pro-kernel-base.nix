@@ -54,9 +54,16 @@ in
       };
 
       spandsp3 = prev.spandsp3.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-        makeFlags = (old.makeFlags or [ ]) ++ [
-          "CPPFLAGS=-I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2"
-        ];
+        makeFlags = map
+          (
+            flag:
+            if prev.lib.hasPrefix "CC_FOR_BUILD=" flag then
+              flag
+              + " -I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2 -I${prev.lib.getDev prev.audiofile}/include -I${prev.lib.getDev prev.libsndfile}/include"
+            else
+              flag
+          )
+          (old.makeFlags or [ ]);
       });
 
       # Container packages under cross include yascreen, whose Makefile.main

@@ -189,9 +189,16 @@ in
   # which includes tiff/jpeg/libxml2 headers; under cross those target dev
   # include paths are not on the build compiler's standard include list.
   spandsp3 = prev.spandsp3.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-    makeFlags = (old.makeFlags or [ ]) ++ [
-      "CPPFLAGS=-I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2"
-    ];
+    makeFlags = map
+      (
+        flag:
+        if prev.lib.hasPrefix "CC_FOR_BUILD=" flag then
+          flag
+          + " -I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2 -I${prev.lib.getDev prev.audiofile}/include -I${prev.lib.getDev prev.libsndfile}/include"
+        else
+          flag
+      )
+      (old.makeFlags or [ ]);
   });
 
   # yascreen's Makefile.main invokes bare `gcc-ar`/`gcc-ranlib`; the cross
