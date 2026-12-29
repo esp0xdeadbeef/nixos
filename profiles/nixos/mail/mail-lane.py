@@ -884,39 +884,39 @@ def selftest() -> int:
 
         raw_messages = [
             (
-                b"From: alice@example.invalid\r\n"
+                b"From: alice@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
                 b"Subject: [P0] line down\r\n"
-                b"Message-ID: <issue-1@example.invalid>\r\n"
+                b"Message-ID: <issue-1@selftest.localhost>\r\n"
                 b"Date: Mon, 29 Dec 2026 10:00:00 +0000\r\n"
                 b"\r\n"
-                b"password=hunter2 see https://private.invalid/path?token=abc\r\n"
-                b"contact bob@example.invalid\r\n"
+                b"password=hunter2 see https://private.selftest.localhost/path?token=abc\r\n"
+                b"contact bob@selftest.localhost\r\n"
             ),
             (
-                b"From: alice@example.invalid\r\n"
+                b"From: alice@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
                 b"Subject: [P0] line down\r\n"
-                b"Message-ID: <issue-1@example.invalid>\r\n"
+                b"Message-ID: <issue-1@selftest.localhost>\r\n"
                 b"Date: Mon, 29 Dec 2026 10:00:00 +0000\r\n"
                 b"\r\n"
-                b"password=hunter2 see https://private.invalid/path?token=abc\r\n"
-                b"contact bob@example.invalid\r\n"
+                b"password=hunter2 see https://private.selftest.localhost/path?token=abc\r\n"
+                b"contact bob@selftest.localhost\r\n"
             ),
             (
-                b"From: carol@example.invalid\r\n"
+                b"From: carol@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
                 b"Subject: [P2] docs typo\r\n"
-                b"Message-ID: <issue-2@example.invalid>\r\n"
+                b"Message-ID: <issue-2@selftest.localhost>\r\n"
                 b"Date: Mon, 29 Dec 2026 11:00:00 +0000\r\n"
                 b"\r\n"
                 b"small typo in docs, token=supersecret\r\n"
             ),
             (
-                b"From: daemon@example.invalid\r\n"
+                b"From: daemon@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
                 b"Subject: automatic reply\r\n"
-                b"Message-ID: <auto-1@example.invalid>\r\n"
+                b"Message-ID: <auto-1@selftest.localhost>\r\n"
                 b"Auto-Submitted: auto-replied\r\n"
                 b"\r\n"
                 b"out of office\r\n"
@@ -978,9 +978,9 @@ def selftest() -> int:
         for forbidden in (
             "hunter2",
             "supersecret",
-            "alice@example.invalid",
-            "bob@example.invalid",
-            "private.invalid",
+            "alice@selftest.localhost",
+            "bob@selftest.localhost",
+            "private.selftest.localhost",
             "password=abc",
         ):
             assert forbidden not in ledger_text, f"issue store leaked {forbidden!r}"
@@ -1067,8 +1067,8 @@ def selftest() -> int:
         for forbidden in (
             "operator@selftest.localhost",
             "infra-role@selftest.localhost",
-            "alice@example.invalid",
-            "private.invalid",
+            "alice@selftest.localhost",
+            "private.selftest.localhost",
             "hunter2",
             "supersecret",
         ):
