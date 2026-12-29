@@ -39,6 +39,7 @@
       firefox-vnc = import ./nixos/containers/firefox-vnc.nix;
       k3s = import ./nixos/containers/k3s.nix;
       k3s-clusters = import ./nixos/containers/k3s-clusters.nix;
+      lxd-node = import ./nixos/containers/lxd-node.nix;
       k3s-contexts = import ./nixos/containers/k3s-contexts.nix;
       k3s-supply = import ./nixos/containers/k3s-supply.nix;
       k3s-supply-layer = import ./nixos/containers/k3s-supply-layer.nix;
