@@ -77,6 +77,11 @@ in
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
     profiles.nixos.network.nebula-cluster
+    ../s-k3s-tau/mail.nix
+  ];
+
+  services.k3s.nodeLabel = [
+    "svccontroller.k3s.cattle.io/enablelb=true"
   ];
 
   system.stateVersion = "26.11";

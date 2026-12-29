@@ -187,6 +187,16 @@ certificate.
   Verified by stopping `s-k3s-sigma` while the mail pod was on it: the pod was
   evicted and rescheduled to `s-k3s-tau`, the Longhorn volume attached there,
   and IMAP/SMTP auth through the edge recovered.
+- The production k3s cluster also imports the mail workload (`s-k3s-tau/mail.nix`)
+  on both server VMs, with the production mailbox sets and its own
+  `secrets/k3s-mail-prod.yaml` identity. Both prod server nodes carry
+  `svccontroller.k3s.cattle.io/enablelb=true` so ServiceLB provides the mail
+  Service on both nodes; the production PVC mounts `/var/dkim` plus the
+  vmail/postfix/dovecot state and the image runs rspamd for DKIM/DMARC. Outbound
+  SMTP is relayed only to the `s-gamma` overlay relay (`2525` on the cluster's
+  Nebula overlay); host firewall rules reject direct SMTP egress and any
+  fallback to `s-delta`, so an unavailable relay queues mail. The old `s-delta`
+  relay module was removed.
 
 ## Checking it
 

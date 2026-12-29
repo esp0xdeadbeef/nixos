@@ -45,7 +45,6 @@ in
     ./network.nix
     ./packages.nix
     ./dns.nix
-    ./relay.nix
     ./hardware.nix
     ./ssh.nix
     ./upgrade.nix

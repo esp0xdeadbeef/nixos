@@ -80,8 +80,13 @@ in
     profiles.nixos.containers.k3s
     profiles.nixos.network.nebula-cluster
     ../s-k3s-tau/ingress.nix
+    ../s-k3s-tau/mail.nix
     ./autopersist.nix
     ./home-page.nix
+  ];
+
+  services.k3s.nodeLabel = [
+    "svccontroller.k3s.cattle.io/enablelb=true"
   ];
 
   system.stateVersion = "26.11";

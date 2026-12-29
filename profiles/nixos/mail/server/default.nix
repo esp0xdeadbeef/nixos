@@ -215,7 +215,7 @@ in
       description = ''
         Bind outbound SMTP to PUBLIC_IPV4/WEB_IPV6 from the network env.
         Disable for workloads that relay over an overlay network (the k3s
-        mail pod relays through s-delta and can be rescheduled between nodes,
+        mail pod relays through s-gamma and can be rescheduled between nodes,
         so binding a node's public address would break the surviving node).
       '';
     };
