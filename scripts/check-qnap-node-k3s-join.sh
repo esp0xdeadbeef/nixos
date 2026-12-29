@@ -219,6 +219,16 @@ for needle in ("credentials", "/mnt/qnap-node", "k3s-testing", "nebula-testing")
     if needle not in creds:
         fail(f"credential provisioning script missing {needle!r}")
 
+# The testing k3s servers need the nested token/encryption keys and the
+# deadbeef password key so sops-nix manifests validate without decrypting.
+testing_k3s = (root / "secrets/k3s-testing-cluster.yaml").read_text()
+if not re.search(r'^k3s:\n(?:[ \t]+.*\n)*?[ \t]+token:', testing_k3s, re.M):
+    fail("secrets/k3s-testing-cluster.yaml must nest token/encryption_config under k3s:")
+for guest in ("secrets/s-k3s-sigma-testing.yaml", "secrets/s-k3s-tau-testing.yaml"):
+    text = (root / guest).read_text()
+    if not re.search(r'^deadbeef-passwd:', text, re.M):
+        fail(f"{guest} missing deadbeef-passwd for the testing guest host-config")
+
 print("check-qnap-node-k3s-join: PASS (testing k3s agent + Nebula runtime credentials on share, isolated container state, arm64 cross platforms, image/update flow preserved)")
 PY
 
