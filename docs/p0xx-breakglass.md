@@ -277,14 +277,3 @@ is intentionally not done in this document change. It touches:
 Do the rename in one staged change: add the new identity/name as an alias,
 deploy every consumer, switch the VM state and paths, verify SSH/SOPS/builds,
 then remove the old name.
-
-## Blocked deployment probes (agent-queue rollout)
-
-The `s-agents` queue worker image cannot be rolled out from inside this VM:
-`command -v vm-rollout` and `command -v vm-update` both exit 1 here, and this
-VM runs neither `nixos-shell-vm-manager` nor `nixos-rebuild` (forbidden inside
-`s-agents`). The live unit still executes the pre-existing store path
-`/nix/store/d5fw2s6x4l7s16p8fl9ndv7l36r3z4bb-agent-queue.py` (system
-`/nix/store/j5vhqam24b8mpn3ax8c6ps22h48z7k4d-nixos-system-s-agents-26.11.20261228.c0e0185`).
-Rollout requires the hypervisor `s-sigma` to admit the new candidate and run
-`sudo vm-rollout s-agents`; no in-VM workaround exists.

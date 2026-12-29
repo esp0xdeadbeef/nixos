@@ -1375,7 +1375,9 @@ def translate_task_segments(
         f"Turn the queue item into 1..{MAX_SEGMENTS} executable segments. "
         "Return ONLY a JSON object, no prose, in this shape:\n"
         '{"summary":"...","segments":[{"id":"s1","instruction":"...","acceptance":"...","thinking":"off","depends_on":[]}]}\n'
-        "Rules: each segment must be concrete and independently executable in the target repo; "
+        "Rules: prefer ONE segment for a clear, self-contained task; only split when "
+        "independent work genuinely benefits from parallel agents. Each segment must be "
+        "concrete and independently executable in the target repo; "
         "keep segments in disjoint files where possible; use depends_on only for real ordering "
         "constraints; put concrete verification in each segment acceptance; for a clear, "
         "self-contained task prefer ONE segment over splitting it into tiny pieces; preserve the parent "
@@ -1399,15 +1401,10 @@ def translate_task_segments(
         task_env=task_env,
     )
     segments = parse_segments(output)
-    if (
-        attempt <= 1
-        and thinking == "off"
-        and len(segments) > 2
-        and not any(seg.get("depends_on") for seg in segments)
-    ):
-        # Kept in the prompt and clamp path: splitting clear work across
-        # several off agents multiplies setup/verification per tiny piece.
-        # Retry attempts, dependency chains and escalated levels still split.
+    if attempt <= 1 and thinking == "off" and len(segments) > 1:
+        # Splitting clear work across several off agents multiplies
+        # setup/verification per tiny piece; retry attempts and escalated
+        # levels may still split when repeated failures show it is needed.
         merged = single_segment(task, goal_text)
         (job_dir / "segments-planned.json").write_text(
             json.dumps(segments, indent=2) + "\n", encoding="utf-8"
@@ -4436,6 +4433,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
 
         # Segment queue grabber executes multiple segments in parallel lanes and
         # integrates both commits into one verified push.
+        saved_ladder = THINKING_LADDER
+        THINKING_LADDER = ["low"]
         os.environ["FAKE_PI_SEGMENTS"] = "2"
         try:
             bare_ms, task_ms, state_ms, record_ms, job_ms = run_case(
@@ -4443,6 +4442,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             )
         finally:
             os.environ["FAKE_PI_SEGMENTS"] = "1"
+            THINKING_LADDER = saved_ladder
         entry_ms = state_ms["tasks"][task_ms["id"]]
         assert entry_ms["status"] == "done", f"multi-segment failed: {entry_ms}"
         assert entry_ms.get("segments") == ["s1", "s2"]
