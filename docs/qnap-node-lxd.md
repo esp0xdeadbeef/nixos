@@ -44,8 +44,9 @@ published directly on the `qnap-node` share at `/images/lxd.tar.xz` and
 
 ## LXD instance configuration
 
-The container is an LXD container on the QNAP host. Requirements that live in
-the LXD instance config, not in the image:
+The LXD instance is named `qnap-nixos`; inside it the hostname is
+`s-qnap-node` following the server naming convention. Requirements that live
+in the LXD instance config, not in the image:
 
 - `nictype = "bridged"`, `parent = "br0"`: full host bridge adapter on `br0`
   (own DHCP/LAN address; VLAN tagging inside the container can be layered on
