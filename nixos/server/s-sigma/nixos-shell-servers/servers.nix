@@ -7,20 +7,21 @@
       # external etcd members from restarting at the same time.
       autoRolloutInstances = [ "s-k3s-sigma" ];
       autoRolloutSchedule = "*-*-* 00,04,08,12,16,20:00:00";
+      # Only prod/required services plus the P0 worker boot here. Non-prod and
+      # test VMs are disabled on boot by local.testingLane and started on
+      # demand with `testing-lane start <vm>`; the -new SAT VMs are exempt.
       startOnBootInstances = [
-        "s-k3s-sigma"
         "s-k3s-sigma-prod"
-        "s-k3s-sigma-testing"
         "s-infra"
         "s-nebula"
         "s-agents"
-        "s-router-clab"
-        "s-router-nixos"
-        "s-router-test-clients"
         "s-router-vpn-egress"
         "s-gameserver"
-        "s-test"
       ];
     })
   ];
+
+  # One dedicated low-priority VM for non-P0/P1 work lives on s-sigma.  It is
+  # never in startOnBootInstances; see profiles/nixos/testing-lane.nix.
+  local.testingLane.enable = true;
 }

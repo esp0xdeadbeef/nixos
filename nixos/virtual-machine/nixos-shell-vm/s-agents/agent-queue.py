@@ -47,6 +47,11 @@ STATE_DIR = Path(os.environ.get("AGENT_QUEUE_STATE_DIR", "/persist/agent-queue")
 REPO = os.environ.get("AGENT_QUEUE_REPO", "esp0xdeadbeef/nixos")
 QUEUE_PATH = os.environ.get("AGENT_QUEUE_PATH", "agent-queue/queue.json")
 BRANCH = os.environ.get("AGENT_QUEUE_BRANCH", "main")
+TESTING_BRANCH = os.environ.get("AGENT_QUEUE_TESTING_BRANCH", "testing")
+TESTING_QUEUE_PATH = os.environ.get(
+    "AGENT_QUEUE_TESTING_QUEUE_PATH", "agent-queue/testing-queue.json"
+)
+TESTING_VM_NAME = os.environ.get("AGENT_QUEUE_TESTING_VM", "s-testing-lowprio")
 POLL_SECONDS = int(os.environ.get("AGENT_QUEUE_POLL_SECONDS", "30"))
 MODEL = os.environ.get("AGENT_QUEUE_MODEL", "deepseek-flash")
 # The goal extension allows up to 24 h per goal. Give the RPC process a small
@@ -343,20 +348,20 @@ class InternalGitClient:
         )
 
 
-def queue_api_path() -> str:
+def queue_api_path(path: str = QUEUE_PATH) -> str:
     owner, repo_name = split_repo(REPO)
     return (
         f"/api/v1/repos/{urlparse.quote(owner, safe='')}/"
-        f"{urlparse.quote(repo_name, safe='')}/raw/{quote_path(QUEUE_PATH)}"
+        f"{urlparse.quote(repo_name, safe='')}/raw/{quote_path(path)}"
     )
 
 
-def github_read_queue(cfg: GitConfig) -> bytes:
+def github_read_queue(cfg: GitConfig, path: str = QUEUE_PATH, branch: str = BRANCH) -> bytes:
     owner, repo_name = split_repo(REPO)
     url = (
         f"https://api.github.com/repos/{urlparse.quote(owner, safe='')}/"
         f"{urlparse.quote(repo_name, safe='')}/contents/"
-        f"{quote_path(QUEUE_PATH)}?ref={urlparse.quote(BRANCH, safe='')}"
+        f"{quote_path(path)}?ref={urlparse.quote(branch, safe='')}"
     )
     request = urlrequest.Request(
         url,
@@ -380,19 +385,25 @@ def github_read_queue(cfg: GitConfig) -> bytes:
 
 
 def read_queue(
-    client: InternalGitClient | None = None, cfg: GitConfig | None = None
+    client: InternalGitClient | None = None,
+    cfg: GitConfig | None = None,
+    *,
+    path: str | None = None,
+    branch: str | None = None,
 ) -> list[dict]:
+    path = path or QUEUE_PATH
+    branch = branch or BRANCH
     if cfg is None:
         cfg = load_git_config()
     if client is None:
         if cfg.github:
-            raw = github_read_queue(cfg).decode("utf-8")
+            raw = github_read_queue(cfg, path, branch).decode("utf-8")
         else:
             raw = InternalGitClient(cfg).get(
-                queue_api_path(), {"ref": BRANCH}
+                queue_api_path(path), {"ref": branch}
             ).decode("utf-8")
     else:
-        raw = client.get(queue_api_path(), {"ref": BRANCH}).decode("utf-8")
+        raw = client.get(queue_api_path(path), {"ref": branch}).decode("utf-8")
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -403,6 +414,23 @@ def read_queue(
             "queue file must contain a list or an object with a 'tasks' list"
         )
     return [t for t in tasks if isinstance(t, dict)]
+
+
+def read_testing_queue(
+    client: InternalGitClient | None = None, cfg: GitConfig | None = None
+) -> list[dict]:
+    """Read the P2+ testing queue from the testing branch; missing branch is empty."""
+    try:
+        return read_queue(
+            client=client,
+            cfg=cfg,
+            path=TESTING_QUEUE_PATH,
+            branch=TESTING_BRANCH,
+        )
+    except InternalGitError as exc:
+        if "HTTP 404" in str(exc) or "not found" in str(exc).lower():
+            return []
+        raise
 
 
 def task_is_valid(task: dict) -> bool:
@@ -439,15 +467,25 @@ def is_protected_main_branch(branch: str) -> bool:
 
 
 def validate_task_push_policy(task: dict) -> tuple[str, str]:
-    """Only explicit P0 may target main; non-P0 must use a separate task branch."""
+    """Only explicit P0 may target main; non-P0 uses its task/testing branch."""
     priority, number = parse_task_priority(task)
-    branch = str(task.get("branch") or BRANCH).strip()
+    raw_branch = task.get("branch")
+    branch = str(raw_branch).strip() if raw_branch is not None else ""
+    if number == 0:
+        branch = branch or BRANCH
+    elif number >= 2:
+        # P2+ work takes the testing push street by default and never main.
+        branch = branch or TESTING_BRANCH
+    else:
+        # P1 is privileged but still non-P0: it needs an explicit task branch/PR.
+        branch = branch or BRANCH
     if not branch:
         raise PushPolicyError("task target branch is empty")
     if is_protected_main_branch(branch) and number != 0:
         raise PushPolicyError(
             f"non-P0 priority {priority} may not push directly to main; "
-            "route the task to a separate non-main task branch/PR"
+            "route the task to a separate non-main task branch/PR "
+            f"(P2+ defaults to the testing branch '{TESTING_BRANCH}')"
         )
     return priority, branch
 
@@ -485,6 +523,13 @@ def build_goal_document(task: dict) -> str:
             f"directly to `main`: commit and push only to the task branch `{branch}`, then "
             "route it through a pull request/review before any merge to `main`.\n"
         )
+    check_rule = (
+        f"- Before starting duplicate work, check the testing push street `{TESTING_BRANCH}` "
+        f"(including `{TESTING_QUEUE_PATH}`) and the dedicated low-priority testing VM "
+        f"`{TESTING_VM_NAME}` for an existing fix or in-progress change; reuse or continue it "
+        "instead of reimplementing. P0/P1 prod-critical fixes still push directly to `main` "
+        "when no existing fix covers them.\n"
+    )
     return (
         "# Immutable P0 goal\n\n"
         f"task_id: {task['id']}\n"
@@ -495,6 +540,7 @@ def build_goal_document(task: dict) -> str:
         f"## Acceptance (immutable)\n{acceptance}\n\n"
         "## Execution rules (immutable)\n"
         + push_rule
+        + check_rule
         + "- Never run `nixos-rebuild` (`switch` or `boot`) inside the `s-agents` nixos-shell "
         "VM. Update the box by activating the hypervisor host generation to admit the "
         "new image candidate, then run `vm-rollout <vm>` (preferred over local-flake "
@@ -1072,18 +1118,19 @@ def consume_queue_entry(
     *,
     required: bool,
     priority: str,
+    queue_path: str = QUEUE_PATH,
 ) -> str | None:
-    queue_path = queue_repo_dir / QUEUE_PATH
-    if not queue_path.is_file():
+    queue_file = queue_repo_dir / queue_path
+    if not queue_file.is_file():
         if required:
-            raise RuntimeError(f"queue file {QUEUE_PATH} missing from target repo")
+            raise RuntimeError(f"queue file {queue_path} missing from target repo")
         return None
-    if not remove_queue_task_from_file(queue_path, task_id):
+    if not remove_queue_task_from_file(queue_file, task_id):
         if required:
             raise RuntimeError(f"queue task {task_id} was already consumed")
         return None
     p = run_git(
-        ["add", "--", QUEUE_PATH],
+        ["add", "--", queue_path],
         cwd=queue_repo_dir,
         cfg=cfg,
         askpass=askpass,
@@ -1271,6 +1318,33 @@ def ensure_clean_repo(
         last = p
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
+    # The testing push street may not exist yet.  Create it from the main
+    # branch locally so the first P2+ task can land there and never on main.
+    if branch == TESTING_BRANCH:
+        for psk_file in psk_attempts(cfg):
+            p = run_git(
+                ["clone", "--depth", "1", "--branch", BRANCH, placeholder, str(dest)],
+                cwd=dest.parent,
+                cfg=cfg,
+                askpass=askpass,
+                psk_file=psk_file,
+            )
+            if p.returncode != 0:
+                last = p
+                if dest.exists():
+                    shutil.rmtree(dest, ignore_errors=True)
+                continue
+            p = run_git(
+                ["checkout", "-b", TESTING_BRANCH],
+                cwd=dest,
+                cfg=cfg,
+                askpass=askpass,
+                psk_file=psk_file,
+            )
+            if p.returncode == 0:
+                return
+            last = p
+            shutil.rmtree(dest, ignore_errors=True)
     detail = git_failure_detail(last, cfg) if last is not None else "no attempt"
     raise InternalGitError(f"internal git clone failed: {detail or 'unknown error'}")
 
@@ -1297,9 +1371,34 @@ def save_state(state: dict) -> None:
 def poll_queue(state: dict) -> list[dict] | None:
     try:
         result = read_queue()
+        testing_result: list[dict] = []
+        try:
+            testing_result = read_testing_queue()
+            state["testing_queue"] = {"status": "ok", "at": now()}
+        except InternalGitError as exc:
+            reason = sanitize_reason(str(exc)) or "testing queue unavailable"
+            print(
+                f"[{now()}] testing queue unavailable (keeping main queue): {reason}",
+                file=sys.stderr,
+                flush=True,
+            )
+            state["testing_queue"] = {
+                "status": "blocked",
+                "reason": reason,
+                "at": now(),
+            }
+        combined: list[dict] = []
+        seen: set[object] = set()
+        for task in result + testing_result:
+            tid = task.get("id")
+            key = tid if isinstance(tid, str) else id(task)
+            if key in seen:
+                continue
+            seen.add(key)
+            combined.append(task)
         state["endpoint"] = {"status": "ok", "at": now()}
         save_state(state)
-        return result
+        return combined
     except InternalGitError as exc:
         reason = sanitize_reason(str(exc)) or "queue endpoint unavailable"
         print(
@@ -1345,6 +1444,10 @@ def run_task(
         log.flush()
         try:
             priority, branch = validate_task_push_policy(task)
+            priority_number = int(priority[1:])
+            queue_path = (
+                TESTING_QUEUE_PATH if priority_number >= 2 else QUEUE_PATH
+            )
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
             ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
@@ -1362,6 +1465,7 @@ def run_task(
                     askpass,
                     required=from_queue,
                     priority=priority,
+                    queue_path=queue_path,
                 )
             except RuntimeError as exc:
                 # Queue consume push/verify failed before pi launched:
@@ -1510,7 +1614,8 @@ def selftest() -> int:
     import threading
 
     global STATE_DIR, PAUSE_FILE, STATE_FILE, CURRENT_PID_FILE, LOCK_FILE
-    global REPO, QUEUE_PATH, BRANCH, GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
+    global REPO, QUEUE_PATH, BRANCH, TESTING_BRANCH, TESTING_QUEUE_PATH, TESTING_VM_NAME
+    global GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
     global GH_TOKEN_FILE
     global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS
 
@@ -1523,6 +1628,9 @@ def selftest() -> int:
         "REPO": REPO,
         "QUEUE_PATH": QUEUE_PATH,
         "BRANCH": BRANCH,
+        "TESTING_BRANCH": TESTING_BRANCH,
+        "TESTING_QUEUE_PATH": TESTING_QUEUE_PATH,
+        "TESTING_VM_NAME": TESTING_VM_NAME,
         "GIT_URL_FILE": GIT_URL_FILE,
         "GIT_PSK_FILE": GIT_PSK_FILE,
         "GIT_PREVIOUS_PSK_FILE": GIT_PREVIOUS_PSK_FILE,
@@ -1560,6 +1668,9 @@ def selftest() -> int:
         REPO = "owner/nixos"
         QUEUE_PATH = "agent-queue/queue.json"
         BRANCH = "main"
+        TESTING_BRANCH = "testing"
+        TESTING_QUEUE_PATH = "agent-queue/testing-queue.json"
+        TESTING_VM_NAME = "s-testing-lowprio"
         ENDPOINT_TIMEOUT_SECONDS = 5.0
 
         # Local temporary bare repository: clone and push through the
@@ -1998,6 +2109,13 @@ if mode in ("success", "blocked"):
         assert validate_task_push_policy(
             {"priority": "P1", "branch": "agent/p1-task"}
         ) == ("P1", "agent/p1-task")
+        assert validate_task_push_policy({"priority": "P2"}) == ("P2", "testing")
+        assert validate_task_push_policy(
+            {"priority": "P2", "branch": "testing"}
+        ) == ("P2", "testing")
+        assert validate_task_push_policy(
+            {"priority": "P3", "branch": "agent/p3-task"}
+        ) == ("P3", "agent/p3-task")
         for priority in ("P1", "P2", "P099", "P100"):
             try:
                 validate_task_push_policy({"priority": priority, "branch": "main"})
@@ -2059,6 +2177,8 @@ if mode in ("success", "blocked"):
         )
         assert [t["id"] for t in remote_queue_ok["tasks"]] == [keep_task["id"]]
         assert remote_queue_ok["tasks"][0] == keep_task
+        assert "testing push street" in goal_text_ok, "P0/P1 goal missing testing-branch precheck"
+        assert TESTING_VM_NAME in goal_text_ok, "P0/P1 goal missing testing VM precheck"
         assert "endpoint" not in goal_text_ok and "psk" not in goal_text_ok
         assert "endpoint" not in context_text_ok and "psk" not in context_text_ok
         status_ok_local = subprocess.run(
@@ -2114,6 +2234,26 @@ if mode in ("success", "blocked"):
         ).stdout.splitlines()
         assert main_subjects_p1 == ["seed"], "non-P0 direct-main pushed to main"
 
+        # P2+ direct-main is also rejected fail-closed before pi launch/push.
+        bare_p2m, task_p2m, state_p2m, record_p2m, job_p2m = run_case(
+            "p2-direct-main",
+            "success",
+            task_patch={"priority": "P2", "branch": "main"},
+        )
+        entry_p2m = state_p2m["tasks"][task_p2m["id"]]
+        assert entry_p2m["status"] == "failed", f"P2 direct main was not rejected: {entry_p2m}"
+        assert "push policy rejected" in entry_p2m.get("error", "")
+        assert record_count(record_p2m) == 0, "P2 direct-main launched pi"
+        assert not (job_p2m / "goal.md").exists()
+        main_bare_p2m = subprocess.run(
+            ["git", "--git-dir", str(bare_p2m), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert main_bare_p2m == ["seed"], "P2 direct-main pushed to main"
+
         # Non-P0 with a separate task branch is routed there; main is untouched.
         def add_task_branch(branch: str):
             def setup_branch(bare_path: Path) -> None:
@@ -2166,6 +2306,93 @@ if mode in ("success", "blocked"):
         goal_text_p1r = (job_p1r / "goal.md").read_text(encoding="utf-8")
         assert "must not push directly to `main`" in goal_text_p1r
         assert routed_branch in goal_text_p1r
+
+        # P2+ with no branch routes to the testing branch's testing queue;
+        # main is untouched and the queue entry is consumed on testing.
+        def add_testing_queue_branch(task_id: str, task_patch: dict):
+            def setup_testing(bare_path: Path) -> None:
+                seed_testing = work / f"seed-testing-{task_id}"
+                if seed_testing.exists():
+                    shutil.rmtree(seed_testing)
+                subprocess.run(
+                    ["git", "clone", "-q", str(bare_path), str(seed_testing)],
+                    env=bare_env,
+                    check=True,
+                    stderr=subprocess.DEVNULL,
+                )
+                subprocess.run(
+                    ["git", "-C", str(seed_testing), "checkout", "-q", "-b", TESTING_BRANCH],
+                    env=bare_env,
+                    check=True,
+                )
+                qpath_testing = seed_testing / TESTING_QUEUE_PATH
+                qpath_testing.parent.mkdir(parents=True, exist_ok=True)
+                queued = dict(goal_task_base)
+                queued.update(task_patch)
+                queued["id"] = task_id
+                qpath_testing.write_text(
+                    json.dumps({"tasks": [queued, keep_task]}, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                subprocess.run(
+                    ["git", "-C", str(seed_testing), "add", "-A"],
+                    env=bare_env,
+                    check=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(seed_testing), "commit", "-q", "-m", "seed testing queue"],
+                    env=bare_env,
+                    check=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(seed_testing), "push", "-q", "origin", TESTING_BRANCH],
+                    env=bare_env,
+                    check=True,
+                )
+            return setup_testing
+
+        bare_p2r, task_p2r, state_p2r, record_p2r, job_p2r = run_case(
+            "p2-testing-branch",
+            "success",
+            task_patch={"priority": "P2"},
+            setup=add_testing_queue_branch("goal-p2-testing-branch", {"priority": "P2"}),
+        )
+        entry_p2r = state_p2r["tasks"][task_p2r["id"]]
+        assert entry_p2r["status"] == "done", f"P2 testing branch failed: {entry_p2r}"
+        assert record_count(record_p2r) == 1
+        testing_head_p2r = subprocess.run(
+            ["git", "--git-dir", str(bare_p2r), "rev-parse", TESTING_BRANCH],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert testing_head_p2r == entry_p2r["commit"]
+        main_subjects_p2r = subprocess.run(
+            ["git", "--git-dir", str(bare_p2r), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert main_subjects_p2r == ["seed"], "P2 testing task pushed to main"
+        remote_main_queue_p2r = json.loads(
+            read_bare_text(bare_p2r, "agent-queue/queue.json")
+        )
+        assert [t["id"] for t in remote_main_queue_p2r["tasks"]] == [
+            task_p2r["id"],
+            keep_task["id"],
+        ], "P2 testing task modified main queue"
+        remote_testing_queue_p2r = json.loads(
+            read_bare_ref_text(bare_p2r, TESTING_BRANCH, TESTING_QUEUE_PATH)
+        )
+        assert [t["id"] for t in remote_testing_queue_p2r["tasks"]] == [
+            keep_task["id"]
+        ]
+        goal_text_p2r = (job_p2r / "goal.md").read_text(encoding="utf-8")
+        assert TESTING_BRANCH in goal_text_p2r
+        assert TESTING_VM_NAME in goal_text_p2r
+        assert "must not push directly to `main`" in goal_text_p2r
 
         # Missing push: task disables push; commit exists locally but not remote.
         bare_mp, task_mp, state_mp, record_mp, job_mp = run_case(
@@ -2390,9 +2617,10 @@ if mode in ("success", "blocked"):
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
             "local bare git, unreachable retry/no-pause, GitHub fallback, mandatory P0 doc context "
-            "snapshot with missing-doc fail-closed, main push policy "
-            "(P0/P000 direct-main allow, non-P0 direct-main reject, "
-            "non-P0 task-branch route), goal RPC dispatch, "
+            "snapshot with missing-doc fail-closed, main/testing push policy "
+            "(P0/P000 direct-main allow, non-P0/P2+ direct-main reject, "
+            "non-P0 task-branch route, P2+ testing-branch route), "
+            "testing-branch/VM precheck, goal RPC dispatch, "
             "verified push, missing-push, remote-mismatch, timeout, "
             "trivial-goal rejection, single-consumption and atomic cleanup"
         )
@@ -2503,7 +2731,15 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(POLL_SECONDS)
                 continue
             pending = None
-            for task in tasks:
+
+            def task_order(task: dict) -> tuple[int, int]:
+                try:
+                    _, number = parse_task_priority(task)
+                except PushPolicyError:
+                    return (1, 0)
+                return (0, number)
+
+            for task in sorted(tasks, key=task_order):
                 if not task_is_valid(task):
                     continue
                 tid = task["id"]

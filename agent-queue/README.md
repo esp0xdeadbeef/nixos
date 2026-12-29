@@ -78,7 +78,8 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
   `/persist/agent-queue/state.json`.
 - Optional `timeout_seconds` overrides the worker timeout for one task.
 - `repo` is a repository name under the configured owner.
-- Optional: `branch` (default `main`), `push` (default `true`).
+- Optional: `branch` (default: `main` for P0, required non-main for P1,
+  `testing` for P2+), `push` (default `true`).
 - The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
   result to the target branch.
 - **P0 issues and fixes are pushed directly to `main`**: commit and push every
@@ -86,10 +87,20 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
   local or on a side branch, and validate afterwards/fix forward. Work is never
   kept local while waiting for checks. This direct-main exception is only for
   explicit P0 priority.
-- **Non-P0 tasks (`pX != P0`) never push directly to `main`**: set `branch` to
-  a separate non-main task branch and merge via a reviewed PR; the worker
-  rejects a non-P0 main-targeting task fail-closed before launching pi or
-  pushing anything.
+- **Non-P0 tasks (`pX != P0`) never push directly to `main`**: P1 uses an
+  explicit separate non-main task branch and reviewed PR; P2+ uses the testing
+  push street and defaults to the `testing` branch. The worker rejects a
+  non-P0 main-targeting task fail-closed before launching pi or pushing
+  anything.
+- **Testing push street (P2+)**: P2+ issues live in
+  `agent-queue/testing-queue.json` on the `testing` branch; the worker reads
+  both the main queue and the testing branch queue. Consuming a P2+ task
+  removes it from the testing branch queue and pushes only to `testing`
+  (creating that branch from `main` if absent); `main` is never touched. See
+  `docs/nonprod-testing-lane.md`.
+- **P0/P1 duplicate check**: every generated goal tells P0/P1 agents to check
+  the `testing` branch/queue and the dedicated low-priority testing VM
+  `s-testing-lowprio` for an existing fix before duplicating work.
 - Before every P0 task edits files or pushes, the worker briefly considers how
   the work could harm the operator or their privacy, secrets, data, machines,
   or services, and chooses the least harmful, reversible path. This is short
@@ -119,15 +130,17 @@ Exact rule:
   its zero-padded `P000` form, normalized to `P0`) from the trusted `s-agents`
   break-glass worker/operator path. P0 issues/fixes still commit and push to
   `main` immediately (push-first), validate afterwards and fix forward.
-- Any non-P0 priority (`pX != P0`) must not push directly to `main`. Non-P0
-  work is routed to a separate non-main task branch and merged through a
-  reviewed PR path. The queue worker enforces this fail-closed: missing, empty
-  or malformed priority is rejected; a non-P0 task whose target is `main` (or
-  `refs/heads/main`) is rejected before pi is launched and before any queue or
-  goal push (its queue entry stays on `main` for operator re-routing); a
-  non-P0 task with an explicit non-main `branch` is cloned from that task
-  branch and pushes only there. `push_branch` also refuses a `main` push unless
-  the normalized priority is P0.
+- Any non-P0 priority (`pX != P0`) must not push directly to `main`. P1 work is
+  routed to a separate non-main task branch and merged through a reviewed PR
+  path; P2+ work goes to the testing push street (`testing` branch, queue
+  `agent-queue/testing-queue.json`). The queue worker enforces this
+  fail-closed: missing, empty or malformed priority is rejected; a non-P0 task
+  whose target is `main` (or `refs/heads/main`) is rejected before pi is
+  launched and before any queue or goal push (its queue entry stays on `main`
+  for operator re-routing); a non-P0 task with an explicit non-main `branch`
+  is cloned from that task branch and pushes only there; P2+ with no branch
+  defaults to `testing`. `push_branch` also refuses a `main` push unless the
+  normalized priority is P0.
 - Server-side protection and worker validation are both required: Git/Forgejo
   and GitHub branch protection restrict which identity has main-push authority,
   while the priority (`P0` vs non-P0) is known only to the queue worker and
@@ -172,6 +185,23 @@ Migration/configuration notes:
   deny direct pushes for all normal users/tokens and allow only reviewed PRs
   (or the dedicated `s-agents` identity). Never place private URLs or
   credentials in docs, tests, logs or audit records.
+
+## Non-prod/testing lane and dedicated low-priority VM
+
+Non-prod/test-only nixos-shell workloads (preprod/testing clusters, legacy lab
+helpers, `s-test`, etc.) are off the boot path on prod hypervisors through the
+single `profiles/nixos/testing-lane.nix` (`local.testingLane`) policy. On
+`s-sigma`/`s-tau` only prod/required VMs start on boot; `s-router-neon-new` and
+`s-router-cobalt-new` are the only always-on test/SAT exemptions. Start test
+VMs on demand with `testing-lane start <vm>` / `testing-lane stop <vm>` (wraps
+the existing `nixos-shell-vm-manager` `<vm>-vm.service` units).
+
+`s-sigma` also carries one dedicated low-priority VM, `s-testing-lowprio`
+(`local.testingLane.enable = true`), for non-P0/P1 bug work and non-blocking
+tests. It never auto-starts, has low CPU/IO/memory priority, uses user-mode
+networking and carries no prod secrets; it is separate from `s-agents` (the
+serial P0 worker) and all prod VM units. See `docs/nonprod-testing-lane.md`,
+including the defined `nixos-shell-vm-manager` priority/lazy-build follow-up.
 
 ## Control
 

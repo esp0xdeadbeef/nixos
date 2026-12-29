@@ -1,4 +1,4 @@
-{ startOnBootInstances ? [ "s-test" ]
+{ startOnBootInstances ? [ ]
 , excludeInstances ? [ ]
 , autoRolloutInstances ? [ ]
 , autoRolloutSchedule ? "*-*-* 00,04,08,12,16,20:00:00"
@@ -265,6 +265,26 @@ let
       description = "P0 autonomous worker and break-glass box (nixos-shell)";
     }
     {
+      name = config.local.testingLane.lowPriorityVmName;
+      description = "Dedicated low-priority non-P0/P1 testing VM (on-demand, never auto-starts)";
+      storageSize = "20G";
+      stopGraceSeconds = 30;
+      testingLane = true;
+      activation = {
+        startOnBoot = false;
+        restartOnGuestShutdown = false;
+        rolloutCandidateOnGuestShutdown = false;
+        useCandidateOnExplicitStart = false;
+      };
+      runnerServiceConfig = {
+        Nice = 19;
+        CPUWeight = 10;
+        IOWeight = 10;
+        MemoryHigh = "4G";
+        OOMScoreAdjust = 1000;
+      };
+    }
+    {
       name = "s-mail-classifier";
       description = "Move-only hosted mailbox classifier VM (nixos-shell)";
       storageSize = "8G";
@@ -384,10 +404,23 @@ let
     }
   ];
 
-  allVmNames = map (vm: vm.name) vms;
-  keptVms = builtins.filter (vm: !(builtins.elem vm.name excludeInstances)) vms;
+  configuredVms = builtins.filter
+    (vm: !(vm.testingLane or false) || config.local.testingLane.enable)
+    vms;
+  allVmNames = map (vm: vm.name) configuredVms;
+  keptVms = builtins.filter (vm: !(builtins.elem vm.name excludeInstances)) configuredVms;
   unknownStartOnBootInstances = lib.subtractLists allVmNames startOnBootInstances;
   unknownExcludeInstances = lib.subtractLists allVmNames excludeInstances;
+  nonProdInstanceNames = lib.unique (
+    config.local.testingLane.nonProdInstances
+    ++ [ config.local.testingLane.lowPriorityVmName ]
+  );
+  startOnBootAllowed = name:
+    builtins.elem name startOnBootInstances
+    && (
+      !(builtins.elem name nonProdInstanceNames)
+      || builtins.elem name config.local.testingLane.alwaysOnTestExemptInstances
+    );
 
   mkInstance = vm: {
     inherit (vm) name;
@@ -395,7 +428,7 @@ let
       inherit (vm) description;
       image = self.nixosConfigurations.${vm.name}.config.system.build.nixos-shell;
       activation = {
-        startOnBoot = builtins.elem vm.name startOnBootInstances;
+        startOnBoot = startOnBootAllowed vm.name;
       }
       // (vm.activation or { });
       healthCheck = vm.healthCheck or {
@@ -412,6 +445,7 @@ let
       runner = {
         stopGraceSeconds = vm.stopGraceSeconds or 60;
         qemuArguments = qgaArgumentsFor vm.name ++ (vm.qemuArguments or [ ]);
+        serviceConfig = vm.runnerServiceConfig or { };
       }
       // lib.optionalAttrs (vm ? runnerRelativePath)
         {
@@ -427,6 +461,10 @@ let
   };
 in
 {
+  imports = [
+    (relativeRepo.module "profiles/nixos/testing-lane.nix")
+  ];
+
   assertions = [
     {
       assertion = unknownStartOnBootInstances == [ ];
@@ -435,6 +473,15 @@ in
     {
       assertion = unknownExcludeInstances == [ ];
       message = "Unknown nixos-shell excluded instances: ${lib.concatStringsSep ", " unknownExcludeInstances}";
+    }
+    {
+      assertion = lib.all
+        (name:
+          !(builtins.elem name startOnBootInstances)
+          || !(builtins.elem name nonProdInstanceNames)
+          || builtins.elem name config.local.testingLane.alwaysOnTestExemptInstances)
+        startOnBootInstances;
+      message = "Non-prod/test VM instances must not be in startOnBootInstances (start them on demand with testing-lane): ${lib.concatStringsSep ", " startOnBootInstances}";
     }
   ];
 

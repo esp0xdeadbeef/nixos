@@ -1840,6 +1840,19 @@ None. The `library/01-general` split is complete (`library/01-general` no longer
 exists) and the PR-time check workflow is in place, so everything still open in
 this plan is blocked for a reason stated below rather than merely unstarted.
 
+### P2+ issue intake (testing push street)
+
+Actionable items from this file are tracked as non-P0 issues in
+`agent-queue/testing-queue.json` (carried on the `testing` branch; see
+`docs/nonprod-testing-lane.md`). They never push directly to `main`:
+
+- item 3 formatter gate -> `p2-formatter-gate`
+- per-host duplication sweep -> `p2-per-host-duplication-sweep`
+- item 6 build distribution activation -> `p2-build-distribution-activation`
+- item 7 s-nodus re-activation -> `p2-s-nodus-reactivation`
+- router host naming -> `p2-router-host-naming`
+- item 8 renderer fleet upstream contract -> `p2-renderer-fleet-upstream-contract`
+
 ### Remaining: BLOCKED
 
 3. **Formatter gate — BLOCKED on an owner decision, not on effort.** Making

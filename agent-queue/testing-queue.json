@@ -1,0 +1,94 @@
+{
+  "tasks": [
+    {
+      "id": "p2-formatter-gate",
+      "repo": "nixos",
+      "priority": "P2",
+      "branch": "testing",
+      "source": "improvement.md#staged-cleanup-plan/item-3",
+      "task": "Make the formatting gate real: decide with the owner whether flake.nix may gain a checks.<system>.formatting output, then make `nix flake check` / `nix fmt --check` fail on nixpkgs-fmt drift without reformatting unrelated files. Do not touch protected prod-network paths.",
+      "acceptance": "Owner decision recorded in docs; a deliberately misformatted test file fails the check and a formatted tree passes; checks use nix flake check / existing formatter wrapper (no hand-written CI system); show command output and diff.",
+      "acceptance_checks": [
+        "nix flake check --no-build",
+        "nix fmt <touched.nix> is a no-op on formatted files",
+        "negative test: misformatted file makes the formatting check fail",
+        "git diff -- prod-network/prod prod-network/current is empty"
+      ]
+    },
+    {
+      "id": "p2-per-host-duplication-sweep",
+      "repo": "nixos",
+      "priority": "P2",
+      "branch": "testing",
+      "source": "improvement.md#per-host-duplication-instead-of-profiles-full-fleet-migration",
+      "task": "Continue the category-by-category sweep of host hardware/*.nix files for duplicated settings that belong in a shared profile. Migrate only genuine sibling duplicates, one host per commit, leaving machine-specific disk/key/hardware facts in the host.",
+      "acceptance": "For each migrated category, show the duplicate occurrences removed, evaluate the affected host options before and after to prove no effective config drift, run nix flake check for touched hosts, and keep prod/protected paths untouched.",
+      "acceptance_checks": [
+        "rg check showing no remaining duplicate option in sibling hosts",
+        "nix eval before/after for affected config paths",
+        "nix flake check --no-build",
+        "single-purpose commit per host"
+      ]
+    },
+    {
+      "id": "p2-build-distribution-activation",
+      "repo": "nixos",
+      "priority": "P2",
+      "branch": "testing",
+      "source": "improvement.md#staged-cleanup-plan/item-6",
+      "task": "Finish activation of the already-configured fleet binary cache and prebuild authority: verify the cache server, signing-key secret wiring and single prebuild authority, then enable the client cache profile on hosts one at a time with a rollback path. Keep activation operator-approved; do not deploy from this issue unless explicitly authorized.",
+      "acceptance": "Show the existing cache/builder configuration and the activation checklist; verify the cache endpoint and signature trust with a dry-run fetch of a known path; show nix flake check and per-host eval evidence; record the exact operator activation commands and rollback generation.",
+      "acceptance_checks": [
+        "nix flake check --no-build",
+        "nix eval affected host cache/prebuild options",
+        "curl/nix path-info dry-run against the cache fails over safely",
+        "operator activation/rollback steps documented without secret values"
+      ]
+    },
+    {
+      "id": "p2-s-nodus-reactivation",
+      "repo": "nixos",
+      "priority": "P2",
+      "branch": "testing",
+      "source": "improvement.md#staged-cleanup-plan/item-7",
+      "task": "Close the s-nodus generation drift by validating the mtk-eth-tso-off unit and current network generation on the board after an approved aarch64 build/deploy window; do not run an unapproved switch on the live board and do not touch protected prod-network surfaces.",
+      "acceptance": "Show the pre-change generation/unit/ethtool evidence, build or evaluate the aarch64 system/generation, verify mtk-eth-tso-off is active and tx-tcp-segmentation is off after an approved deploy, and record rollback entry; if deploy permission is missing, record the blocker with the probe output.",
+      "acceptance_checks": [
+        "systemctl status mtk-eth-tso-off --no-pager",
+        "ethtool -k eth1 | grep tx-tcp-segmentation",
+        "nix eval/build evidence for the aarch64 generation",
+        "rollback generation recorded"
+      ]
+    },
+    {
+      "id": "p2-router-host-naming",
+      "repo": "nixos",
+      "priority": "P3",
+      "branch": "testing",
+      "source": "improvement.md#host-naming-routers",
+      "task": "Prepare the router host naming migration plan (s-router-prod -> s-router-neon-prod, s-router-neon -> s-router-neon-new, etc.) without touching protected prod-network/prod, prod-network/current, protected host configs or prod secrets. The plan must wait for explicit per-session operator permission naming exact protected files and a rebuild window.",
+      "acceptance": "Publish the migration checklist covering host discovery, SOPS path rules/anchors, SSH keys/manifest, VM inventory and rollback, with explicit confirmation that no protected path was changed in this issue; if permission is absent, stop with a blocker record rather than editing protected files.",
+      "acceptance_checks": [
+        "git diff -- prod-network/prod prod-network/current is empty",
+        "no protected host config/secrets changed",
+        "checklist references all consumers from the current tree",
+        "explicit operator approval recorded before any rename"
+      ]
+    },
+    {
+      "id": "p2-renderer-fleet-upstream-contract",
+      "repo": "nixos",
+      "priority": "P3",
+      "branch": "testing",
+      "source": "improvement.md#staged-cleanup-plan/item-8",
+      "task": "Track the upstream renderer contract blocker (canonical realization content and equal-cost-multipath member set) and the staged proof that removes the blocked status once the producer emits them; avoid inventing network semantics in renderers and do not touch legacy spec documents or protected prod paths.",
+      "acceptance": "Document a failing-before/passing-after producer fixture once upstream publishes the fields or record the exact current upstream blocker with the command/probe that fails; keep renderer ownership boundaries and cite the applicable FS IDs without reintroducing retired trace-chain docs.",
+      "acceptance_checks": [
+        "existing renderer test suite fails before the upstream fix",
+        "same test passes with the pinned producer output after the fix",
+        "no network semantics moved to a downstream layer",
+        "no protected prod-network or legacy spec edits"
+      ]
+    }
+  ]
+}

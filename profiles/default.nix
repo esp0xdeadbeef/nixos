@@ -174,6 +174,7 @@
     vm-host = {
       nixos-shell = import ./nixos/vm-host/nixos-shell;
     };
+    testing-lane = import ./nixos/testing-lane.nix;
     nixos-shell-host = {
       autologin = import ./nixos/nixos-shell-host/autologin.nix;
       common = import ./nixos/nixos-shell-host/common.nix;

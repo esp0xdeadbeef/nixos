@@ -205,8 +205,12 @@ Priority/worker classes:
 - Privileged P0/P1 tasks (the privileged low-number class, also referenced as
   zero-padded `P000`-`P099` identifiers) are executed only by the `s-agents`
   break-glass worker; only explicit P0 (`P000`) has the trusted-worker
-  direct-main exception. P1 is non-P0 and uses a task branch/PR; P2+ tasks use
-  a branch/PR or are submitted through `s-agents` for routing.
+  direct-main exception. P1 is non-P0 and uses an explicit task branch/PR; P2+
+  tasks use the testing push street (`testing` branch,
+  `agent-queue/testing-queue.json`) and never push to `main`. P0/P1 agents
+  first check the testing branch/queue and the dedicated low-priority testing
+  VM `s-testing-lowprio` for an existing fix before duplicate work; see
+  `docs/nonprod-testing-lane.md`.
 - Other VMs/agents receive only scoped per-repo/per-environment tokens,
   read-only mirrors, or separate testing/preprod deploy credentials. They never
   receive `s-agents` break-glass access or main-push authority; testing/preprod
