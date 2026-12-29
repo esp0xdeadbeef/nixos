@@ -64,8 +64,10 @@ in the LXD instance config, not in the image:
   lacks nftables) and carries the runc `fchmodat2` EFAULT fallback patch for
   the same kernel (`patches/runc-fchmodat2-efault-fallback.patch`).
 - `limits.cpu = "3"`: the QNAP has 4 cores and one core is always kept back
-  for QTS/the NAS itself. Verified inside the container as `nproc=3` and
-  `Cpus_allowed_list: 0-2`.
+  for QTS/the NAS itself. Verified inside the container as `nproc=3` and a
+  3-core `Cpus_allowed_list`.
+- `limits.memory = "28GB"`: caps the container at 28 GB so QTS and the NAS
+  keep memory headroom on the 31.8 GB usable RAM.
 - disk device: host source `/share/CE_CACHEDEV1_DATA/qnap-node` mounted at
   `/mnt/qnap-node` inside the container.
 - No bind mounts of `homes`, `Public`, `Container`, or the QTS root tree.
