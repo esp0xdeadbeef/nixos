@@ -7,25 +7,31 @@
 let
   # Same palette/font/icon language as the i3status-rust solarized-dark config,
   # ported to Waybar so the sway bar has working appindicator/DBusMenu trays.
-  ipCycle = pkgs.writeShellScriptBin "waybar-ip-cycle" ''
+  ipStatus = pkgs.writeShellScriptBin "waybar-ip" ''
     set -eu
-    idx=$(( ($(${pkgs.coreutils}/bin/date +%s) / 60) % 4 ))
+    out=""
+    add() {
+      if [ -n "$1" ]; then
+        out="''${out:+$out }$1"
+      fi
+    }
     ipv4=$(${pkgs.iproute2}/bin/ip -4 -o address show up scope global \
       | ${pkgs.gawk}/bin/awk '$2 ~ /^wl/ {split($4, a, "/"); print a[1]; exit}')
     ipv6=$(${pkgs.iproute2}/bin/ip -6 -o address show up scope global \
       | ${pkgs.gawk}/bin/awk '$2 ~ /^wl/ {split($4, a, "/"); print a[1]; exit}')
-    public4=$(${pkgs.curl}/bin/curl -fsS --max-time 5 https://ifconfig.me -4 2>/dev/null \
-      || ${pkgs.curl}/bin/curl -fsS --max-time 5 https://ifconfig.co -4 2>/dev/null || true)
-    public6=$(${pkgs.curl}/bin/curl -fsS --max-time 5 https://ifconfig.me -6 2>/dev/null \
-      || ${pkgs.curl}/bin/curl -fsS --max-time 5 https://ifconfig.co -6 2>/dev/null || true)
+    public4=$(${pkgs.curl}/bin/curl -fsS --max-time 3 https://ifconfig.me -4 2>/dev/null \
+      || ${pkgs.curl}/bin/curl -fsS --max-time 3 https://ifconfig.co -4 2>/dev/null || true)
+    public6=$(${pkgs.curl}/bin/curl -fsS --max-time 3 https://ifconfig.me -6 2>/dev/null \
+      || ${pkgs.curl}/bin/curl -fsS --max-time 3 https://ifconfig.co -6 2>/dev/null || true)
     public4=$(${pkgs.coreutils}/bin/tr -d '[:space:]' <<< "$public4")
     public6=$(${pkgs.coreutils}/bin/tr -d '[:space:]' <<< "$public6")
-    case "$idx" in
-      0) printf '🏠 %s\n' "$ipv4" ;;
-      1) printf '🏠 %s\n' "$ipv6" ;;
-      2) printf '🌍 %s\n' "$public4" ;;
-      3) printf '🌍 %s\n' "$public6" ;;
-    esac
+    add "🏠 $ipv4"
+    add "🏠 $ipv6"
+    add "🌍 $public4"
+    add "🌍 $public6"
+    if [ -n "$out" ]; then
+      printf '%s\n' "$out"
+    fi
   '';
 
   diskCycle = pkgs.writeShellScriptBin "waybar-disk-cycle" ''
@@ -121,9 +127,10 @@ let
     };
 
     "custom/ip" = {
-      exec = "${ipCycle}/bin/waybar-ip-cycle";
+      exec = "${ipStatus}/bin/waybar-ip";
       format = " {text} ";
       interval = 60;
+      "hide-empty-text" = true;
     };
 
     pulseaudio = {
