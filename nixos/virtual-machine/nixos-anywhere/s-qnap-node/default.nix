@@ -56,6 +56,9 @@ let
         ${pkgs.coreutils}/bin/mkdir -p /sys/fs/cgroup/systemd
         ${pkgs.util-linux}/bin/mount -t cgroup -o none,name=systemd none /sys/fs/cgroup/systemd || true
       fi
+      # k3s picks containerd's systemd cgroup driver when INVOCATION_ID is set;
+      # the private cgroup-v1 layout is cgroupfs-managed, not container-systemd.
+      unset INVOCATION_ID
     fi
     exec ${k3sReal}/bin/k3s "$@"
     WRAPPER
@@ -111,7 +114,6 @@ in
   # The private cgroup-v1 layout is cgroupfs-managed; container systemd stays
   # on the host's cgroup2 namespace.
   services.k3s.extraKubeletConfig.cgroupDriver = "cgroupfs";
-  services.k3s.extraFlags = [ "--kubelet-arg=feature-gates=KubeletCGroupDriverFromCRI=false" ];
   nixpkgs.config.permittedInsecurePackages = [
     "k3s-1.34.13+k3s1"
     "k3s-1.34.13+k3s1-qnap-cgroup-v1"
