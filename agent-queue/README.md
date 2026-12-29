@@ -45,16 +45,16 @@ consumed task entry is removed from `agent-queue/queue.json` (all other entries
 preserved) and pushed before the goal starts. Cleanup is idempotent and leaves
 no consumed trigger in the watch directory.
 
-The service endpoint URL and its PSK/token are read only from runtime secret
-files materialized from SOPS (`secrets/agent-git.yaml` ->
+The internal service endpoint URL and its PSK/token are read only from runtime
+secret files materialized from SOPS (`secrets/agent-git.yaml` ->
 `/run/secrets/agent-git-endpoint`, `/run/secrets/agent-git-psk`,
 `/run/secrets/agent-git-previous-psk`). They are never hardcoded in source,
-docs, tests, git remotes, argv, logs, or audit records. There is deliberately
-no public-GitHub fallback for the queue or repository path: if the internal
-endpoint secret is missing/empty or the endpoint is unreachable, the worker
-fails closed, writes `/persist/agent-queue/PAUSE`, records a sanitized reason
-in `state.json`, and runs no tasks until the operator fixes the endpoint and
-runs `agentctl resume`.
+docs, tests, git remotes, argv, logs, or audit records. While `endpoint` is
+unset or empty, the worker falls back to GitHub using `/run/secrets/gh-token`
+so pending P0 tasks are still picked up. Endpoint/network errors are logged,
+recorded as a sanitized reason in `state.json`, and retried on the next poll;
+they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
+`agentctl pause` pauses the queue, and `agentctl resume` clears it.
 
 ## Task format
 
@@ -240,7 +240,3 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py --check-end
   `/persist/agent-queue/p0-cleanup-verifier.jsonl`; failures send exactly one
   redacted operator alert via `secret-alert-mail`. The live queue file is
   read-only to the verifier. See `docs/agent-watchers.md`.
-- The Pi `secret-guard` extension blocks direct plaintext display of SOPS/age
-  keys or decrypted secrets, warns/audits piped or redirected reads, writes
-  `/persist/agent-queue/secret-audit.jsonl`, and emails the operator via
-  `secret-alert-mail` on P0 tasks. See `docs/agent-watchers.md`.

@@ -145,8 +145,9 @@ previous_psk: ...      # previous generation during grace (may be empty)
 ```
 
 The file's `.sops.yaml` rule is restricted to the `s-agents` age recipients.
-Operators set `endpoint` with `sops edit secrets/agent-git.yaml`; the worker
-stays fail-closed until it is populated and reachable.
+Operators set `endpoint` with `sops edit secrets/agent-git.yaml`. While it is
+unset the worker falls back to GitHub using `gh-token`, so P0 tasks keep
+running; endpoint errors are retried and never self-pause the queue.
 
 ```bash
 scripts/rekey agent-git status

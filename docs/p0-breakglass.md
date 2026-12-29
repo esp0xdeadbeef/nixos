@@ -66,9 +66,9 @@ until then all paths, hostnames, SOPS files and service names keep the
 - Host secrets use `secrets/s-agents.yaml` as the default SOPS file; the
   per-box DeepSeek key is `secrets/deepseek-s-agents.yaml`; the internal Git
   endpoint/PSK is `secrets/agent-git.yaml` (restricted to the s-agents
-  recipients, rotated with `scripts/rekey agent-git rotate`). The worker
-  fails closed while the endpoint is empty or the runtime secret files are
-  missing.
+  recipients, rotated with `scripts/rekey agent-git rotate`). While the
+  endpoint is empty the worker falls back to GitHub with the `gh-token` secret;
+  transient endpoint errors are retried and never self-pause the queue.
 - Secret-access guard and alerting are documented in
   `docs/agent-watchers.md`; the operator mail credentials come from the
   existing SOPS mail account/mailbox entries and are materialized only as

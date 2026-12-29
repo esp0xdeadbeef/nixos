@@ -1169,7 +1169,7 @@ def cmd_agent_git_check(args: argparse.Namespace) -> int:
         print("agent-git secret structure ok: endpoint set, 2 generations")
     else:
         print(
-            "agent-git secret structure ok: endpoint unset (worker stays fail-closed), "
+            "agent-git secret structure ok: endpoint unset (worker uses GitHub fallback), "
             f"{'2' if previous else '1'} generation(s)"
         )
     return 0

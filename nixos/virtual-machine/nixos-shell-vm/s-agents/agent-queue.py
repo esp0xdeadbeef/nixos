@@ -9,9 +9,10 @@ extension inlines both into the system prompt every turn), and enforces a
 verified push before recording the task done in /persist/agent-queue/state.json.
 
 Endpoint URL and PSK/token are read only from runtime secret files materialized
-from SOPS. There is deliberately no public-GitHub fallback: if the internal
-endpoint is missing, misconfigured, or unreachable the worker pauses (fail
-closed) until the operator fixes it and resumes the queue.
+from SOPS. While the internal Git endpoint is unset or empty, the worker falls
+back to GitHub using the existing gh-token secret so pending P0 tasks are still
+picked up. Endpoint/network errors are logged and retried; only an explicit
+operator `agentctl pause` creates /persist/agent-queue/PAUSE.
 
 This is deliberately a small serial worker, not a scheduler. The queue file is
 operator-owned; tasks are immutable once started and are keyed by `id`.
@@ -81,6 +82,9 @@ GIT_PREVIOUS_PSK_FILE = Path(
         "/run/secrets/agent-git-previous-psk",
     )
 )
+GH_TOKEN_FILE = Path(
+    os.environ.get("AGENT_QUEUE_GH_TOKEN_FILE", "/run/secrets/gh-token")
+)
 INTERNAL_GIT_PREFIX = "internal-git://"
 PAUSE_FILE = STATE_DIR / "PAUSE"
 STATE_FILE = STATE_DIR / "state.json"
@@ -146,6 +150,7 @@ class GitConfig:
     previous_psk: str
     psk_file: Path
     previous_psk_file: Path | None
+    github: bool = False
 
 
 def now() -> str:
@@ -217,8 +222,27 @@ def read_secret_file(path: Path, label: str) -> str:
     return value
 
 
+def load_github_fallback_config() -> GitConfig:
+    token = read_secret_file(GH_TOKEN_FILE, "GitHub token")
+    return GitConfig(
+        endpoint="https://github.com/",
+        psk=token,
+        previous_psk="",
+        psk_file=GH_TOKEN_FILE,
+        previous_psk_file=None,
+        github=True,
+    )
+
+
 def load_git_config() -> GitConfig:
-    endpoint = read_secret_file(GIT_URL_FILE, "endpoint")
+    try:
+        endpoint = read_secret_file(GIT_URL_FILE, "endpoint")
+    except InternalGitError as exc:
+        if "secret file is missing" not in str(exc) and "secret is empty" not in str(exc):
+            raise
+        endpoint = ""
+    if not endpoint:
+        return load_github_fallback_config()
     psk = read_secret_file(GIT_PSK_FILE, "PSK")
     previous_psk = ""
     if GIT_PREVIOUS_PSK_FILE.is_file():
@@ -327,10 +351,48 @@ def queue_api_path() -> str:
     )
 
 
-def read_queue(client: InternalGitClient | None = None) -> list[dict]:
+def github_read_queue(cfg: GitConfig) -> bytes:
+    owner, repo_name = split_repo(REPO)
+    url = (
+        f"https://api.github.com/repos/{urlparse.quote(owner, safe='')}/"
+        f"{urlparse.quote(repo_name, safe='')}/contents/"
+        f"{quote_path(QUEUE_PATH)}?ref={urlparse.quote(BRANCH, safe='')}"
+    )
+    request = urlrequest.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {cfg.psk}",
+            "Accept": "application/vnd.github.raw",
+            "User-Agent": "s-agents-agent-queue",
+        },
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=ENDPOINT_TIMEOUT_SECONDS) as response:
+            return response.read()
+    except urlerror.HTTPError as exc:
+        if exc.code == 404:
+            return b'{"tasks": []}'
+        raise InternalGitError(
+            f"GitHub queue endpoint returned HTTP {exc.code}"
+        ) from None
+    except (urlerror.URLError, TimeoutError, OSError) as exc:
+        raise InternalGitError("GitHub queue endpoint unreachable") from None
+
+
+def read_queue(
+    client: InternalGitClient | None = None, cfg: GitConfig | None = None
+) -> list[dict]:
+    if cfg is None:
+        cfg = load_git_config()
     if client is None:
-        client = InternalGitClient(load_git_config())
-    raw = client.get(queue_api_path(), {"ref": BRANCH}).decode("utf-8")
+        if cfg.github:
+            raw = github_read_queue(cfg).decode("utf-8")
+        else:
+            raw = InternalGitClient(cfg).get(
+                queue_api_path(), {"ref": BRANCH}
+            ).decode("utf-8")
+    else:
+        raw = client.get(queue_api_path(), {"ref": BRANCH}).decode("utf-8")
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -1144,7 +1206,9 @@ def git_env(cfg: GitConfig, askpass: Path, psk_file: Path) -> dict[str, str]:
         "GIT_ASKPASS": str(askpass),
         "GIT_TERMINAL_PROMPT": "0",
         "AGENT_QUEUE_GIT_ASKPASS_PSK_FILE": str(psk_file),
-        "AGENT_QUEUE_GIT_USER": REPO.partition("/")[0] or "agent",
+        "AGENT_QUEUE_GIT_USER": (
+            "x-access-token" if cfg.github else (REPO.partition("/")[0] or "agent")
+        ),
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": f"url.{base}.insteadOf",
         "GIT_CONFIG_VALUE_0": INTERNAL_GIT_PREFIX,
@@ -1230,27 +1294,21 @@ def save_state(state: dict) -> None:
     tmp.replace(STATE_FILE)
 
 
-def pause_for_endpoint(reason: str, state: dict) -> None:
-    reason = sanitize_reason(reason) or "internal git endpoint unavailable"
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = PAUSE_FILE.with_suffix(".tmp")
-    tmp.write_text(reason + "\n", encoding="utf-8")
-    tmp.replace(PAUSE_FILE)
-    state["endpoint"] = {"status": "blocked", "reason": reason, "at": now()}
-    save_state(state)
-
-
 def poll_queue(state: dict) -> list[dict] | None:
     try:
-        return read_queue()
+        result = read_queue()
+        state["endpoint"] = {"status": "ok", "at": now()}
+        save_state(state)
+        return result
     except InternalGitError as exc:
-        reason = sanitize_reason(str(exc))
+        reason = sanitize_reason(str(exc)) or "queue endpoint unavailable"
         print(
-            f"[{now()}] internal git endpoint fail-closed: {reason}",
+            f"[{now()}] queue endpoint unavailable (retrying): {reason}",
             file=sys.stderr,
             flush=True,
         )
-        pause_for_endpoint(reason, state)
+        state["endpoint"] = {"status": "blocked", "reason": reason, "at": now()}
+        save_state(state)
         return None
 
 
@@ -1410,8 +1468,12 @@ def run_task(
         except InternalGitError as exc:
             reason = sanitize_reason(str(exc))
             state["tasks"].pop(task_id, None)
-            log.write(f"[{now()}] internal git endpoint fail-closed: {reason}\n")
-            pause_for_endpoint(reason, state)
+            state["endpoint"] = {
+                "status": "blocked",
+                "reason": reason or "queue endpoint unavailable",
+                "at": now(),
+            }
+            log.write(f"[{now()}] queue endpoint unavailable (retrying): {reason}\n")
         except Exception as exc:
             reason = sanitize_reason(str(exc))
             state["tasks"][task_id].update(
@@ -1438,6 +1500,7 @@ def selftest() -> int:
 
     global STATE_DIR, PAUSE_FILE, STATE_FILE, CURRENT_PID_FILE, LOCK_FILE
     global REPO, QUEUE_PATH, BRANCH, GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
+    global GH_TOKEN_FILE
     global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS
 
     saved = {
@@ -1452,6 +1515,7 @@ def selftest() -> int:
         "GIT_URL_FILE": GIT_URL_FILE,
         "GIT_PSK_FILE": GIT_PSK_FILE,
         "GIT_PREVIOUS_PSK_FILE": GIT_PREVIOUS_PSK_FILE,
+        "GH_TOKEN_FILE": GH_TOKEN_FILE,
         "ENDPOINT_TIMEOUT_SECONDS": ENDPOINT_TIMEOUT_SECONDS,
         "GOALS_DIR": GOALS_DIR,
         "PI": PI,
@@ -1614,7 +1678,8 @@ def selftest() -> int:
         tasks = read_queue()
         assert len(tasks) == 1 and tasks[0]["id"] == "selftest"
 
-        # Unreachable configured internal endpoint must fail closed and pause.
+        # Unreachable configured internal endpoint is logged/retried and must
+        # never self-pause the queue (only an explicit operator pause may).
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         closed_port = sock.getsockname()[1]
@@ -1625,14 +1690,26 @@ def selftest() -> int:
         PAUSE_FILE.unlink(missing_ok=True)
         state: dict = {"tasks": {}}
         result = poll_queue(state)
-        assert result is None, "unreachable endpoint should fail closed"
-        assert PAUSE_FILE.exists(), "unreachable endpoint should create PAUSE"
+        assert result is None, "unreachable endpoint should return None"
+        assert not PAUSE_FILE.exists(), "endpoint error must not self-pause the queue"
         assert state["endpoint"]["status"] == "blocked"
-        recorded = PAUSE_FILE.read_text(encoding="utf-8") + json.dumps(state)
-        assert "127.0.0.1" not in recorded, "endpoint URL leaked into pause/state"
+        recorded = json.dumps(state)
+        assert "127.0.0.1" not in recorded, "endpoint URL leaked into state"
         assert active_psk not in recorded and previous_psk not in recorded, (
-            "PSK leaked into pause/state"
+            "PSK leaked into state"
         )
+
+        # Unset/empty internal endpoint falls back to GitHub using gh-token, so
+        # the worker keeps picking up pending P0 tasks without a forge.
+        GIT_URL_FILE.write_text("\n", encoding="utf-8")
+        GH_TOKEN_FILE = work / "gh-token"
+        GH_TOKEN_FILE.write_text("selftest-gh-token\n", encoding="utf-8")
+        fallback_cfg = load_git_config()
+        assert fallback_cfg.github, "empty internal endpoint must select GitHub fallback"
+        assert fallback_cfg.endpoint == "https://github.com/"
+        assert fallback_cfg.psk == "selftest-gh-token"
+        assert fallback_cfg.psk_file == GH_TOKEN_FILE
+        assert fallback_cfg.psk != active_psk
 
         # ------------------------------------------------------------------
         # Hermetic goal/RPC/push/cleanup tests with a fake pi RPC process.
@@ -2301,7 +2378,7 @@ if mode in ("success", "blocked"):
 
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
-            "local bare git, unreachable fail-closed, mandatory P0 doc context "
+            "local bare git, unreachable retry/no-pause, GitHub fallback, mandatory P0 doc context "
             "snapshot with missing-doc fail-closed, main push policy "
             "(P0/P000 direct-main allow, non-P0 direct-main reject, "
             "non-P0 task-branch route), goal RPC dispatch, "
@@ -2348,21 +2425,26 @@ def main(argv: list[str] | None = None) -> int:
         return selftest()
     if args.check_endpoint:
         try:
-            client = InternalGitClient(load_git_config(), timeout=args.timeout)
-            tasks = read_queue(client)
+            cfg = load_git_config()
+            if cfg.github:
+                tasks = read_queue(cfg=cfg)
+            else:
+                client = InternalGitClient(cfg, timeout=args.timeout)
+                tasks = read_queue(client, cfg=cfg)
         except InternalGitError as exc:
             print(
-                f"internal git endpoint check blocked: {sanitize_reason(str(exc))}",
+                f"queue endpoint check blocked: {sanitize_reason(str(exc))}",
                 file=sys.stderr,
             )
             return 2
         except Exception as exc:
             print(
-                f"internal git endpoint check blocked: {sanitize_reason(str(exc))}",
+                f"queue endpoint check blocked: {sanitize_reason(str(exc))}",
                 file=sys.stderr,
             )
             return 2
-        print(f"internal git endpoint check ok: queue tasks={len(tasks)}")
+        backend = "github" if cfg.github else "internal"
+        print(f"queue endpoint check ok ({backend}): queue tasks={len(tasks)}")
         return 0
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -2422,6 +2504,7 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(POLL_SECONDS)
                 continue
             run_task(pending, state)
+            time.sleep(POLL_SECONDS)
 
 
 if __name__ == "__main__":

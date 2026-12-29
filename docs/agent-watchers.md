@@ -65,30 +65,10 @@ systemctl list-timers p0-cleanup-verifier.timer
 jq . /persist/agent-queue/p0-cleanup-verifier.jsonl
 ```
 
-## Secret-access guard (Pi tool hook)
+## Secret-access guard (removed)
 
-- Extension: `profiles/nixos/llm-clients/pi-extensions/secret-guard.ts`,
-  installed into `~/.pi/agent/extensions/secret-guard.ts` where Pi is selected.
-- Audit log: `/persist/agent-queue/secret-audit.jsonl` (JSONL; one record per
-  detected read with tool, path/target, decision, task id/priority, cwd, session,
-  alert outcome).
-- Policy:
-  - Reading a SOPS/age key (`.config/sops/age`, `id_ed25519`, etc.) or a
-    decrypted secret path (`/run/secrets`, `/run/secrets.d`,
-    `~/.config/sops-nix/secrets`, `/var/lib/sops-nix`) directly via the `read`
-    tool or a direct shell display (`cat ...`, `sops -d ...`, `age -d ...`) is
-    an **ERROR**: the tool call is blocked and audited.
-  - Piped or stdout-redirected reads (`sops -d secrets/x.yaml | jq`,
-    `cat /run/secrets/x > /tmp/out`) are **WARNING**: allowed, audited, and
-    alerted on P0.
-  - Copy/read commands that do not print plaintext (`cp`, etc.) are warnings.
-  - Encrypted `secrets/*.yaml` inspection without decrypting is not flagged.
-- P0 detection: `agent-queue.py` exports `AGENT_QUEUE_TASK_ID`,
-  `AGENT_QUEUE_TASK_PRIORITY`, and `AGENT_QUEUE_TASK_REPO` to `pi`; the
-  extension falls back to parsing the task prompt from the session branch.
-  Non-P0 sessions still audit/block but skip email.
-- Email alert: extension invokes `secret-alert-mail` for each P0 detection.
-  Helper source: `nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py`.
+The Pi `secret-guard` extension was removed; Pi no longer filters or blocks
+secret reads. `secret-alert-mail` remains available for other watchers.
 
 ### Mail/SOPS contract
 
@@ -106,15 +86,11 @@ jq . /persist/agent-queue/p0-cleanup-verifier.jsonl
   `SECRET_ALERT_SMTP_HOST`, `SECRET_ALERT_SMTP_PORT`,
   `SECRET_ALERT_SMTP_SECURITY` (`ssl`/`starttls`/`plain`), `SECRET_ALERT_TO`.
 
-Self-tests:
+Self-test:
 
 ```sh
-node profiles/nixos/llm-clients/pi-extensions/secret-guard.ts --selftest
 python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest
 ```
 
-The extension self-test covers positive/negative cases (direct secret read and
-`sops -d` blocked as ERROR; piped/redirected reads allowed as WARNING; normal
-files clean), the P0 audit JSONL record, and the alert-helper invocation. The
-mail self-test starts a local mock SMTP server and verifies env parsing, message
-headers/body, and delivery.
+The mail self-test starts a local mock SMTP server and verifies env parsing,
+message headers/body, and delivery.

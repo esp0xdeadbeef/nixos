@@ -112,6 +112,11 @@ in
     };
     script = ''
       export PATH="/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:${lib.makeBinPath [ pkgs.python3 pkgs.git pkgs.coreutils ]}:/usr/bin:/bin"
+      # Remove only the legacy fail-closed auto-pause; operator `agentctl
+      # pause` writes arbitrary text and must still be respected.
+      if [ -f ${queueStateDir}/PAUSE ] && grep -q '^internal git endpoint ' ${queueStateDir}/PAUSE; then
+        rm -f ${queueStateDir}/PAUSE
+      fi
       exec ${pkgs.python3}/bin/python3 ${./agent-queue.py}
     '';
   };
