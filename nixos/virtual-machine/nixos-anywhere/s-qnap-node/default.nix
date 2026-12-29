@@ -113,7 +113,12 @@ in
   services.k3s.package = k3sPackage;
   # The private cgroup-v1 layout is cgroupfs-managed; container systemd stays
   # on the host's cgroup2 namespace.
-  services.k3s.extraKubeletConfig.cgroupDriver = "cgroupfs";
+  services.k3s.extraKubeletConfig = {
+    cgroupDriver = "cgroupfs";
+    # QTS binds the container to a 3-CPU cpuset (0,2-3); skip the per-QoS
+    # kubepods parent cgroup whose full 0-3 cpuset write is rejected there.
+    cgroupsPerQOS = false;
+  };
   nixpkgs.config.permittedInsecurePackages = [
     "k3s-1.34.13+k3s1"
     "k3s-1.34.13+k3s1-qnap-cgroup-v1"
