@@ -28,6 +28,7 @@ in
     profiles.nixos.nix.remote-builder-server
     profiles.nixos.backup.nas-mirror
     profiles.nixos.backup.offsite-push
+    profiles.nixos.containers.k3s-supply-layer
 
     ./libvirt.nix
     ../../pentest-lab/ludus-lab.nix
@@ -70,6 +71,10 @@ in
     owner = "root";
     group = "root";
     mode = "0400";
+  };
+
+  local.k3sSupplyLayer = {
+    enable = true;
   };
 
   local.k3sGuestImageBuilder = {

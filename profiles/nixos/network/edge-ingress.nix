@@ -30,10 +30,25 @@ let
   cfg = config.local.ingress;
   securityService = "${config.networking.hostName}-security-txt-config";
   contextService = "${config.networking.hostName}-context-edge-config";
+  httpPort = if cfg.shadow then 18080 else 80;
+  httpsPort = if cfg.shadow then 18443 else 443;
+  tlsFallbackPort = if cfg.shadow then 18444 else 4443;
 in
 {
   options.local.ingress = {
     enable = lib.mkEnableOption "the public ingress (nginx -> nebula upstreams)";
+
+    shadow = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Render the portable edge role on shadow ports (18080/18443/18444) so the
+        standby host (s-gamma) can be exercised in parallel with the live edge
+        (s-delta) without taking over public ports 80/443 or mail ports. The
+        active/passive switch is an operator deployment changing this flag and
+        the legacy live listeners, never a k3s rejoin.
+      '';
+    };
 
     upstreams = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -121,14 +136,15 @@ in
         # other name goes to the local nginx TLS vhost on 4443, which keeps
         # terminating the existing public certificate.
         server {
-          listen 443;
-          listen [::]:443;
+          listen ${toString httpsPort};
+          listen [::]:${toString httpsPort};
           ssl_preread on;
           proxy_pass $context_edge_tls_backend;
           proxy_connect_timeout 3s;
           proxy_timeout 300s;
         }
 
+        ${lib.optionalString (!cfg.shadow) ''
         # IPv6 public mail ports -> local k3s ServiceLB hostPort.
         server { listen [::]:25  ipv6only=on; proxy_pass 127.0.0.1:25;  proxy_connect_timeout 10s; }
         server { listen [::]:587 ipv6only=on; proxy_pass 127.0.0.1:587; proxy_connect_timeout 10s; }
@@ -152,6 +168,7 @@ in
           proxy_pass 127.0.0.1:143;
           proxy_connect_timeout 10s;
         }
+        ''}
       '';
 
       appendHttpConfig = ''
@@ -209,12 +226,16 @@ in
         serverName = "_";
         # When TLS is on, stream SNI pre-reading owns public 443 and forwards
         # non-context names here on 4443; 80 remains the plain HTTP listener.
-        listen = lib.mkIf cfg.tls.enable [
-          { addr = "0.0.0.0"; port = 4443; ssl = true; }
-          { addr = "[::]"; port = 4443; ssl = true; }
-          { addr = "0.0.0.0"; port = 80; }
-          { addr = "[::]"; port = 80; }
-        ];
+        listen =
+          if cfg.tls.enable then [
+            { addr = "0.0.0.0"; port = tlsFallbackPort; ssl = true; }
+            { addr = "[::]"; port = tlsFallbackPort; ssl = true; }
+            { addr = "0.0.0.0"; port = httpPort; }
+            { addr = "[::]"; port = httpPort; }
+          ] else if cfg.shadow then [
+            { addr = "0.0.0.0"; port = httpPort; }
+            { addr = "[::]"; port = httpPort; }
+          ] else [ ];
 
         # internet.nl scores a plain-HTTP 200 as "HTTPS redirect: failed"; the
         # vhost answers on both ports, so upgrade here. forceSSL/onlySSL cannot be

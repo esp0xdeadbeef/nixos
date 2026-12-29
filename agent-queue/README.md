@@ -273,6 +273,20 @@ user-mode networking and carries no prod secrets; it is separate from `s-agents`
 `docs/nonprod-testing-lane.md`, including the defined
 `nixos-shell-vm-manager` priority/lazy-build follow-up.
 
+## Context-scoped parallel lanes
+
+`agent-queue/context-lanes.py` provides the queue accelerator lock layer:
+per-context lane locks let different contexts execute in parallel while
+`global-consume`/`global-push` gates keep shared queue consumption and branch
+pushes serialized; a bounded scheduler enforces concurrency limits. Prove the
+contract hermetically with:
+
+```sh
+python3 agent-queue/context-lanes.py --selftest
+```
+
+The installed helper on the box is `agent-queue-context-lanes`.
+
 ## Control
 
 ```sh

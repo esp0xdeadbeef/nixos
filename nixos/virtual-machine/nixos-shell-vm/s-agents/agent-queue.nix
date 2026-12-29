@@ -56,9 +56,12 @@ let
       esac
     '';
   };
+  contextLanes = pkgs.writeShellScriptBin "agent-queue-context-lanes" ''
+    exec ${pkgs.python3}/bin/python3 ${./../../../../agent-queue/context-lanes.py} "$@"
+  '';
 in
 {
-  environment.systemPackages = [ agentctl ];
+  environment.systemPackages = [ agentctl contextLanes ];
 
   systemd.tmpfiles.rules = [
     "d ${queueStateDir} 0755 deadbeef users -"

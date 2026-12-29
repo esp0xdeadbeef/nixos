@@ -58,10 +58,18 @@ in
   };
 
 
+
+  local.k3sContexts = {
+    enable = true;
+    environment = "preprod";
+    site = "neon";
+  };
+
   imports = [
     profiles.nixos.ssh.authorized-keys-cleanup
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
+    profiles.nixos.containers.k3s-contexts
     # Both servers run the same runtime sync, so either surviving VM can render
     # manifests and has the admin-app image in its local containerd store.
     ../s-k3s-tau/autopersist.nix

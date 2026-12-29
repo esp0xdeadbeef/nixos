@@ -75,9 +75,25 @@ in
     encryptionConfigSecretKey = "k3s/encryption_config";
   };
 
+
+  local.k3sSupply = {
+    enable = true;
+    environment = "prod";
+    prodOffline = true;
+    supplyLayer = "s-sigma";
+  };
+
+  local.k3sContexts = {
+    enable = true;
+    environment = "prod";
+    site = "neon";
+  };
+
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
+    profiles.nixos.containers.k3s-contexts
+    profiles.nixos.containers.k3s-supply
     profiles.nixos.network.nebula-cluster
     ../s-k3s-tau/ingress.nix
     ../s-k3s-tau/mail.nix

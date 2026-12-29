@@ -1119,6 +1119,20 @@ in
     };
   };
 
+  contextProfiles = {
+    schema = "gamp-workload-context-profile-v1";
+    contexts = {
+      private = { namespace = "ctx-private"; vlan = 75; overlay = "garnet"; domainSecretKey = "private_domain"; storageGi = 20; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      business = { namespace = "ctx-business"; vlan = 76; overlay = "garnet"; domainSecretKey = "business_domain"; storageGi = 10; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      shared-profiles = { namespace = "ctx-shared-profiles"; vlan = 77; overlay = "garnet"; domainSecretKey = "shared_profiles_domain"; storageGi = 5; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      operator = { namespace = "ctx-operator"; vlan = 78; overlay = "garnet"; domainSecretKey = "operator_domain"; storageGi = 10; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      client = { namespace = "ctx-client"; namespaceTemplate = "ctx-client-{id}"; vlan = 79; overlay = "garnet"; domainSecretKey = "client_domain"; storageGi = 10; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+    };
+    clientContexts = [ ];
+    ingress = { namespace = "ctx-ingress"; serviceAccount = "ctx-ingress-gateway"; };
+    egress = { namespace = "ctx-egress"; service = "egress-proxy"; port = 3128; allowlistSecret = "context-egress-allowlist"; };
+    backup = { namespace = "ctx-backup"; target = "nas-encrypted"; offsite = "offsite-encrypted"; noLiveCrossSiteCifs = true; };
+  };
   deployment = {
     hosts = {
       ${prodHost} = {

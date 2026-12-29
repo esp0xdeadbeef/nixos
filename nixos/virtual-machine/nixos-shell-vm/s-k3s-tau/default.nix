@@ -29,12 +29,20 @@
   # The persistent root SSH key is the standard sops age identity.
   sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
 
+
+  local.k3sContexts = {
+    enable = true;
+    environment = "preprod";
+    site = "neon";
+  };
+
   imports = [
     profiles.nixos.ssh.authorized-keys-cleanup
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.network.nebula-cluster
     profiles.nixos.containers.k3s
+    profiles.nixos.containers.k3s-contexts
     ./web.nix
     ./autopersist.nix
     ./acme-dns.nix

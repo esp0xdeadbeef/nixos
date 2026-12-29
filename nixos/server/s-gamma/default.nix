@@ -30,6 +30,7 @@ in
     # reach all three cluster ingress endpoints.
     profiles.nixos.network.nebula-cluster
     profiles.nixos.network.edge-ingress
+    profiles.nixos.network.edge-deploy-target
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.nix.remote-builder-client
     inputs.sops-nix.nixosModules.sops
@@ -93,6 +94,13 @@ in
   };
 
   local.ingress.runtimeSopsFile = relativeRepo.sourcePath "secrets/s-gamma-edge.yaml";
+
+  # Standby portable edge role rendered on shadow ports (18080/18443/18444);
+  # legacy 80/443 mail/DNS/web stay untouched until the operator-approved
+  # active/passive cutover flips shadow off on one edge and stops the other.
+  local.ingress.enable = true;
+  local.ingress.shadow = true;
+  local.edgeDeployTarget.enable = true;
 
   sops.secrets = lib.genAttrs [
     "nebula-ca-crt"

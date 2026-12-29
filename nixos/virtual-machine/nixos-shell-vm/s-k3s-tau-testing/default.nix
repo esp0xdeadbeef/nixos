@@ -73,9 +73,17 @@ in
     encryptionConfigSecretKey = "k3s/encryption_config";
   };
 
+
+  local.k3sContexts = {
+    enable = true;
+    environment = "testing";
+    site = "neon";
+  };
+
   imports = [
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
+    profiles.nixos.containers.k3s-contexts
     profiles.nixos.network.nebula-cluster
   ];
 
