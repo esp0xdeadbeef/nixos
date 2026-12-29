@@ -36,6 +36,14 @@ in
     mode = "0400";
   };
 
+  sops.secrets."s-k3s-sigma-testing-age-identity" = {
+    sopsFile = relativeRepo.sourcePath "secrets/s-sigma-k3s-guests.yaml";
+    key = "s-k3s-sigma-testing-age-identity";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
   systemd.services.install-s-k3s-sigma-age-identity = {
     description = "Seed the k3s agent guest's SOPS identity";
     wantedBy = [ "s-k3s-sigma-vm.service" ];

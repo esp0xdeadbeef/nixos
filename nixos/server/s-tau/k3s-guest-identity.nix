@@ -36,6 +36,14 @@ in
     mode = "0400";
   };
 
+  sops.secrets."s-k3s-tau-testing-age-identity" = {
+    sopsFile = relativeRepo.sourcePath "secrets/s-tau-k3s-guests.yaml";
+    key = "s-k3s-tau-testing-age-identity";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
   systemd.services.install-s-k3s-tau-age-identity = {
     description = "Seed the k3s control-plane guest's SOPS identity";
     wantedBy = [ "s-k3s-tau-vm.service" ];
