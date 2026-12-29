@@ -73,8 +73,11 @@ rejected fail-closed before `pi` launches.
 ## Mandatory P0 context
 
 Every goal run snapshots these files from the fresh job checkout before
-launching `pi`, and fails closed (no `pi` launch, clear task failure) if any of
-them is missing, unreadable or empty:
+launching `pi`. If a non-main task branch predates a doc that exists on `main`
+(so the doc is missing only on that branch), the worker snapshots it from
+`main` instead of failing the task. It still fails closed (no `pi` launch,
+clear task failure) if any doc is missing on both the checkout and `main`,
+unreadable, or empty:
 
 - `docs/p0xx-breakglass.md`
 - `docs/agent-watchers.md`
@@ -130,7 +133,10 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
 - `id` is unique and immutable; the task is removed from its queue as soon as
   it is consumed, and results/artifacts are recorded under
   `/persist/agent-queue/jobs/` and the local ledger at
-  `/persist/agent-queue/state.json`.
+  `/persist/agent-queue/state.json`. Failed entries are retried while their
+  current priority/push policy is valid, so stale failure state from old
+  malformed priorities does not skip a fixed queued item; tasks whose current
+  policy is still invalid are skipped until the operator re-routes them.
 - Optional `timeout_seconds` overrides the worker timeout for one task.
 - `repo` is a repository name under the configured owner.
 - `priority` is canonical `PXXX` in `P000`-`P999`; see the table above.

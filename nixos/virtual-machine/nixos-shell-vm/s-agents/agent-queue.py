@@ -630,6 +630,23 @@ def validate_task_push_policy(task: dict) -> tuple[str, str]:
     return priority, validate_branch_for_priority(number, priority, branch)
 
 
+def task_retry_allowed(task: dict, entry: dict | None) -> bool:
+    """Retry failed tasks unless their CURRENT policy is still rejected.
+
+    Stale failed state from an old malformed-priority revision must not keep a
+    now-valid queued item skipped forever.
+    """
+    if entry is None:
+        return True
+    if entry.get("status") != "failed":
+        return False
+    try:
+        validate_task_push_policy(task)
+    except PushPolicyError:
+        return False
+    return True
+
+
 def task_metadata(task: dict) -> dict:
     """Return sanitized optional cross-band metadata; task/acceptance text is never included."""
     out: dict = {}
@@ -1019,7 +1036,9 @@ def write_goal_file(job_dir: Path, task: dict) -> tuple[Path, str, str]:
     return goal_path, content, digest
 
 
-def build_p0_context(repo_dir: Path) -> tuple[str, list[dict[str, object]]]:
+def build_p0_context(
+    repo_dir: Path, fallbacks: dict[str, str] | None = None
+) -> tuple[str, list[dict[str, object]]]:
     """Render the mandatory P0 docs from the fresh checkout into one snapshot."""
     parts = [
         "# Mandatory P0 operating docs (snapshot from this run's fresh checkout)\n\n"
@@ -1031,15 +1050,21 @@ def build_p0_context(repo_dir: Path) -> tuple[str, list[dict[str, object]]]:
     missing: list[str] = []
     for rel in P0_MANDATORY_DOCS:
         path = repo_dir / rel
-        if not path.is_file():
+        text: str | None = None
+        if path.is_file():
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise MandatoryDocsError(
+                    f"mandatory P0 doc unreadable: {rel} ({exc.__class__.__name__})"
+                ) from None
+        if (text is None or not text.strip()) and fallbacks:
+            fallback = fallbacks.get(rel)
+            if isinstance(fallback, str) and fallback.strip():
+                text = fallback
+        if text is None:
             missing.append(rel)
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise MandatoryDocsError(
-                f"mandatory P0 doc unreadable: {rel} ({exc.__class__.__name__})"
-            ) from None
         if not text.strip():
             missing.append(f"{rel} (empty)")
             continue
@@ -1059,11 +1084,57 @@ def build_p0_context(repo_dir: Path) -> tuple[str, list[dict[str, object]]]:
     return "".join(parts), manifest
 
 
+def load_main_doc_fallbacks(
+    repo_dir: Path,
+    branch: str,
+    cfg: GitConfig,
+    askpass: Path,
+) -> dict[str, str]:
+    """Task branches may predate an operating doc; read it from main if there."""
+    if is_protected_main_branch(branch):
+        return {}
+    missing: list[str] = []
+    for rel in P0_MANDATORY_DOCS:
+        path = repo_dir / rel
+        if not path.is_file() or not path.read_text(encoding="utf-8", errors="ignore").strip():
+            missing.append(rel)
+    if not missing:
+        return {}
+    fetched = False
+    for psk_file in psk_attempts(cfg):
+        proc = run_git(
+            ["fetch", "--depth", "1", "origin", BRANCH],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=psk_file,
+        )
+        if proc.returncode == 0:
+            fetched = True
+            break
+    if not fetched:
+        return {}
+    fallbacks: dict[str, str] = {}
+    for rel in missing:
+        proc = run_git(
+            ["show", f"FETCH_HEAD:{rel}"],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            fallbacks[rel] = proc.stdout
+    return fallbacks
+
+
 def write_p0_context(
-    job_dir: Path, repo_dir: Path
+    job_dir: Path,
+    repo_dir: Path,
+    fallbacks: dict[str, str] | None = None,
 ) -> tuple[Path, str, list[dict[str, object]]]:
     """Write the per-run mandatory docs context snapshot into the job directory."""
-    content, manifest = build_p0_context(repo_dir)
+    content, manifest = build_p0_context(repo_dir, fallbacks=fallbacks)
     job_dir.mkdir(parents=True, exist_ok=True)
     context_path = job_dir / "p0-context.md"
     tmp = job_dir / ".p0-context.md.tmp"
@@ -2759,8 +2830,19 @@ def run_task(
             log.flush()
 
             goal_path, goal_text, _goal_sha = write_goal_file(job_dir, task)
+            doc_fallbacks = load_main_doc_fallbacks(
+                repo_dir, branch, cfg, askpass
+            )
+            if doc_fallbacks:
+                log.write(
+                    f"[{now()}] mandatory doc(s) from {BRANCH} because task "
+                    f"branch {branch} predates them: "
+                    + ",".join(sorted(doc_fallbacks))
+                    + "\n"
+                )
+                log.flush()
             context_path, context_text, context_docs = write_p0_context(
-                job_dir, repo_dir
+                job_dir, repo_dir, fallbacks=doc_fallbacks
             )
             spec_hash = hashlib.sha256(
                 (goal_text + context_text).encode("utf-8")
@@ -3698,6 +3780,18 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "p0-b", "p0-d", "p1-a", "p1-e", "p2-c", "p2-f"
         ], f"band ordering/FIFO wrong: {ordered}"
 
+        assert task_retry_allowed({"priority": "P001"}, None) is True
+        assert task_retry_allowed(
+            {"priority": "P001"},
+            {"status": "failed", "error": "push policy rejected: non-P0 priority P1"},
+        ) is True
+        assert task_retry_allowed(
+            {"priority": "P100", "branch": "main"},
+            {"status": "failed", "error": "push policy rejected: stale"},
+        ) is False
+        assert task_retry_allowed({"priority": "P001"}, {"status": "done"}) is False
+        assert task_retry_allowed({"priority": "P001"}, {"status": "running"}) is False
+
         parsed_segments = parse_segments(
             '{"segments":[{"id":"b","instruction":"second",'
             '"acceptance":"check b","depends_on":["a"]},'
@@ -3974,7 +4068,9 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
 
         # P200-P999 with no branch routes to the testing branch's testing queue;
         # main is untouched and the queue entry is consumed on testing.
-        def add_testing_queue_branch(task_id: str, task_patch: dict):
+        def add_testing_queue_branch(
+            task_id: str, task_patch: dict, *, omit_docs: bool = False
+        ):
             def setup_testing(bare_path: Path) -> None:
                 seed_testing = work / f"seed-testing-{task_id}"
                 if seed_testing.exists():
@@ -3990,6 +4086,11 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                     env=bare_env,
                     check=True,
                 )
+                if omit_docs:
+                    for rel in P0_MANDATORY_DOCS:
+                        doc = seed_testing / rel
+                        if doc.exists():
+                            doc.unlink()
                 qpath_testing = seed_testing / TESTING_QUEUE_PATH
                 qpath_testing.parent.mkdir(parents=True, exist_ok=True)
                 queued = dict(goal_task_base)
@@ -4020,7 +4121,9 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "p2-testing-branch",
             "success",
             task_patch={"priority": "P200"},
-            setup=add_testing_queue_branch("goal-p2-testing-branch", {"priority": "P200"}),
+            setup=add_testing_queue_branch(
+                "goal-p2-testing-branch", {"priority": "P200"}, omit_docs=True
+            ),
         )
         entry_p2r = state_p2r["tasks"][task_p2r["id"]]
         assert entry_p2r["status"] == "done", f"P2 testing branch failed: {entry_p2r}"
@@ -4058,6 +4161,13 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert TESTING_BRANCH in goal_text_p2r
         assert TESTING_VM_NAME in goal_text_p2r
         assert "must not push directly to `main`" in goal_text_p2r
+        context_text_p2r = (job_p2r / "p0-context.md").read_text(encoding="utf-8")
+        for rel, text in selftest_docs.items():
+            assert text in context_text_p2r, (
+                f"testing branch missing {rel} did not fall back to main doc"
+            )
+        log_text_p2r = (job_p2r / "worker.log").read_text(encoding="utf-8")
+        assert "mandatory doc(s) from main" in log_text_p2r
         p2_route_events = [
             r for r in (
                 [json.loads(line) for line in Path(os.environ["AGENT_QUEUE_EVENT_LOG"]).read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -4745,11 +4855,8 @@ def main(argv: list[str] | None = None) -> int:
                 if tid in active_tasks:
                     continue
                 entry = state_snapshot.get(tid)
-                if entry is not None:
-                    status = entry.get("status")
-                    error = str(entry.get("error") or "")
-                    if status != "failed" or error.startswith("push policy rejected:"):
-                        continue
+                if not task_retry_allowed(task, entry):
+                    continue
                 launch_task(task)
                 active_tasks.add(tid)
             time.sleep(1 if futures else POLL_SECONDS)
