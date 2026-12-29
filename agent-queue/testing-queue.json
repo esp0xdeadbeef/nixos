@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-s-nodus-reactivation",
-      "repo": "nixos",
-      "priority": "P203",
-      "branch": "testing",
-      "task": "Close the s-nodus generation drift by validating the mtk-eth-tso-off unit and current network generation on the board after an approved aarch64 build/deploy window; do not run an unapproved switch on the live board and do not touch protected prod-network surfaces.",
-      "acceptance": "Show the pre-change generation/unit/ethtool evidence, build or evaluate the aarch64 system/generation, verify mtk-eth-tso-off is active and tx-tcp-segmentation is off after an approved deploy, and record rollback entry; if deploy permission is missing, record the blocker with the probe output.",
-      "acceptance_checks": [
-        "systemctl status mtk-eth-tso-off --no-pager",
-        "ethtool -k eth1 | grep tx-tcp-segmentation",
-        "nix eval/build evidence for the aarch64 generation",
-        "rollback generation recorded"
-      ]
-    },
-    {
       "id": "p2-router-host-naming",
       "repo": "nixos",
       "priority": "P204",
