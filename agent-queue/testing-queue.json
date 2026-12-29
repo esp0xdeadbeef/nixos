@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-renderer-fleet-upstream-contract",
-      "repo": "nixos",
-      "priority": "P205",
-      "branch": "testing",
-      "task": "Track the upstream renderer contract blocker (canonical realization content and equal-cost-multipath member set) and the staged proof that removes the blocked status once the producer emits them; avoid inventing network semantics in renderers and do not touch legacy spec documents or protected prod paths.",
-      "acceptance": "Document a failing-before/passing-after producer fixture once upstream publishes the fields or record the exact current upstream blocker with the command/probe that fails; keep renderer ownership boundaries and cite the applicable FS IDs without reintroducing retired trace-chain docs.",
-      "acceptance_checks": [
-        "existing renderer test suite fails before the upstream fix",
-        "same test passes with the pinned producer output after the fix",
-        "no network semantics moved to a downstream layer",
-        "no protected prod-network or legacy spec edits"
-      ]
-    },
-    {
       "id": "p2-password-manager-browser-sync-research",
       "repo": "nixos",
       "priority": "P206",
