@@ -1635,6 +1635,37 @@ green.
   k3s token and encryption config, own SOPS files and age recipients, own
   ingress routes/certs and its own backup/restore schedule. No datastore, etcd,
   credentials or trust zone is shared between environments.
+
+- **Three Nebula overlays are a P0, not just a parameterization note.** The
+  repo currently has two hardcoded cluster overlays (`nebula-cluster` 100.66.x
+  for the old shared cluster and `nebula-prod-cluster` 100.67.x for prod).
+  Create/parameterize three isolated overlays (`prod`, `preprod`, `testing`),
+  each with its own CA, host certificates, lighthouse endpoints/listen ports,
+  subnet and SOPS file/age recipients, and make each cluster's k3s Flannel,
+  etcd members and API use only its own overlay. Keep `nebula.mesh` (100.64.x)
+  for fleet management/build/Git-mirror traffic. The edge ingress (`s-delta`
+  and the same role on `s-gamma`) must reach all three overlays, and no
+  environment's overlay may reach another environment's etcd/k3s API except
+  through an explicit audited path.
+
+- **Environment domain ownership and ingress routing (verified from SOPS on
+  2026-12-29, values not copied here):**
+  - `prod` owns the production domain set (`secrets/k3s-cluster-prod.yaml`, key `domains`);
+  - `preprod` owns the preprod/staging domain set (`secrets/k3s-cluster-staging.yaml`,
+    key `domains`; rename/alias staging to preprod explicitly);
+  - `testing` owns the testing domain set (`secrets/k3s-cluster-testing.yaml`, key `domains`);
+  - the old shared `secrets/k3s-cluster.yaml` `domains/web` still lists all
+    three domains and must be retired/emptied so no domain is served by two
+    clusters during migration;
+  - `secrets/s-delta-runtime.yaml` `context_edge_routes` currently sends the
+    prod domain to the prod ingress but the preprod/testing domains to the
+    local old shared-cluster ingress (`127.0.0.1:8080`); after the split each
+    domain must
+    route to its own environment's ingress over that environment's Nebula
+    overlay (and the same route set must work when the edge role runs on
+    `s-gamma`). The SOPS route/TLS/ACME/security-txt entries must be updated
+    together with the cluster migration, not left pointing at the old cluster
+    or a hardcoded control-plane IP.
 - **Edge ingress:** `s-delta` is the primary public ingress host, but the same
   NixOS ingress role must be deployable on `s-gamma` (interchangeable /
   active-passive). Decouple the edge ingress from k3s agent membership:
@@ -1689,8 +1720,10 @@ green.
    (cluster members/ports/secrets/lighthouse), prod snapshots, NAS backup and
    restore test.
 2. Parameterize the k3s/Nebula/SOPS/guest inventory per environment; create
-   `preprod` and `testing` clusters and retire the old shared cluster only
-   after migration and restore evidence.
+   the three isolated Nebula overlays and `preprod`/`testing` clusters, wire
+   the domain→cluster ingress routes (prod domain→prod, preprod domain→preprod,
+   testing domain→testing; values only in SOPS), and retire the old shared cluster only after migration
+   and restore evidence.
 3. Decouple edge ingress from k3s, make `s-gamma` deployable as the same edge
    role as `s-delta`, and test switch/rollback and public TLS/DNS continuity.
 4. Longhorn + NAS backup target + VLAN/Multus profiles; move `s-infra`/UniFi
