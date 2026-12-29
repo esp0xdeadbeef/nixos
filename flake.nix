@@ -298,10 +298,10 @@
       inputs.network-realization-schema.follows = "network-realization-schema-legacy-prod";
       inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-legacy-prod";
       inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-legacy-prod";
-      inputs.network-renderer-nebula.follows = "network-renderer-nebula-prod";
+      inputs.network-renderer-nebula.follows = "network-renderer-nebula-legacy-prod";
       inputs.network-renderer-nixos.follows = "network-renderer-nixos-legacy-prod";
       inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-legacy-prod";
-      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-prod";
+      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-legacy-prod";
       inputs.nixos-network-compiler.follows = "nixos-network-compiler-legacy-prod";
     };
 
@@ -352,6 +352,28 @@
       inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
       inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
+    };
+
+    # The Nebula and WireGuard renderers were left pointing at the -prod pins,
+    # so advancing the -prod stack (2026-12-29) dragged a renderer that requires
+    # `canonicalSites` into the frozen legacy realization model, which does not
+    # publish it: s-router-legacy-prod (and so s-sigma/s-tau) stopped
+    # evaluating with `WireGuard renderer requires the bundle's canonicalSites`.
+    # They are frozen with the rest of the legacy stack at the revs it resolved
+    # to before that bump.
+    network-renderer-nebula-legacy-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-nebula/4013bc1573773377e07e69961d3078c3d9dd7e98";
+      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
+      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
+      inputs.network-labs.follows = "network-labs-legacy-prod";
+    };
+
+    network-renderer-wireguard-legacy-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-wireguard/6b583f554598d7d1567fc7776e13184eccb51ea2";
+      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
+      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
     };
 
     network-renderer-containerlab-linux-backend-legacy-prod = {

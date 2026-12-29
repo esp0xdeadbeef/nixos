@@ -189,7 +189,7 @@
           "network-renderer-containerlab-linux-backend-legacy-prod"
         ],
         "network-renderer-nebula": [
-          "network-renderer-nebula-prod"
+          "network-renderer-nebula-legacy-prod"
         ],
         "network-renderer-nixos": [
           "network-renderer-nixos-legacy-prod"
@@ -198,7 +198,7 @@
           "network-renderer-openconfig-legacy-prod"
         ],
         "network-renderer-wireguard": [
-          "network-renderer-wireguard-prod"
+          "network-renderer-wireguard-legacy-prod"
         ],
         "nixos-network-compiler": [
           "nixos-network-compiler-legacy-prod"
@@ -558,6 +558,36 @@
         "type": "github"
       }
     },
+    "network-renderer-nebula-legacy-prod": {
+      "inputs": {
+        "network-control-plane-model": [
+          "network-control-plane-model-legacy-prod"
+        ],
+        "network-labs": [
+          "network-labs-legacy-prod"
+        ],
+        "network-realization-model": [
+          "network-realization-model-legacy-prod"
+        ],
+        "nixpkgs": [
+          "nixpkgs-prod"
+        ]
+      },
+      "locked": {
+        "lastModified": 1791853175,
+        "narHash": "sha256-yAxdV1VQY0opOBQkmxYDzoeO073QVTW4NXH0fJ1vgyU=",
+        "owner": "esp0xdeadbeef",
+        "repo": "network-renderer-nebula",
+        "rev": "4013bc1573773377e07e69961d3078c3d9dd7e98",
+        "type": "github"
+      },
+      "original": {
+        "owner": "esp0xdeadbeef",
+        "repo": "network-renderer-nebula",
+        "rev": "4013bc1573773377e07e69961d3078c3d9dd7e98",
+        "type": "github"
+      }
+    },
     "network-renderer-nebula-prod": {
       "inputs": {
         "network-control-plane-model": [
@@ -738,6 +768,33 @@
         "type": "github"
       }
     },
+    "network-renderer-wireguard-legacy-prod": {
+      "inputs": {
+        "network-control-plane-model": [
+          "network-control-plane-model-legacy-prod"
+        ],
+        "network-realization-model": [
+          "network-realization-model-legacy-prod"
+        ],
+        "nixpkgs": [
+          "nixpkgs-prod"
+        ]
+      },
+      "locked": {
+        "lastModified": 1788273198,
+        "narHash": "sha256-3B0KKvVLeeou3gp1oH2P+IZ+sgz19zyKCAD4jssbiho=",
+        "owner": "esp0xdeadbeef",
+        "repo": "network-renderer-wireguard",
+        "rev": "6b583f554598d7d1567fc7776e13184eccb51ea2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "esp0xdeadbeef",
+        "repo": "network-renderer-wireguard",
+        "rev": "6b583f554598d7d1567fc7776e13184eccb51ea2",
+        "type": "github"
+      }
+    },
     "network-renderer-wireguard-prod": {
       "inputs": {
         "network-control-plane-model": [
@@ -884,8 +941,8 @@
     }
   },
   "__flake.nix__": {
-    "bytes": 41551,
-    "sha256": "f18fd1393d511cfdc710f637d1df5e9d59ddea5c97443b92f4f5d09859d2a692"
+    "bytes": 42901,
+    "sha256": "40a7f42f8544f5672fd1408fdad84cb4199964db742df9f3d57fd04e2df359f1"
   },
   "__leaks__": [],
   "__root_inputs__": {
@@ -906,11 +963,13 @@
     "network-renderer-access-endpoint-nixos-prod": "network-renderer-access-endpoint-nixos-prod",
     "network-renderer-containerlab-linux-backend-legacy-prod": "network-renderer-containerlab-linux-backend-legacy-prod",
     "network-renderer-containerlab-linux-backend-prod": "network-renderer-containerlab-linux-backend-prod",
+    "network-renderer-nebula-legacy-prod": "network-renderer-nebula-legacy-prod",
     "network-renderer-nebula-prod": "network-renderer-nebula-prod",
     "network-renderer-nixos-legacy-prod": "network-renderer-nixos-legacy-prod",
     "network-renderer-nixos-prod": "network-renderer-nixos-prod",
     "network-renderer-openconfig-legacy-prod": "network-renderer-openconfig-legacy-prod",
     "network-renderer-openconfig-prod": "network-renderer-openconfig-prod",
+    "network-renderer-wireguard-legacy-prod": "network-renderer-wireguard-legacy-prod",
     "network-renderer-wireguard-prod": "network-renderer-wireguard-prod",
     "nixos-network-compiler-legacy-prod": "nixos-network-compiler-legacy-prod",
     "nixos-network-compiler-prod": "nixos-network-compiler-prod",
