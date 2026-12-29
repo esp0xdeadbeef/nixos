@@ -231,9 +231,8 @@ case "$mode" in
         # flake.nix/flake.lock only trip the gate for prod-pin changes.
         if [ "$path" = "flake.nix" ] || [ "$path" = "flake.lock" ]; then
           flake_only_prod_change HEAD "$staged_tree" || continue
-        else
-          is_approved_file "$path" && continue
         fi
+        is_approved_file "$path" && continue
         offending+=("$path")
       fi
     done
