@@ -1,13 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-infra-mail-issue-lane",
-      "repo": "nixos",
-      "priority": "P0",
-      "task": "Implement the operator mail lane for issues and infra health: (1) Provision a dedicated mailbox on the internal hosted mail domain for this environment's issues (inbound mail must be analyzed: parse/classify incoming issue mails into queue/P-issues with safe deduplication and no secret leakage) and send the operator an alert email when any P-issue has remained queued/unaccepted for more than 24 hours without progress, avoiding alert spam. (2) When a critical infra service/check fails (e.g. failed systemd units, P0 queue/worker stalled or paused, endpoint/auth failures, other watcher-detected infra failures), send an email to the operator-requested infra alert address as well as the operator alert; make the checks/notifications declarative and reusable, not one-off scripts. (3) SOPS/domain check: the internal hosted mail domain is configured in secrets/mailbox-011.yaml (MAILBOX_DOMAIN/MAILBOX_MAIL_HOST/accounts/catchall/aliases) with account secrets mail-account-001..004.yaml; the requested infra alert localpart is not yet an account or alias. Provision the infra alert mailbox and the dedicated issue mailbox declaratively through the existing mail/SOPS contract (mailbox-011 accounts/aliases plus new or existing mail-account files, sops updatekeys/rekey rules as needed). Resolve all domains/addresses at runtime from decrypted SOPS mailbox/account env; never hardcode or print them in repo files, docs, commits, logs, tests, or audit records. Update docs, add hermetic tests for mail parsing/aging/infra-alert routing and run nix eval/flake checks; keep P0 push-first and do not touch protected prod-network surfaces.",
-      "acceptance": "Show the SOPS/mailbox diff and docs for the internal domain mailbox additions (redacted, no secret values); show tests for inbound issue-mail analysis, 24h aging alert, dedup/no spam, and infra failure alert routed to the requested infra address via runtime-resolved SOPS config; show the systemd timer/service configuration and run hermetically against a mock SMTP/IMAP server; show nix eval / nix flake check pass; record any operator-only secret edit step that cannot be automated without leaking values and push to main."
-    },
-    {
       "id": "p0-secret-rotation-notify-wifi-enroll",
       "repo": "nixos",
       "priority": "P0",
