@@ -78,25 +78,47 @@ host-platform aarch64 `nixos-rebuild-ng`/`python3`/`nix` under qemu-aarch64.
 The fixes are: no emulated Nix platform on x86_64 builders, preflight
 verification that rejects native aarch64 graphs and foreign-system
 derivations, `--no-reexec` in the deploy/upgrade path, and bounded
-`dev-updaters/start-all.yaml` loops instead of `while :`. Two package-set
-sources also injected native aarch64 derivations into cross graphs and are
-fixed: `pkgs.unstable` now imports nixpkgs-unstable with the surrounding
-`localSystem`/`crossSystem`, Home Manager on the l-portal hosts uses
-`useGlobalPkgs` (no separate native nixpkgs instantiation), and the
-cheat-sheets `navi` patch is applied inside the cross-capable unstable set
-instead of the input flake's per-system package. Verified on 2026-12-29 from
-s-agents: `scripts/verify-cross-build.sh .#l-portal-cross-x86_64` reports
-`derivations=17739 platform=x86_64-linux builtin-fetchurl=167` with no foreign
-system; `s-nodus-cross-x86_64` and `s-nodus-nixos-hardware-cross-x86_64`
-evaluate `host=aarch64-linux build=x86_64-linux`. (Full s-nodus-cross toplevel
-evaluation from s-agents would evaluate the protected prod-network/prod cobalt
-model, so the end-to-end graph check was run on l-portal-cross-x86_64, which
-also exercises Home Manager and `pkgs.unstable`.) The live s-sigma host is
-reachable again with the break-glass identity as of 2026-12-29:
-`fleet-prebuild.service` is still `activating` since 2026-12-27 05:25 CET with
-10 residual `qemu-aarch64` processes; it picks up these guards only after its
-next deploy, so that residual state is recorded here as the remaining live gap
-(no deploy was run from s-agents).
+`dev-updaters/start-all.yaml` loops instead of `while :`. Several package-set
+and module sources also injected native aarch64 derivations into cross graphs
+and are fixed: `pkgs.unstable` imports nixpkgs-unstable with the surrounding
+`localSystem`/`crossSystem` (and omits `crossSystem` when native so
+`pkgsi686Linux` is not inverted), Home Manager on the l-portal hosts uses
+`useGlobalPkgs` (no separate native nixpkgs instantiation), the cheat-sheets
+`navi` patch is applied inside the cross-capable unstable set, and
+`modules/nixos/container-cross-build.nix` makes nested `nixos-containers`
+reuse the host cross `pkgs` plus `hostPlatform`/`buildPlatform` (the stock
+inner evaluator passed only `hostPlatform`, instantiating all rendered
+containers as native aarch64 systems). The s-nodus kernel overlay also carries
+the yascreen/spandsp cross fixes because s-nodus does not import
+`profiles.nixos.nixpkgs.local-overlays`.
+
+Verified on 2026-12-29:
+- `scripts/verify-cross-build.sh .#l-portal-cross-x86_64`:
+  `derivations=17739 platform=x86_64-linux builtin-fetchurl=167`, zero foreign
+  systems.
+- `scripts/verify-cross-build.sh .#s-nodus-cross-x86_64` from x86_64 l-esp:
+  `derivations=8435 platform=x86_64-linux builtin-fetchurl=156`, zero foreign
+  systems; s-nodus-nixos-hardware-cross evaluates
+  `host=aarch64-linux build=x86_64-linux`.
+- From x86_64 l-esp, `scripts/deploy-cross.sh boot` and then `switch` for
+  `.#s-nodus-cross-x86_64` to `deadbeef@100.64.0.18` completed with
+  `--no-reexec`; `qemu-aarch64` on l-esp was 0 before, during and after the
+  build/deploy. The deployed s-nodus generation is
+  `vdyclcjaqryh6dxd8vsik9hpncmky1j5-nixos-system-s-nodus-sd-card-26.11.20261228.c0e0185`.
+  The cross build ran natively on the x86_64 builders (l-esp/s-sigma/s-tau)
+  with no qemu-aarch64 child processes; one copy relay was needed to import
+  s-sigma-signed paths to s-nodus, then the boot/switch succeeded.
+
+Live s-sigma state check (2026-12-29): the incident's two unbounded tmux
+`while :` deploy/reboot loops and the stuck `fleet-prebuild.service` (native
+aarch64 l-portal build, 10 residual `qemu-aarch64` processes) were stopped;
+`qemu-aarch64` count is now 0 and `fleet-prebuild.service` is failed/stopped
+rather than activating. s-sigma itself still runs the old generation
+`nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a`;
+switching it from s-agents was not done because it would restart the s-agents
+VM that runs this session and its full config eval is slow; it will pick up
+the new cross-selection/loop guards on the next operator rollout. No deploy was
+run from s-agents.
 
 ### Fleet-prebuild and l-portal
 
@@ -107,11 +129,10 @@ prebuild authority warmed the native aarch64 `l-portal` closure under
 qemu-aarch64. Now `l-portal` opts into `crossBuild` (with widevine gated out of
 cross closures exactly like `l-portal-unstable`), and `fleet-prebuild` selects
 `<host>-cross-x86_64` for **every** aarch64 host and refuses to realise a
-toplevel whose system differs from the builder system. Until s-sigma is
-redeployed with this configuration, its running timer still has the old
-behaviour (verified 2026-12-29: `fleet-prebuild.service` activating with 10
-residual `qemu-aarch64` processes); check and stop those build processes on
-s-sigma when deploying.
+toplevel whose system differs from the builder system. The live stuck
+`fleet-prebuild.service` and its 10 residual `qemu-aarch64` processes were
+stopped on 2026-12-29; until s-sigma is redeployed with this configuration its
+timer still has the old behaviour and must be checked when deploying.
 
 ## Patches we carry
 
@@ -121,6 +142,7 @@ s-sigma when deploying.
 | `pkgs.writers` import | overlay re-imports the patched `writers` | — | via `prev.callPackages` (the file takes `callPackages` and reads `buildPackages`/`lib`/`pkgs`/`stdenv` from scope). |
 | `gh` (+ fish completions) | `Makefile` via `postPatch` | `aarch64-unknown-linux-gnu-gcc: error: unrecognized command-line option '-m64'` | gh's Makefile clears `GOOS`/`GOARCH` with make-variable *assignments*, which do not touch the environment, so its build-time helper `script/build.go` was cross-compiled. The patch builds it with `GOARCH=amd64` and `CC=<buildPackages.stdenv.cc>`. Verified: `.gh-wrapped` is `ELF 64-bit LSB executable, ARM aarch64`. |
 | `yascreen` | `Makefile.main` via `postPatch` | `gcc-ar: command not found` during cross build | The Makefile hardcodes bare `gcc-ar`/`gcc-ranlib`; the cross stdenv provides only the target-prefixed names. `postPatch` substitutes `${prev.stdenv.cc.targetPrefix}gcc-ar` / `gcc-ranlib`. |
+| `spandsp3` | `src/Makefile.am` via `postPatch` | `../src/spandsp.h:48:10: fatal error: tiffio.h: No such file or directory` while compiling build-platform helpers | The helper rules call `$(CC_FOR_BUILD)` without include flags; `postPatch` adds the target libtiff/libjpeg/libxml2/audiofile/libsndfile dev include dirs to every `$(CC_FOR_BUILD) -o make_` rule. Applied in `overlays/modifications.nix` and the s-nodus kernel overlay. |
 | `perlPackages.*` | `pkgs/development/perl-modules/generic/default.nix` — `patches/nixpkgs-perl-build-platform-nativeperl.patch` | `Can't load module IO, dynamic loading not available in this perl` | `nativeBuildInputs ++ [ perl.mini ]` is wrong under cross: `perl.mini` resolves to the *same* drv as `perl` (the aarch64 one). The patch uses `perl.__spliced.buildHost` (the build-platform perl, which `fullperl` in the same file already used). Installed via `perl5.passthru.pkgs.overrideScope`, because `perl-packages.nix` closes over its own `buildPerlPackage` — overriding `perlPackages.buildPerlPackage` does not reach the modules (verified: drvPath unchanged). |
 | `pkgs.perl5` / `pkgs.perlPackages` | overlay | — | repointed at the patched scope above. |
 
