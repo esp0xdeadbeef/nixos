@@ -54,6 +54,7 @@ cfg=$(nix eval --no-write-lock-file --json \
       before = c.systemd.services.nebula-testing.before;
     };
     k3sPackageVersion = c.services.k3s.package.version;
+    kubeletCgroupDriver = c.services.k3s.extraKubeletConfig.cgroupDriver or null;
     sopsSecrets = if c ? sops then builtins.attrNames c.sops.secrets else [];
     sopsTemplates = if c ? sops then builtins.attrNames c.sops.templates else [];
     firewallTcp = c.networking.firewall.allowedTCPPorts;
@@ -165,6 +166,8 @@ if "/run/nebula-testing/config.json" not in nu["execStart"]:
     fail(f"Nebula runtime config path missing: {nu}")
 if not d["k3sPackageVersion"].startswith("1.34"):
     fail(f"qnap node needs cgroup-v1 capable k3s 1.34, got {d['k3sPackageVersion']}")
+if d["kubeletCgroupDriver"] != "cgroupfs":
+    fail(f"qnap kubelet must use cgroupfs with the private v1 hierarchy, got {d['kubeletCgroupDriver']!r}")
 if "/mnt/qnap-node" not in nu["requires"]:
     fail("Nebula service does not wait for the qnap-node share mount")
 if "k3s.service" not in nu["before"] and "k3s-agent.service" not in nu["before"]:

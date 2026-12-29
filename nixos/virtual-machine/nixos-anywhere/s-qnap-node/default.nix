@@ -38,6 +38,10 @@ let
     #!${pkgs.runtimeShell}
     set -euo pipefail
     if [ "$1" = "agent" ]; then
+      if [ ! -e /dev/kmsg ]; then
+        ${pkgs.coreutils}/bin/mknod /dev/kmsg c 1 11 2>/dev/null || true
+        ${pkgs.coreutils}/bin/chmod 0600 /dev/kmsg 2>/dev/null || true
+      fi
       if [ "$(${pkgs.coreutils}/bin/stat -f -c %T /sys/fs/cgroup)" = "cgroup2fs" ] && \
         ! ${pkgs.gnugrep}/bin/grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then
         ${pkgs.util-linux}/bin/umount /sys/fs/cgroup
@@ -101,6 +105,9 @@ in
   # supports the host's cgroup v1 layout and is within the kubelet skew of the
   # 1.36 testing control plane.
   services.k3s.package = k3sPackage;
+  # The private cgroup-v1 layout is cgroupfs-managed; container systemd stays
+  # on the host's cgroup2 namespace.
+  services.k3s.extraKubeletConfig.cgroupDriver = "cgroupfs";
   nixpkgs.config.permittedInsecurePackages = [
     "k3s-1.34.13+k3s1"
     "k3s-1.34.13+k3s1-qnap-cgroup-v1"
