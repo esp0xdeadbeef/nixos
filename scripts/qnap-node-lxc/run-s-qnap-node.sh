@@ -52,6 +52,11 @@ NIXCONF
     while :; do
       chown -R 1004:100 /run/lxc-cgroup2/lxc/s-qnap-node 2>/dev/null || true
       if ! "$LXC/lxc-info" -n s-qnap-node -P "$BASE" 2>/dev/null | grep -q '^State:.*RUNNING'; then
+        i=0
+        while [ ! -e /sys/fs/cgroup/cpuset/cgroup.clone_children ] && [ "$i" -lt 180 ]; do
+          sleep 1
+          i=$((i + 1))
+        done
         echo 1 > /sys/fs/cgroup/cpuset/cgroup.clone_children 2>/dev/null || true
         for d in /sys/fs/cgroup/*/lxc.*s-qnap-node*; do
           [ -d "$d" ] && rmdir "$d" 2>/dev/null || true
