@@ -1,6 +1,6 @@
 # Agent queue
 
-This worker runs on the P0/break-glass box; see `docs/p0-breakglass.md` for
+This worker runs on the P0/break-glass box; see `docs/p0xx-breakglass.md` for
 its declarative access, SOPS identity, recovery and naming.
 
 The long-running `agent-queue` service on `s-agents` polls
@@ -27,7 +27,7 @@ Every P0 goal run snapshots these files from the fresh job checkout before
 launching `pi`, and fails closed (no `pi` launch, clear task failure) if any of
 them is missing, unreadable or empty:
 
-- `docs/p0-breakglass.md`
+- `docs/p0xx-breakglass.md`
 - `docs/agent-watchers.md`
 - `agent-queue/README.md` (this file)
 

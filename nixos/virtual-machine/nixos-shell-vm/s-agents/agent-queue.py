@@ -106,7 +106,7 @@ GOAL_PROMPT_ID = "goal-prompt-1"
 # project_context), so it is not duplicated here. Keep this list in sync with
 # agent-queue/README.md.
 P0_MANDATORY_DOCS = (
-    "docs/p0-breakglass.md",
+    "docs/p0xx-breakglass.md",
     "docs/agent-watchers.md",
     "agent-queue/README.md",
 )
