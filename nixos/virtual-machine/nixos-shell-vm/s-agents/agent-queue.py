@@ -109,6 +109,20 @@ def clamp_thinking_level(requested: object, ceiling: object) -> str:
     return req if THINKING_LEVEL_RANK[req] <= THINKING_LEVEL_RANK[cap] else cap
 
 
+def single_segment(task: dict, goal_text: str) -> list[dict]:
+    """One segment covering the whole item: no extra splitting overhead."""
+    task_text, acceptance = validate_goal_task(task)
+    return [
+        {
+            "id": "s1",
+            "instruction": task_text,
+            "acceptance": acceptance,
+            "thinking": "off",
+            "depends_on": [],
+        }
+    ]
+
+
 # Start every agent at off/none and escalate only after repeated failures; max
 # is the last resort and can re-segment the work over lower-level subagents.
 THINKING_LADDER = parse_thinking_ladder(
@@ -1363,7 +1377,8 @@ def translate_task_segments(
         '{"summary":"...","segments":[{"id":"s1","instruction":"...","acceptance":"...","thinking":"off","depends_on":[]}]}\n'
         "Rules: each segment must be concrete and independently executable in the target repo; "
         "keep segments in disjoint files where possible; use depends_on only for real ordering "
-        "constraints; put concrete verification in each segment acceptance; preserve the parent "
+        "constraints; put concrete verification in each segment acceptance; for a clear, "
+        "self-contained task prefer ONE segment over splitting it into tiny pieces; preserve the parent "
         "task acceptance, push policy, protected-path/secret/SSH rules and no-nixos-rebuild rule; "
         "never include secrets or credentials. Start subagents at thinking `off`; you may set a "
         f"segment's `thinking` to off/low/high/max, but the worker clamps it to your current `{thinking}` "
@@ -1384,6 +1399,20 @@ def translate_task_segments(
         task_env=task_env,
     )
     segments = parse_segments(output)
+    if (
+        attempt <= 1
+        and thinking == "off"
+        and len(segments) > 2
+        and not any(seg.get("depends_on") for seg in segments)
+    ):
+        # Kept in the prompt and clamp path: splitting clear work across
+        # several off agents multiplies setup/verification per tiny piece.
+        # Retry attempts, dependency chains and escalated levels still split.
+        merged = single_segment(task, goal_text)
+        (job_dir / "segments-planned.json").write_text(
+            json.dumps(segments, indent=2) + "\n", encoding="utf-8"
+        )
+        segments = merged
     (job_dir / "segments.json").write_text(
         json.dumps(segments, indent=2) + "\n", encoding="utf-8"
     )
@@ -4421,6 +4450,22 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert bare_head(bare_ms) == entry_ms["commit"]
         assert read_bare_text(bare_ms, "solution-s1.txt") == "work\n"
         assert read_bare_text(bare_ms, "solution-s2.txt") == "work\n"
+
+        # Over-split clear work is collapsed to one off segment on the first
+        # attempt; the original plan stays in segments-planned.json.
+        os.environ["FAKE_PI_SEGMENTS"] = "3"
+        try:
+            bare_sc, task_sc, state_sc, record_sc, job_sc = run_case(
+                "segment-collapse", "success"
+            )
+        finally:
+            os.environ["FAKE_PI_SEGMENTS"] = "1"
+        entry_sc = state_sc["tasks"][task_sc["id"]]
+        assert entry_sc["status"] == "done", f"segment collapse failed: {entry_sc}"
+        assert entry_sc.get("segments") == ["s1"], entry_sc.get("segments")
+        assert record_count(record_sc) == 1
+        planned = json.loads((job_sc / "segments-planned.json").read_text(encoding="utf-8"))
+        assert len(planned) == 3
 
         # Python parse errors in changed files spawn a high self-check agent.
         os.environ["FAKE_PI_BROKEN_PY"] = "1"

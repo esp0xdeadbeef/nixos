@@ -21,6 +21,11 @@ grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
    the worker clamps each segment to the planner's current level; max is only
    reached after repeated failures and can re-segment the complex item over
    `low`/`off` subagents.
+   A clear, self-contained task should stay one segment; if an `off` first
+   attempt comes back over-split into more than two independent segments, the
+   worker collapses it to a single `off` segment (keeping the original plan in
+   `segments-planned.json`), while retries, dependency chains and escalated
+   levels may still split.
 3. **Segment execution**: each segment runs in its own git worktree via
    `pi --mode rpc --approve` with `/goal @<segment-goal> @<p0-context>` at its
    chosen/clamped thinking level; multiple segments and tasks run concurrently.
