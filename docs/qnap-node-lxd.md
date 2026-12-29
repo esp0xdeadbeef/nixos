@@ -68,6 +68,9 @@ in the LXD instance config, not in the image:
   3-core `Cpus_allowed_list`.
 - `limits.memory = "28GB"`: caps the container at 28 GB so QTS and the NAS
   keep memory headroom on the 31.8 GB usable RAM.
+- `limits.memory.swap = "false"`: the container does not use the host QTS swap
+  (QTS exposes ~29 GB of host swap across its md swap partitions and 16 GB
+  `qnap_swap` file; that swap is host-managed, not container swap).
 - disk device: host source `/share/CE_CACHEDEV1_DATA/qnap-node` mounted at
   `/mnt/qnap-node` inside the container.
 - No bind mounts of `homes`, `Public`, `Container`, or the QTS root tree.
