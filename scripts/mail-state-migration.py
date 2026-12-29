@@ -228,7 +228,7 @@ spec:
                 else:
                     p.mkdir(parents=True, exist_ok=True)
             return
-        wipe = " ".join(
+        wipe = " && ".join(
             f"mkdir -p {q('/' + rel)} && find {q('/' + rel)} -mindepth 1 -maxdepth 1 -exec rm -rf -- {{}} +"
             for rel in STATE_PATHS
         )
