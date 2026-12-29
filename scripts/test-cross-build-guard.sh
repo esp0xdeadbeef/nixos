@@ -139,4 +139,35 @@ if grep -RInE 'export[[:space:]]+NIXOS_REBUILD_REEXEC_ENV|NIXOS_REBUILD_REEXEC_E
 fi
 echo "ok: no unbounded deploy loops or wrong re-exec env var"
 
+# FRR shebang checker: rejects host /bin shebangs and build-arch bash, accepts
+# target store bash.
+good_frr="$tmp/frr-good"
+mkdir -p "$good_frr/bin" "$good_frr/libexec/frr"
+printf '#!%s\necho ok\n' \
+  '/nix/store/00000000000000000000000000000000-bash-interactive-aarch64-unknown-linux-gnu-5.3/bin/sh' \
+  > "$good_frr/libexec/frr/frrinit.sh"
+printf '#!%s\necho ok\n' \
+  '/nix/store/00000000000000000000000000000000-bash-interactive-aarch64-unknown-linux-gnu-5.3/bin/bash' \
+  > "$good_frr/libexec/frr/frrcommon.sh"
+"$repo_root/scripts/check-frr-cross-shebangs.sh" "$good_frr" > "$tmp/frr-good.out"
+grep -q 'frrinit.sh:.*aarch64-unknown-linux-gnu.*/bin/sh' "$tmp/frr-good.out" \
+  || { echo "FAIL: checker output missing patched frrinit shebang" >&2; fail=1; }
+echo "ok: FRR checker accepts target store-bash shebangs"
+
+bad_frr="$tmp/frr-bad"
+mkdir -p "$bad_frr/libexec/frr"
+printf '#!/bin/bash\necho bad\n' > "$bad_frr/libexec/frr/frrinit.sh"
+expect_fail "FRR checker rejects /bin/bash shebang" \
+  "$repo_root/scripts/check-frr-cross-shebangs.sh" "$bad_frr"
+grep -q 'outside /nix/store' "$tmp/err" || { echo "FAIL: /bin shebang not reported" >&2; fail=1; }
+
+bad_arch="$tmp/frr-bad-arch"
+mkdir -p "$bad_arch/libexec/frr"
+printf '#!%s\necho bad\n' \
+  '/nix/store/00000000000000000000000000000000-bash-interactive-x86_64-unknown-linux-gnu-5.3/bin/bash' \
+  > "$bad_arch/libexec/frr/frrinit.sh"
+expect_fail "FRR checker rejects build-arch bash shebang" \
+  "$repo_root/scripts/check-frr-cross-shebangs.sh" "$bad_arch"
+grep -q 'non-aarch64 shell shebang' "$tmp/err" || { echo "FAIL: x86_64 bash not reported" >&2; fail=1; }
+
 exit "$fail"

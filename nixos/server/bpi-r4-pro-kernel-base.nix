@@ -84,6 +84,30 @@ in
             export PATH="$TMPDIR/crossbin:$PATH"
           '';
       });
+
+      # Same FRR cross-build shebang workaround as overlays/modifications.nix;
+      # s-nodus does not import local-overlays, so keep the local copy here.
+      frr = prev.frr.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+        postFixup = (old.postFixup or "") + ''
+          HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec
+          while IFS= read -r file; do
+            magic=
+            IFS= read -r -n 2 magic < "$file" 2>/dev/null || true
+            [ "$magic" = '#!' ] || continue
+            line=
+            IFS= read -r line < "$file" || true
+            interp=''${line#??}
+            interp=''${interp%% *}
+            case "$interp" in
+              /nix/store/*) ;;
+              *)
+                echo "frr cross-build: unpatched shebang in $file: $line" >&2
+                exit 1
+                ;;
+            esac
+          done < <(find $out/bin $out/libexec -type f)
+        '';
+      });
     })
   ];
 }

@@ -278,6 +278,35 @@ in
       '';
     });
 
+  # FRR ships shell helpers (`frrinit.sh`, `frrcommon.sh`, `frr`,
+  # `watchfrr.sh`, `frr-reload`) with literal `#!/bin/bash` / `#!/bin/sh`
+  # shebangs. Under cross the fixup phase leaves them unpatched, and NixOS has
+  # no `/bin/bash` (only `/bin/sh`), so `frr.service` fails with 203/EXEC before
+  # BFD/policy-routing can start. Rewrite them against the target bash and fail
+  # the build if any shebang interpreter still points outside `/nix/store`.
+  frr = prev.frr.overrideAttrs (old:
+    prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+      postFixup = (old.postFixup or "") + ''
+        HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec
+        while IFS= read -r file; do
+          magic=
+          IFS= read -r -n 2 magic < "$file" 2>/dev/null || true
+          [ "$magic" = '#!' ] || continue
+          line=
+          IFS= read -r line < "$file" || true
+          interp=''${line#??}
+          interp=''${interp%% *}
+          case "$interp" in
+            /nix/store/*) ;;
+            *)
+              echo "frr cross-build: unpatched shebang in $file: $line" >&2
+              exit 1
+              ;;
+          esac
+        done < <(find $out/bin $out/libexec -type f)
+      '';
+    });
+
   # `perlPackages.*` cannot be cross-built on 26.11: every perl module's build
   # scripts are run with the *host* perl instead of the build-platform one.
   #

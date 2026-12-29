@@ -145,6 +145,40 @@ timer still has the old behaviour and must be checked when deploying.
 | `spandsp3` | `src/Makefile.am` via `postPatch` | `../src/spandsp.h:48:10: fatal error: tiffio.h: No such file or directory` while compiling build-platform helpers | The helper rules call `$(CC_FOR_BUILD)` without include flags; `postPatch` adds the target libtiff/libjpeg/libxml2/audiofile/libsndfile dev include dirs to every `$(CC_FOR_BUILD) -o make_` rule. Applied in `overlays/modifications.nix` and the s-nodus kernel overlay. |
 | `perlPackages.*` | `pkgs/development/perl-modules/generic/default.nix` — `patches/nixpkgs-perl-build-platform-nativeperl.patch` | `Can't load module IO, dynamic loading not available in this perl` | `nativeBuildInputs ++ [ perl.mini ]` is wrong under cross: `perl.mini` resolves to the *same* drv as `perl` (the aarch64 one). The patch uses `perl.__spliced.buildHost` (the build-platform perl, which `fullperl` in the same file already used). Installed via `perl5.passthru.pkgs.overrideScope`, because `perl-packages.nix` closes over its own `buildPerlPackage` — overriding `perlPackages.buildPerlPackage` does not reach the modules (verified: drvPath unchanged). |
 | `pkgs.perl5` / `pkgs.perlPackages` | overlay | — | repointed at the patched scope above. |
+| `frr` | installed `bin/` and `libexec/frr/` scripts (`frrinit.sh`, `frrcommon.sh`, `frr`, `watchfrr.sh`, `frr-reload`) via `postFixup` | cross-built FRR keeps literal `#!/bin/bash` and `#!/bin/sh` shebangs; NixOS has no `/bin/bash`, so `frr.service` fails with `status=203/EXEC`, BFD peers never form, and policy tables 1007/1008 have no BFD-gated default routes | `HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec` (same fix as `clevis`), followed by a `postFixup` assertion that every shebang interpreter is under `/nix/store/`. Applied in `overlays/modifications.nix` and copied into `nixos/server/bpi-r4-pro-kernel-base.nix` because s-nodus does not import `profiles.nixos.nixpkgs.local-overlays`. |
+
+## FRR helper shebangs (cobalt/new VPN egress)
+
+The cobalt/new router (`s-nodus`) renders `upstream-selector`, `policy` and the
+access containers from the production model. Site FS-110 assigns
+`cobalt-clients-vpn` egress to `onyx`/`opal` as equal-cost members with
+required liveness, and onyx/opal reach WAN over WireGuard udp/1637; platform
+FS-470/FS-481/FS-483 assign the policy-routed tunnel, explicit ECMP behavior
+selection and liveness authorization to the control-plane/NFM/renderers. The
+model and rendered intent are therefore correct; the failure was in the NixOS
+host/cross-build packaging layer.
+
+Cross-built FRR 10.7.1 installed its shell helpers with literal `#!/bin/bash`
+and `#!/bin/sh` shebangs (native x86 builds get store-bash shebangs from
+fixup). On aarch64 NixOS there is no `/bin/bash`, so `frr.service` never
+started (`203/EXEC`), no BFD peers existed, and policy tables 1007/1008 had no
+default routes via `core-vpn-onyx`/`core-vpn-opal`; VPN-client traffic was
+blackholed. The cross-only overlay in `overlays/modifications.nix` (and the
+s-nodus local overlay) rewrites the installed `bin`/`libexec` shebangs against
+the target aarch64 bash and fails the build if any interpreter still points
+outside `/nix/store`.
+
+Proof for a built cross FRR output:
+
+```bash
+scripts/check-frr-cross-shebangs.sh \
+  "$(nix build --no-link --print-out-paths .#nixosConfigurations.s-nodus-cross-x86_64.pkgs.frr)"
+```
+
+The checker rejects `#!/bin/bash`, `#!/bin/sh`, any interpreter outside
+`/nix/store`, and any shell shebang pointing at a non-aarch64 bash (for example
+the x86_64 build bash). `scripts/test-cross-build-guard.sh` covers both the
+reject and accept cases hermetically.
 
 ## Disabled, not fixed
 
