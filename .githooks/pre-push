@@ -798,11 +798,16 @@ def main() -> int:
                 continue
             excluded = remote_sha if remote_sha and set(remote_sha) != {"0"} else None
             try:
-                rev_range = (
-                    f"{excluded}..{local_sha}" if excluded else local_sha
+                # For a new remote ref (remote_sha is all zeros) scan only
+                # commits not already reachable from any remote-tracking ref;
+                # scanning local_sha alone walks the entire published history.
+                rev_args = (
+                    ["git", "rev-list", f"{excluded}..{local_sha}"]
+                    if excluded
+                    else ["git", "rev-list", local_sha, "--not", "--remotes"]
                 )
                 log = subprocess.run(
-                    ["git", "rev-list", rev_range],
+                    rev_args,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     check=False,
