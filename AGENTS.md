@@ -5,6 +5,15 @@ In all cases keep the flake.nix as small as possible, and new additional things 
 
 Don't use worktrees, or simular, just straight up push to main, and commit others work if you need to push.
 
+## Never scan `/nix/store`
+
+`find /nix/store`, recursive `grep`/`rg` over `/nix/store`, or any store-wide
+walk is forbidden. It is huge, slow and pointless. Resolve the exact path with
+Nix itself instead: `nix eval`, `nix flake metadata`, `nix build
+--print-out-paths`, `nix path-info`, `nix why-depends`, or inspect only the
+specific known store path you already resolved. "Use nix <something>" is the
+default; do not "think" by crawling the store.
+
 ## Approach
 
 Prefer the **best + safest** solution over the simplest + fastest. This
