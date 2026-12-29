@@ -203,8 +203,8 @@ let
     }
 
     #workspaces button {
-      padding: 0 5px;
-      min-width: 30px;
+      padding: 0 2px;
+      min-width: 22px;
       color: #f8f8f2;
       background: rgba(40, 42, 54, 0.44);
       border: 2px solid rgba(40, 42, 54, 0.44);
