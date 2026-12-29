@@ -1598,6 +1598,121 @@ hardware-bound services. It is:
   aliases; who owns each inventory entry.
 - Backup/restore target and retention; review cadence for periodic updates.
 
+## Three k3s trust-zone clusters, external etcd, portable ingress and private Git (proposal, 2026-12-29)
+
+### Immediate P0: prod k3s is single-server embedded SQLite
+
+Validated against `nix eval .#nixosConfigurations.<host>.config.local.k3s`:
+
+- `s-k3s-sigma-prod`: `role = server`, `datastore = embedded` (single-server
+  SQLite). `s-k3s-tau-prod`: `role = agent`, joining
+  `https://100.67.0.23:6443`. The production cluster therefore has one
+  control-plane failure domain and no second server that can take over.
+- The old shared cluster (`s-k3s-sigma` / `s-k3s-tau`) uses `external-etcd`
+  with the three-member etcd cluster (`s-delta` + both VMs) and the
+  etcd snapshot timer. `profiles/nixos/containers/etcd.nix` currently hardcodes
+  those old cluster members, token, secrets and IPs, so it cannot simply be
+  reused per environment.
+- `local.backup.nasMirror` on `s-sigma`/`s-tau` backs up only the old cluster
+  paths and mail; `s-k3s-sigma-prod`/`s-k3s-tau-prod` are not included, and the
+  embedded datastore has no snapshot timer. This is a direct P0 before any
+  service (including UniFi or a forge) may rely on the prod cluster.
+
+P0 fix: convert the production cluster to `external-etcd` with three members
+across failure domains, separate per-environment etcd CA/certs/token/ports/data
+directories and SOPS files, snapshots + NAS/offsite backup + tested restore.
+Do not put network-critical or stateful operator services on it until this is
+green.
+
+### Target topology
+
+- Run **three independent trust-zone clusters**: `prod`, `preprod` and
+  `testing` (working names `s-k3s-{sigma,tau}-{prod,preprod,testing}`; the
+  operator also used `neon` for the second hypervisor VM name — decide whether
+  that is a rename or a new host before implementation). Each cluster gets its
+  own two server VMs on the two hypervisors, its own three-member external etcd
+  across failure domains, its own Nebula overlay/subnet/lighthouse/ports, own
+  k3s token and encryption config, own SOPS files and age recipients, own
+  ingress routes/certs and its own backup/restore schedule. No datastore, etcd,
+  credentials or trust zone is shared between environments.
+- **Edge ingress:** `s-delta` is the primary public ingress host, but the same
+  NixOS ingress role must be deployable on `s-gamma` (interchangeable /
+  active-passive). Decouple the edge ingress from k3s agent membership:
+  TLS/ACME/DNS and a per-environment route table live on the edge host and
+  forward over Nebula to each cluster's ingress endpoint. Switching
+  `s-delta` → `s-gamma` must not require a cluster rejoin; test the switch and
+  rollback. Any in-cluster ingress controller is a workload on that cluster's
+  own nodes, never pinned to one edge host.
+- **Storage:** live state lives in Longhorn PVCs replicated across the two
+  cluster servers; the NAS is a backup target, not a live CIFS dependency.
+  QNAP NFS is currently disabled — enable NFS or use an equivalent backup path.
+  Workloads must not depend on where the NAS sits or which VLAN it is on.
+  Per-environment backup/restore: prod/preprod restore-tested, testing
+  disposable per URS-84.
+- **Network/VLAN profiles:** both hypervisors expose identical VLAN trunks to
+  the k3s node VMs; node NixOS normalizes stable per-VLAN interfaces; Multus
+  `NetworkAttachmentDefinition`s declare each VLAN profile; workloads select a
+  `vlanProfile`, never a host bridge or host-specific IP. Node labels/taints
+  identify real capabilities (for example `capability=vlan2`, `capability=unifi`)
+  when a VLAN is only wired on one node; per-VLAN firewall/NetworkPolicy keeps
+  the cluster from becoming a bridge between VLANs.
+- **UniFi / network-adjacent services:** move `s-infra`'s pinned container role
+  to a portable appliance profile: either a dedicated VM role that can start on
+  either hypervisor with NAS-backed/Longhorn state, or a pinned-capability k3s
+  workload with Multus VLAN attachment, fixed address/VIP and Longhorn PVC (no
+  generic scheduling). Prove AP inform, STUN/UDP, multicast/broadcast and node
+  failover before relying on it. Router forwarding/NAT/DNS/SSH remain
+  hardware-bound static roles.
+- **Private Git forge and mirrors:** canonical Forgejo runs as an
+  operator-controlled service in the prod operator cluster (private
+  authenticated ingress over Nebula; NAS-backed storage covered by the 3-2-1
+  backup), never customer workloads/data (URS-45/47/55/63). Every standalone
+  host (`s-sigma`, `s-tau`, `s-nodus`, `s-gamma`, `s-delta`) and k3s cluster
+  keeps a read-only 1:1 mirror synced from the active canonical forge; laptops
+  run a local mirror and localhost proxy that prefers the closest reachable
+  mirror (home `s-nodus` → edge `s-gamma`/`s-delta` → fleet
+  `s-sigma`/`s-tau` → canonical), with GitHub only as a one-way bootstrap
+  mirror. Only canonical accepts writes. `system.autoUpgrade`, prebuild and all
+  flake inputs use the internal forge/mirror path instead of GitHub; the
+  worker/internal-Git endpoint in `secrets/agent-git.yaml` must be provisioned
+  (currently empty and fail-closed).
+- **Security boundary:** operator clusters hold control-plane/ingress/operator
+  services only, no customer code or customer data; customer isolation stays in
+  per-client sandbox VMs, LUKS disks, network namespaces and optional per-client
+  k3s inside the sandbox. Real production must follow URS-81/82/83/84/85
+  (separate real-prod edge/state, offline supply, no public egress, tested
+  backups, agent boundary); fake-prod/testing remain disposable.
+
+### Implementation order
+
+1. **P0:** prod `external-etcd` conversion, parameterized etcd profile
+   (cluster members/ports/secrets/lighthouse), prod snapshots, NAS backup and
+   restore test.
+2. Parameterize the k3s/Nebula/SOPS/guest inventory per environment; create
+   `preprod` and `testing` clusters and retire the old shared cluster only
+   after migration and restore evidence.
+3. Decouple edge ingress from k3s, make `s-gamma` deployable as the same edge
+   role as `s-delta`, and test switch/rollback and public TLS/DNS continuity.
+4. Longhorn + NAS backup target + VLAN/Multus profiles; move `s-infra`/UniFi
+   off the pinned host and prove node/host failover.
+5. Canonical Forgejo + mirrors + localhost proxy; switch `autoUpgrade`,
+   prebuild and flake inputs away from GitHub; provision the internal Git
+   endpoint.
+
+### Open decisions
+
+- `neon` vs `tau` naming for the second hypervisor VM and the `preprod` name.
+- Third etcd member placement/capacity per cluster (`s-delta` is a 1 GB VPS;
+  three etcd instances may need a dedicated etcd member/host or tighter
+  placement).
+- Edge ingress failover mechanism (DNS switch vs health-driven proxy/pair),
+  and whether `s-delta`/`s-gamma` both stay active or active-passive.
+- Enable NFS on the QNAP or choose an alternate encrypted backup target.
+- UniFi as portable appliance VM vs pinned-capability k3s workload.
+- Canonical forge placement/URL and whether it lives in the prod operator
+  cluster or a dedicated internal service; provisioning of
+  `secrets/agent-git.yaml` endpoint.
+
 ## Profile Boundary Notes From 2026-06-29 Audit
 
 These were noticed while moving GUI applications out of NixOS package sets and
