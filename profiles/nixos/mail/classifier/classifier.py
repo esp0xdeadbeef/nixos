@@ -491,6 +491,7 @@ class ImapMailbox:
         self.connection: imaplib.IMAP4_SSL | None = None
         self.failures = 0
         self.processed = 0
+        self.quarantined = 0
 
     def connect(self) -> None:
         context = ssl.create_default_context()
@@ -650,9 +651,6 @@ class ImapMailbox:
             account=self.account_id,
             source="private" if source == "INBOX" else "shared",
             source_id=mailbox_hash(source),
-            subject=single_line(model_message["subject"], 120),
-            from_=single_line(model_message["from"], 120),
-            date=single_line(model_message["date"], 40),
             body_chars=len(model_message["body"]),
             raw_bytes=len(raw_message),
         )
@@ -685,9 +683,6 @@ class ImapMailbox:
             "label": label,
             "confidence": round(classification.confidence, 3),
             "reply_recommended": reply_recommended,
-            "subject": single_line(model_message["subject"], 120),
-            "from": single_line(model_message["from"], 120),
-            "date": single_line(model_message["date"], 40),
             "body_chars": len(model_message["body"]),
             "raw_bytes": len(raw_message),
         }
@@ -748,6 +743,32 @@ class ImapMailbox:
         emit("moved", **safe_fields)
         self.processed += 1
 
+    def quarantine_message(self, source: str, uid: bytes, error_name: str) -> bool:
+        """Move a poison message to the review mailbox instead of blocking the account."""
+        destination = self.destination(source, self.config["lowConfidenceLabel"])
+        if self.config["dryRun"]:
+            return False
+        try:
+            self.ensure_destination(destination)
+            status, _ = self.imap.select(quote_mailbox(source), readonly=False)
+            if status != "OK":
+                return False
+            status, _ = self.imap.uid("MOVE", uid, quote_mailbox(destination))
+            if status != "OK":
+                return False
+        except (imaplib.IMAP4.error, RuntimeError):
+            return False
+        self.quarantined += 1
+        emit(
+            "message_quarantined",
+            account=self.account_id,
+            source="private" if source == "INBOX" else "shared",
+            source_id=mailbox_hash(source),
+            error=error_name,
+            destination=destination,
+        )
+        return True
+
     def run(self) -> None:
         try:
             self.connect()
@@ -776,6 +797,21 @@ class ImapMailbox:
                 for uid in uids:
                     try:
                         self.process_message(source, uid)
+                    except urllib.error.HTTPError as error:
+                        if 400 <= error.code < 500 and self.quarantine_message(
+                            source, uid, f"HTTPError:{error.code}"
+                        ):
+                            continue
+                        self.failures += 1
+                        abort_account = True
+                        emit(
+                            "message_failed",
+                            account=self.account_id,
+                            source="private" if source == "INBOX" else "shared",
+                            source_id=mailbox_hash(source),
+                            error=type(error).__name__,
+                        )
+                        break
                     except urllib.error.URLError as error:
                         self.failures += 1
                         abort_account = True
@@ -788,12 +824,22 @@ class ImapMailbox:
                         )
                         break
                     except (
-                        imaplib.IMAP4.error,
                         json.JSONDecodeError,
                         KeyError,
                         RuntimeError,
                         UnicodeError,
                     ) as error:
+                        if self.quarantine_message(source, uid, type(error).__name__):
+                            continue
+                        self.failures += 1
+                        emit(
+                            "message_failed",
+                            account=self.account_id,
+                            source="private" if source == "INBOX" else "shared",
+                            source_id=mailbox_hash(source),
+                            error=type(error).__name__,
+                        )
+                    except imaplib.IMAP4.error as error:
                         self.failures += 1
                         emit(
                             "message_failed",
@@ -808,6 +854,7 @@ class ImapMailbox:
                 "account_finished",
                 account=self.account_id,
                 processed=self.processed,
+                quarantined=self.quarantined,
                 failures=self.failures,
             )
         finally:
