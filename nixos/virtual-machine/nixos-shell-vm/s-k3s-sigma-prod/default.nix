@@ -90,6 +90,7 @@ in
     profiles.nixos.network.nebula-prod-cluster
     ../s-k3s-tau/ingress.nix
     ./autopersist.nix
+    ./home-page.nix
   ];
 
   system.stateVersion = "26.11";
