@@ -71,6 +71,13 @@ in
 
   networking.hostName = hostName;
 
+  # Automatic upgrades and fleet-prebuild use l-portal-cross-x86_64 instead of
+  # the native aarch64 graph. Its derivations are x86_64-linux, so the x86_64
+  # builders compile them natively and fleet-prebuild does not emulate native
+  # l-portal under qemu-aarch64 on s-sigma. The built system is still aarch64;
+  # manual native rebuilds remain available through the l-portal attribute.
+  local.nix.autoUpgrade.crossBuild = true;
+
   local.nix.remoteBuilderServer = {
     enable = true;
     # l-portal is the fleet's native aarch64 builder (ThinkPad X13s, Snapdragon

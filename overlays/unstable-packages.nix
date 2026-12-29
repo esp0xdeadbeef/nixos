@@ -139,7 +139,12 @@ in
       prev.cudaPackages;
 
   unstable = import inputs.nixpkgs-unstable {
-    system = final.stdenv.hostPlatform.system;
+    # Match the surrounding package set's build/host platforms. Passing only
+    # `system = hostPlatform.system` made this a native aarch64 set inside a
+    # `<host>-cross-x86_64` evaluation, injecting thousands of foreign-system
+    # derivations into the cross graph.
+    localSystem = final.stdenv.buildPlatform;
+    crossSystem = final.stdenv.hostPlatform;
     config = {
       allowUnfree = true;
       android_sdk.accept_license = true;
@@ -160,4 +165,12 @@ in
   };
 
   ollamaForHost = final.unstable.ollama-cuda;
+
+  # Apply the cheat-sheets navi patch inside the cross-capable unstable set;
+  # the input flake's per-system package is native aarch64 under cross.
+  navi = final.unstable.navi.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      (inputs.cheat-sheets.outPath + "/pkgs/navi/interactive-command.patch")
+    ];
+  });
 }

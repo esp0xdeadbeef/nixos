@@ -45,8 +45,6 @@ let
   '';
 in
 {
-  navi = inputs.cheat-sheets.packages.${final.stdenv.hostPlatform.system}.navi;
-
   xlayoutdisplay =
     let
       expectedVersion = "1.5.1";

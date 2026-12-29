@@ -14,6 +14,105 @@ patch we carry until the upstream fix lands.
 **This file exists so every patch is explicit.** When you add a workaround, add
 a row here in the same commit.
 
+## Building and deploying from an x86_64 builder (mandatory)
+
+The `-cross-x86_64` attribute is the **only** supported way to build or deploy
+an aarch64 host from an x86_64 builder. Its `nixpkgs.buildPlatform` is
+`x86_64-linux` while `hostPlatform` stays `aarch64-linux`, so every derivation
+in the graph has `system = x86_64-linux` (the only other system values are Nix-internal
+`builtin` fetchurl derivations, which never invoke a platform builder); the
+built system is still aarch64.
+
+- **Never realise a native aarch64 attribute on x86_64.** The fleet's x86_64
+  builders (`s-sigma`, `s-tau`) keep binfmt only for manual single tools (such as
+  `mk-sd-image.sh`'s `bootctl`) and set
+  `boot.binfmt.addEmulatedSystemsToNixSandbox = false`, so Nix does not accept
+  aarch64 derivations locally; an accidental native graph now fails loudly with
+  a platform mismatch instead of spawning qemu-aarch64. `s-sigma-builder` and
+  `s-tau-builder` advertise only `x86_64-linux`; native aarch64 offload goes to
+  `l-portal-builder`, and cross closures build on any x86_64 builder. The
+  `mk-sd-image.sh` scripts also refuse a native aarch64 attribute on x86_64.
+- **Always pass `--no-reexec` to `nixos-rebuild` when deploying a cross build
+  from an x86_64 builder.** nixos-rebuild-ng re-execs into the built system's
+  `config.system.build.nixos-rebuild` — for an aarch64 target that is an
+  aarch64 binary, even though the graph was compiled on x86_64 — which runs
+  under qemu-aarch64 or fails with Exec format error on x86_64. The environment
+  variable it checks is `_NIXOS_REBUILD_REEXEC` (`NIXOS_REBUILD_REEXEC_ENV` in
+  `services.py`), **not** `NIXOS_REBUILD_REEXEC_ENV`; setting the latter does
+  nothing. `scripts/deploy-cross.sh` passes `--no-reexec` and sets
+  `_NIXOS_REBUILD_REEXEC=1`, and rejects the wrong variable.
+
+Verify and deploy `s-nodus-cross-x86_64` from an x86_64 builder:
+
+```bash
+scripts/verify-cross-build.sh .#s-nodus-cross-x86_64
+nix build .#nixosConfigurations.s-nodus-cross-x86_64.config.system.build.toplevel
+nixos-rebuild boot --flake .#s-nodus-cross-x86_64 \
+  --target-host deadbeef@100.64.0.18 --sudo --no-reexec
+# or, with the preflight guard and one-shot wrapper:
+scripts/deploy-cross.sh boot .#s-nodus-cross-x86_64 \
+  --target-host deadbeef@100.64.0.18 --sudo
+```
+
+To prove the graph is entirely x86_64 (and that no qemu-aarch64 child is
+running):
+
+```bash
+drv=$(nix eval --raw .#nixosConfigurations.s-nodus-cross-x86_64.config.system.build.toplevel.drvPath)
+nix derivation show -r "$drv" \
+  | jq -r '(.derivations // .) | [.[].system] | unique'   # => ["builtin","x86_64-linux"]
+pgrep -a qemu-aarch64 || true                             # => no output
+```
+
+### Incident recorded 2026-12-27 on s-sigma
+
+A detached
+`nix build --option builders "" .#nixosConfigurations.s-nodus.config.specialisation."cobalt-router-new".configuration.system.build.toplevel`
+targeted the native aarch64 output on x86_64 s-sigma and stuck for 3h23m at
+`linux-6.18.55.drv`, with load ~100 on 64 threads and 1175 `qemu-aarch64`
+processes. In parallel an unbounded tmux loop ran `nixos-rebuild boot --flake
+...#s-nodus-cross-x86_64 --target-host ...` after
+`export NIXOS_REBUILD_REEXEC_ENV=1`; because nixos-rebuild-ng checks
+`_NIXOS_REBUILD_REEXEC`, it still re-exec'd into the cross system's
+host-platform aarch64 `nixos-rebuild-ng`/`python3`/`nix` under qemu-aarch64.
+The fixes are: no emulated Nix platform on x86_64 builders, preflight
+verification that rejects native aarch64 graphs and foreign-system
+derivations, `--no-reexec` in the deploy/upgrade path, and bounded
+`dev-updaters/start-all.yaml` loops instead of `while :`. Two package-set
+sources also injected native aarch64 derivations into cross graphs and are
+fixed: `pkgs.unstable` now imports nixpkgs-unstable with the surrounding
+`localSystem`/`crossSystem`, Home Manager on the l-portal hosts uses
+`useGlobalPkgs` (no separate native nixpkgs instantiation), and the
+cheat-sheets `navi` patch is applied inside the cross-capable unstable set
+instead of the input flake's per-system package. Verified on 2026-12-29 from
+s-agents: `scripts/verify-cross-build.sh .#l-portal-cross-x86_64` reports
+`derivations=17739 platform=x86_64-linux builtin-fetchurl=167` with no foreign
+system; `s-nodus-cross-x86_64` and `s-nodus-nixos-hardware-cross-x86_64`
+evaluate `host=aarch64-linux build=x86_64-linux`. (Full s-nodus-cross toplevel
+evaluation from s-agents would evaluate the protected prod-network/prod cobalt
+model, so the end-to-end graph check was run on l-portal-cross-x86_64, which
+also exercises Home Manager and `pkgs.unstable`.) The live s-sigma host is
+reachable again with the break-glass identity as of 2026-12-29:
+`fleet-prebuild.service` is still `activating` since 2026-12-27 05:25 CET with
+10 residual `qemu-aarch64` processes; it picks up these guards only after its
+next deploy, so that residual state is recorded here as the remaining live gap
+(no deploy was run from s-agents).
+
+### Fleet-prebuild and l-portal
+
+Before this change `fleet-prebuild` chose `<host>-cross-x86_64` only when
+`local.nix.autoUpgrade.crossBuild` was set. `l-portal` did not set it (and its
+unconditional widevine reference would have failed cross), so the s-sigma
+prebuild authority warmed the native aarch64 `l-portal` closure under
+qemu-aarch64. Now `l-portal` opts into `crossBuild` (with widevine gated out of
+cross closures exactly like `l-portal-unstable`), and `fleet-prebuild` selects
+`<host>-cross-x86_64` for **every** aarch64 host and refuses to realise a
+toplevel whose system differs from the builder system. Until s-sigma is
+redeployed with this configuration, its running timer still has the old
+behaviour (verified 2026-12-29: `fleet-prebuild.service` activating with 10
+residual `qemu-aarch64` processes); check and stop those build processes on
+s-sigma when deploying.
+
 ## Patches we carry
 
 | package | file patched | symptom without it | fix |
@@ -79,6 +178,7 @@ a row here in the same commit.
 ## Verifying
 
 ```
+scripts/verify-cross-build.sh .#l-portal-unstable-cross-x86_64
 nix build .#nixosConfigurations.l-portal-unstable-cross-x86_64.config.system.build.toplevel
 ```
 
@@ -278,7 +378,7 @@ Once s-tau answers, re-run:
 
 ```
 nixos-rebuild boot --flake path:/home/deadbeef/github/nixos#l-portal-unstable-cross-x86_64 \
-  --target-host deadbeef@100.64.0.14 --sudo --show-trace
+  --target-host deadbeef@100.64.0.14 --sudo --show-trace --no-reexec
 ```
 
 and continue with whichever package fails next. The kernel already

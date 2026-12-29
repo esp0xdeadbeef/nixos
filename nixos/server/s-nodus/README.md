@@ -398,3 +398,23 @@ bridges never appear, every BSS on them loops in `start-pre` waiting for
 - [ ] Add a `recovery` partition + second FIT so the stock U-Boot's
       `boot_recovery` path works.
 - [ ] 10G switch / SFP+ / Wi-Fi via an OpenWrt-delta kernel (see ly4096x port).
+
+## Deploying from an x86_64 builder
+
+Never build or deploy the native `s-nodus` attribute on an x86_64 builder: its
+derivations are `aarch64-linux` and would run under qemu-aarch64/binfmt. Use the
+cross evaluation, whose derivations are all `x86_64-linux`:
+
+```bash
+scripts/verify-cross-build.sh .#s-nodus-cross-x86_64
+nixos-rebuild boot --flake .#s-nodus-cross-x86_64 \
+  --target-host deadbeef@100.64.0.18 --sudo --no-reexec
+# or the guarded one-shot wrapper (passes --no-reexec and sets _NIXOS_REBUILD_REEXEC):
+scripts/deploy-cross.sh boot .#s-nodus-cross-x86_64 \
+  --target-host deadbeef@100.64.0.18 --sudo
+```
+
+`--no-reexec` is required because nixos-rebuild-ng otherwise re-execs into the
+built system's aarch64 `nixos-rebuild` binary on the x86_64 builder. It checks
+`_NIXOS_REBUILD_REEXEC`, not `NIXOS_REBUILD_REEXEC_ENV`. See
+`docs/cross-build-workarounds.md`.

@@ -197,20 +197,21 @@ in
     # entire default block, and the builder is left with `systems = [ ]` --
     # which silently disables offloading instead of failing.
     local.nix.remoteBuilderClient.builders = {
-      # The shared remote-builder fleet. s-sigma and s-tau are x86_64 and
-      # emulate aarch64 via binfmt, so they serve every client system in the
-      # herd. l-envil only serves x86_64: it is a laptop with fewer cores and
-      # keeps its aarch64 emulation off.
+      # The shared remote-builder fleet. s-sigma and s-tau are x86_64 and serve
+      # x86_64-linux only: their aarch64 support is the cross-x86_64 closures,
+      # whose derivations are x86_64-linux too. Advertising aarch64-linux here
+      # would let a native aarch64 graph be scheduled onto an x86 builder and
+      # run under binfmt/qemu-aarch64; only l-portal is a native aarch64 builder.
       s-sigma-builder = {
         address = "100.64.0.16";
         class = "server";
-        systems = [ "x86_64-linux" "aarch64-linux" ];
+        systems = [ "x86_64-linux" ];
         supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
       };
       s-tau-builder = {
         address = "100.64.0.17";
         class = "server";
-        systems = [ "x86_64-linux" "aarch64-linux" ];
+        systems = [ "x86_64-linux" ];
         supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
       };
       l-envil-builder = {
@@ -236,7 +237,8 @@ in
         class = "laptop";
         # The only native aarch64 builder (ThinkPad X13s). It does not emulate,
         # so it serves aarch64 only. Weakest host: 8 cores / 14 GiB, capped to
-        # 2 jobs; speedFactor 1 so clients prefer the emulating servers.
+        # 2 jobs; cross builds do not use it because their derivations are
+        # x86_64-linux.
         systems = [ "aarch64-linux" ];
         maxJobs = 2;
         speedFactor = 1;
