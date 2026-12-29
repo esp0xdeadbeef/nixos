@@ -297,7 +297,7 @@ in
   # Other agent hosts must not add themselves; keep this list explicit so a
   # shared profile cannot silently re-grant another host.
   users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-agents" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-sigma" "s-agents" ];
 
   # deadbeef in wheel so the sudo-nopasswd profile (NOPASSWD for group wheel)
   # grants passwordless sudo -- same arrangement as l-envil.
