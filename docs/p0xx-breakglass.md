@@ -74,9 +74,9 @@ until then all paths, hostnames, SOPS files and service names keep the
   existing SOPS mail account/mailbox entries and are materialized only as
   `/run/secrets/agent-git-*`/mail env files. Never print decrypted values or
   embed private URLs/credentials in repo files, tests, logs or audit output.
-- Key rotation: follow `docs/rekey.md`. For the `s-agents` user key, the
-  GitHub account key must be updated after rotation before relying on pushes;
-  the old `previous` key remains trusted during grace.
+- Key rotation: follow `docs/rekey.md`. The `s-agents` identity has
+  `githubAccount` metadata, so `scripts/rekey ssh stage` adds the pending key
+  to GitHub and `prune` removes the previous key after the grace period.
 
 ## Services and control paths
 

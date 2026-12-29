@@ -8,6 +8,7 @@
       "role": "user",
       "sshTarget": "deadbeef@100.64.0.13",
       "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "githubAccount": "esp0xdeadbeef",
       "ageAnchors": [
         "l-envil-deadbeef"
       ]
@@ -27,6 +28,7 @@
       "role": "user",
       "sshTarget": "deadbeef@l-esp",
       "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "githubAccount": "esp0xdeadbeef",
       "ageAnchors": [
         "l-esp-deadbeef"
       ]
@@ -65,6 +67,7 @@
       "role": "user",
       "sshTarget": "deadbeef@l-portal",
       "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "githubAccount": "esp0xdeadbeef",
       "ageAnchors": [
         "l-portal-deadbeef"
       ]
@@ -75,7 +78,8 @@
       "previous": "v1",
       "role": "user",
       "sshTarget": "deadbeef@s-sigma",
-      "keyPath": "/home/deadbeef/.ssh/id_ed25519"
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "githubAccount": "esp0xdeadbeef"
     },
     "s-sigma-root": {
       "active": "c59acfbf-a7c1-42f7-bb2b-b3eaa0b1ff08",
@@ -87,6 +91,15 @@
       "ageAnchors": [
         "s-sigma"
       ]
+    },
+    "s-tau": {
+      "active": "4023cd41-696c-4afd-8ee3-5978f6d5743a",
+      "pending": null,
+      "previous": "v1",
+      "role": "user",
+      "sshTarget": "deadbeef@s-tau",
+      "keyPath": "/home/deadbeef/.ssh/id_ed25519",
+      "githubAccount": "esp0xdeadbeef"
     },
     "remote-builder/l-envil": {
       "active": "4126e80e-ead2-4bc5-95d1-fdb24ff5eceb",
@@ -147,7 +160,8 @@
     "s-agents": {
       "active": "17c45873-c567-48c9-8bdd-70bf18829a41",
       "pending": null,
-      "previous": "v1"
+      "previous": "v1",
+      "githubAccount": "esp0xdeadbeef"
     }
   }
 }

@@ -391,6 +391,130 @@ def ssh_to_age(pub_file: Path) -> str:
     return age
 
 
+GITHUB_TOKEN_ENV_VARS = (
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+)
+
+
+def gh_env() -> dict[str, str]:
+    # Prefer the stored `gh auth login` session: an exported GH_TOKEN is often
+    # a repo-scoped secret without admin:public_key, while the login session
+    # used for `gh ssh-key add` has that scope.
+    env = os.environ.copy()
+    for name in GITHUB_TOKEN_ENV_VARS:
+        env.pop(name, None)
+    try:
+        probe = subprocess.run(
+            ["gh", "api", "user", "--jq", ".login"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise RekeyError("gh CLI is required for GitHub SSH key sync") from None
+    if probe.returncode == 0:
+        return env
+    return os.environ.copy()
+
+
+def gh_run(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
+    try:
+        result = subprocess.run(
+            ["gh", *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            check=False,
+        )
+    except FileNotFoundError:
+        raise RekeyError("gh CLI is required for GitHub SSH key sync") from None
+    if result.returncode != 0:
+        stderr = result.stderr.decode("utf-8", "replace").strip()
+        raise RekeyError(
+            f"gh command failed ({result.returncode}): gh {' '.join(args)}\n{stderr}"
+        )
+    return result
+
+
+def pub_line_material(line: str) -> str:
+    parts = line.strip().split()
+    if len(parts) < 2 or not parts[0].startswith(("ssh-", "ecdsa-sha2-")):
+        raise RekeyError("not an OpenSSH public key line")
+    return f"{parts[0]} {parts[1]}"
+
+
+def github_key_ids(keys: list[dict], pub_file: Path) -> list[str]:
+    material = pub_line_material(pub_file.read_text().strip())
+    matches: list[str] = []
+    for key in keys:
+        if not isinstance(key, dict):
+            continue
+        try:
+            key_material = pub_line_material(str(key.get("key", "")))
+        except RekeyError:
+            continue
+        if key_material == material:
+            matches.append(str(key["id"]))
+    return matches
+
+
+def github_account_keys(account: str, env: dict[str, str]) -> list[dict]:
+    login = gh_run(["api", "user", "--jq", ".login"], env).stdout.decode().strip()
+    if login != account:
+        raise RekeyError(
+            f"gh is authenticated as {login!r}, expected GitHub account {account!r}"
+        )
+    result = gh_run(
+        ["api", "user/keys", "--paginate", "--jq", '.[] | "\\(.id)\\t\\(.key)"'],
+        env,
+    )
+    keys: list[dict] = []
+    for line in result.stdout.decode().splitlines():
+        if not line.strip():
+            continue
+        key_id, _, key_line = line.partition("\t")
+        if key_id and key_line:
+            keys.append({"id": key_id, "key": key_line})
+    return keys
+
+
+def github_ensure_key(entry: dict, identity: str, pub_file: Path) -> None:
+    account = entry.get("githubAccount")
+    if not account:
+        return
+    env = gh_env()
+    keys = github_account_keys(account, env)
+    existing = github_key_ids(keys, pub_file)
+    if existing:
+        print(
+            f"GitHub key for {identity} already present on {account} (id {existing[0]})"
+        )
+        return
+    title = f"{identity} rekey {dt.date.today().isoformat()}"
+    gh_run(["ssh-key", "add", str(pub_file), "--title", title], env)
+    print(f"added GitHub key for {identity} to {account} ({title})")
+
+
+def github_remove_key(entry: dict, identity: str, pub_file: Path) -> None:
+    account = entry.get("githubAccount")
+    if not account:
+        return
+    env = gh_env()
+    keys = github_account_keys(account, env)
+    ids = github_key_ids(keys, pub_file)
+    if not ids:
+        print(f"GitHub key for {identity} is not on {account}; nothing to remove")
+        return
+    for key_id in ids:
+        gh_run(["ssh-key", "delete", key_id, "--yes"], env)
+        print(f"removed GitHub key for {identity} from {account} (id {key_id})")
+
+
 ANCHOR_DEF_RE = re.compile(r"^(\s*)-\s+&([A-Za-z0-9._-]+)\s+(age1[a-z0-9]+)\s*$")
 ANCHOR_REF_RE = re.compile(r"^(\s*)-\s+\*([A-Za-z0-9._-]+)\s*$")
 
@@ -655,6 +779,11 @@ def cmd_ssh_stage(args: argparse.Namespace) -> int:
         if args.dry_run:
             print(f"[dry-run] would generate {remote_new} on {target}")
             print(f"[dry-run] would add pending={new_id} to manifest")
+            if entry.get("githubAccount"):
+                print(
+                    f"[dry-run] would add pending GitHub key for {args.identity} "
+                    f"to {entry['githubAccount']}"
+                )
             return 0
         print(f"generating new ed25519 key on {target} at {remote_new}")
         out = ssh_run(
@@ -682,7 +811,14 @@ def cmd_ssh_stage(args: argparse.Namespace) -> int:
         save_manifest(manifest)
         print(f"staged pending={new_id}; committed-public={new_pub_file.relative_to(REPO)}")
 
-    if not args.dry_run:
+    if args.dry_run:
+        if entry.get("githubAccount"):
+            print(
+                f"[dry-run] would add pending GitHub key for {args.identity} "
+                f"to {entry['githubAccount']}"
+            )
+    else:
+        github_ensure_key(entry, args.identity, pub_path(args.identity, new_id))
         old_pub_file = pub_path(args.identity, entry["active"])
         new_pub_file = pub_path(args.identity, new_id)
         changed = update_sops_yaml_for_new_key(old_pub_file, new_pub_file, new_id)
@@ -835,6 +971,11 @@ def cmd_ssh_prune(args: argparse.Namespace) -> int:
             print(f"deleting versioned private key {previous} from {target}:{key_dir}")
             ssh_run(target, REMOTE_DELETE_OLD, [key_dir, previous], sudo=args.sudo)
     if args.dry_run:
+        if entry.get("githubAccount"):
+            print(
+                f"[dry-run] would remove previous GitHub key for {args.identity} "
+                f"from {entry['githubAccount']}"
+            )
         print(f"[dry-run] would remove sops anchors for previous={previous}")
         return 0
 
@@ -843,6 +984,7 @@ def cmd_ssh_prune(args: argparse.Namespace) -> int:
             "warning: --no-remote leaves the old private key in place on the host; "
             "it is no longer trusted after this prune"
         )
+    github_remove_key(entry, args.identity, old_pub_file)
     changed = remove_sops_anchors_for_key(old_pub_file)
     if changed and not args.no_sops_update:
         run_update_sops_keys()
@@ -1560,16 +1702,80 @@ def selftest() -> int:
         assert all(anchor.startswith("s-agents-") for anchor in anchors), (
             "agent-git sops recipients are not restricted to s-agents"
         )
+        _selftest_ssh_github()
         _selftest_email_rotation()
         print(
             "rekey self-test passed: agent-git old/new grace, endpoint preserved, "
-            "s-agents-only recipients; email rotation success/dry-run/failure, "
-            "exactly-once SOPS-recipient notification, portal link + SSID/PSK, no leakage"
+            "s-agents-only recipients; ssh GitHub key add/idempotent/remove; "
+            "email rotation success/dry-run/failure, exactly-once SOPS-recipient "
+            "notification, portal link + SSID/PSK, no leakage"
         )
         return 0
     except Exception as exc:
         print(f"rekey self-test FAILED: {exc}", file=sys.stderr)
         return 1
+
+
+def _selftest_ssh_github() -> None:
+    global gh_env, github_account_keys, gh_run
+    orig = {
+        name: globals()[name]
+        for name in ("gh_env", "github_account_keys", "gh_run")
+    }
+    work = Path(tempfile.mkdtemp(prefix="rekey-github-selftest-"))
+    try:
+        pub = work / "test.pub"
+        pub.write_text(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITESTKEY selftest\n"
+        )
+        keys: list[dict] = []
+        calls: list[list[str]] = []
+        entry = {"githubAccount": "tester"}
+
+        def fake_env() -> dict[str, str]:
+            return {}
+
+        def fake_keys(account: str, env: dict[str, str]) -> list[dict]:
+            assert account == "tester" and env == {}
+            return list(keys)
+
+        def fake_run(args: list[str], env: dict[str, str]):
+            assert env == {}
+            calls.append(list(args))
+            if args[:2] == ["ssh-key", "add"]:
+                keys.append({"id": "42", "key": Path(args[2]).read_text().strip()})
+            elif args[:2] == ["ssh-key", "delete"]:
+                keys[:] = [key for key in keys if key["id"] != args[2]]
+            else:
+                raise AssertionError(f"unexpected gh call: {args}")
+            return None
+
+        globals()["gh_env"] = fake_env
+        globals()["github_account_keys"] = fake_keys
+        globals()["gh_run"] = fake_run
+
+        github_ensure_key(entry, "s-tau", pub)
+        assert calls == [
+            [
+                "ssh-key",
+                "add",
+                str(pub),
+                "--title",
+                f"s-tau rekey {dt.date.today().isoformat()}",
+            ]
+        ], calls
+        calls.clear()
+        github_ensure_key(entry, "s-tau", pub)
+        assert calls == [], "already-present GitHub key must be idempotent"
+        github_remove_key(entry, "s-tau", pub)
+        assert calls == [["ssh-key", "delete", "42", "--yes"]], calls
+        calls.clear()
+        github_remove_key(entry, "s-tau", pub)
+        assert calls == [], "missing GitHub key removal must be a no-op"
+    finally:
+        for name, value in orig.items():
+            globals()[name] = value
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _selftest_email_rotation() -> None:

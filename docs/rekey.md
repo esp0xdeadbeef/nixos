@@ -4,7 +4,8 @@ This repo keeps SSH identity trust and rolling key material in one place:
 
 - `ssh-keys/manifest.json` is the trust manifest. Each identity has an
   `active` generation, an optional `pending` replacement, and an optional
-  `previous` grace generation.
+  `previous` grace generation. Hosts whose user key must authenticate to
+  GitHub over SSH set `githubAccount` (the account login).
 - `ssh-keys/deadbeef/<identity>/<key-id>.pub` holds the checked-in public keys.
 - `library/ssh-keys.nix` is the only reader. Consumers ask for
   `trustedKeysFor` / `trustedKeysForAll`; there is no date-based glob and no
@@ -69,12 +70,15 @@ Safety rules enforced by the script:
 Identities without `sshTarget`/`keyPath` metadata (e.g. `s-agents` or
 `l-esp-alt`) need `--ssh-target` and `--key-path` on `stage`/`verify`/`promote`.
 
-`s-agents` is also the SSH identity of the `s-agents` user and its GitHub
-account. After rotating `s-agents`, add the new public key to GitHub
-(`gh ssh-key add ~/.ssh/id_ed25519.pub --title 's-agents rekey ...'`) before
-relying on pushes from `s-agents`; the old `previous` key remains valid on
-GitHub during the grace period. Do not revert the host symlink to the old key
-to work around a missing upload.
+For identities with `githubAccount`, `stage` adds the pending public key to
+that GitHub account with `gh ssh-key add` and `prune` removes the previous
+public key with `gh ssh-key delete` (matched by key material, not title). This
+replaces the old manual upload step for hosts that push over SSH. Run the
+script from a host where `gh auth login` is authenticated as that account with
+the `admin:public_key` scope; the stored `gh auth login` session is preferred
+over an exported `GH_TOKEN`, which is often a repo-scoped token without key
+management permission. The old `previous` key remains valid on GitHub during
+the grace period and is removed only by `prune`.
 
 SSH host keys (`/persist/etc/ssh/ssh_host_ed25519_key`) and `known_hosts` are a
 separate rotation problem and are not handled by this manifest.
