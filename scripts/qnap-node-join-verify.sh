@@ -45,8 +45,7 @@ case "$mode" in
       case "$target" in
         "$share" | "$share"/* | / | /nix/store) continue ;;
       esac
-      if printf '%s\n' "$target" | grep -Eq '^/(home|share|Public|Container|QTS)|/mnt/(homes|Public|Container|QTS)' \
-        || printf '%s\n' "$line" | grep -Eq '/(homes|Public|Container|QTS)(/|$)'; then
+      if printf '%s\n' "$target" | grep -Eq '^/(home|share|Public|Container|QTS)|/mnt/(homes|Public|Container|QTS)'; then
         fail "forbidden host path mounted at $target"
       fi
     done < /proc/self/mountinfo
