@@ -61,6 +61,7 @@ in
     # interactive user through it; s-nodus does not import
     # profiles.nixos.base.default, which would normally pull this in).
     (relativeRepo.module "modules/nixos/local-users.nix")
+    (relativeRepo.module "modules/nixos/container-cross-build.nix")
 
     # Join the nebula overlay (100.64.0.18) so s-nodus can reach -- and
     # offload builds to -- the fleet's remote builders, and read secrets via
