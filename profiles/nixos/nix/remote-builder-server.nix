@@ -10,19 +10,6 @@ in
   options.local.nix.remoteBuilderServer = {
     enable = lib.mkEnableOption "serve this host as an ssh-ng remote builder to other hosts";
 
-    emulateSystems = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      description = ''
-        Foreign systems whose binaries may run through binfmt (e.g.
-        `aarch64-linux`) for manual tools on this host. Nix builds are
-        deliberately NOT enabled for them: use the host's
-        `<host>-cross-x86_64` flake output instead. Letting the daemon accept
-        emulated systems makes an accidental native aarch64 graph spawn
-        hundreds of qemu-aarch64 workers on an x86_64 builder.
-      '';
-    };
-
     cacheSigningKeyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -69,18 +56,6 @@ in
     # without relaxing `require-sigs`. The file is materialised (from SOPS) by
     # the host module; this only points nix at it.
     nix.settings.secret-key-files = lib.mkIf (cfg.cacheSigningKeyFile != null) [ cfg.cacheSigningKeyFile ];
-
-    # Register binfmt so a single manual foreign-platform tool (for example the
-    # aarch64 bootctl invoked by mk-sd-image.sh) can run, but keep those systems
-    # OUT of nix.settings.extra-platforms. The NixOS binfmt module otherwise
-    # adds them, which makes a detached `nix build .#nixosConfigurations.s-nodus`
-    # or a native aarch64 nixos-rebuild re-exec realise the whole graph under
-    # qemu-aarch64 (incident on s-sigma 2026-12-27: 1175 qemu-aarch64 processes,
-    # load ~100). With extra-platforms unchanged, Nix rejects a foreign-system
-    # derivation locally with a platform mismatch instead of emulating it. The
-    # cross variants produce x86_64-linux derivations, which build natively.
-    boot.binfmt.emulatedSystems = cfg.emulateSystems;
-    boot.binfmt.addEmulatedSystemsToNixSandbox = false;
 
     # The official NixOS module for serving the store over SSH using the
     # modern `nix-daemon --stdio` (`ssh-ng`) protocol, matching the NixOS wiki's

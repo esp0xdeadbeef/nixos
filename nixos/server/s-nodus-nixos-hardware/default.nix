@@ -241,9 +241,9 @@ in
       sopsFile = relativeRepo.sourcePath "secrets/s-nodus.yaml";
     });
 
-  # s-nodus is a server-class client: it may offload to the whole builder
-  # fleet (s-sigma/s-tau, both serving aarch64-linux), unlike a laptop, which
-  # never uses another laptop as a builder.
+  # s-nodus is a server-class client: it offloads cross builds to the x86_64
+  # builder fleet (s-sigma/s-tau and the x86_64 laptops); there are no
+  # aarch64-linux builders.
   local.nix.remoteBuilderClient.class = "server";
 
   # Persistent SSH host identity, shared with sops (`persist-root-ssh` uses

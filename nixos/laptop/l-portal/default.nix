@@ -8,6 +8,9 @@
 let
   hostName = builtins.baseNameOf (builtins.dirOf __curPos.file);
   sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
+  builderCacheKeyFor = host: lib.removeSuffix "\n" (
+    lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/builder-cache/${host}.pub")
+  );
 in
 {
   imports = [
@@ -29,7 +32,6 @@ in
     profiles.nixos.users.deadbeef-sops
     profiles.nixos.users.sudo-nopasswd
     profiles.nixos.nix.remote-builder-client
-    profiles.nixos.nix.remote-builder-server
 
     inputs.disko.nixosModules.disko
     inputs.sops-nix.nixosModules.sops
@@ -76,42 +78,20 @@ in
 
   # Automatic upgrades and fleet-prebuild use l-portal-cross-x86_64 instead of
   # the native aarch64 graph. Its derivations are x86_64-linux, so the x86_64
-  # builders compile them natively and fleet-prebuild does not emulate native
-  # l-portal under qemu-aarch64 on s-sigma. The built system is still aarch64;
-  # manual native rebuilds remain available through the l-portal attribute.
+  # builders compile them natively; no aarch64 builder or binfmt is used.
   local.nix.autoUpgrade.crossBuild = true;
 
-  local.nix.remoteBuilderServer = {
-    enable = true;
-    # l-portal is the fleet's native aarch64 builder (ThinkPad X13s, Snapdragon
-    # 8cx Gen 3). No binfmt: it serves aarch64 directly. It is the weakest host
-    # (8 cores, 14 GiB, passively cooled), so it is capped to ~2 build cores.
-    clients = {
-      l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
-      l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
-      s-gamma.keys = sshKeys.trustedKeysFor "remote-builder/s-gamma";
-      s-sigma.keys = sshKeys.trustedKeysFor "remote-builder/s-sigma";
-      # s-nodus (BPI-R4 Pro 4E): 4-core aarch64 board with 4 GiB of RAM.  Its
-      # large closures cannot be built on the board, so it offloads here -- and
-      # l-portal is the native aarch64 builder, so this is the one s-nodus most
-      # wants to reach.  Small config derivations still build locally
-      # (nix.settings.max-jobs = 2) so the board can bootstrap when no builder
-      # is reachable.
-      s-nodus.keys = sshKeys.trustedKeysFor "remote-builder/s-nodus";
-      s-tau.keys = sshKeys.trustedKeysFor "remote-builder/s-tau";
-    };
-  };
-
+  # l-portal must not build locally: all builds go to the x86_64 remote
+  # builders (cross closures carry system=x86_64-linux). It is not an aarch64
+  # builder for anyone else either.
   local.nix.remoteBuilderClient = {
-    self = "l-portal-builder";
     class = "laptop";
+    trustedBuilderKeys = [ (builderCacheKeyFor "s-sigma") ];
+    trustedSubstituterCaches = [ "numtide" ];
   };
 
-  # Limit the daemon to ~2 build cores: at most 2 concurrent single-core jobs
-  # for local and offloaded builds alike, leaving the rest of the SoC free for
-  # the portal's own duties.
   nix.settings = {
-    max-jobs = 2;
+    max-jobs = 0;
     cores = 1;
   };
   networking.networkmanager.enable = true;

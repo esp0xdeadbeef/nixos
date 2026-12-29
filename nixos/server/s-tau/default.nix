@@ -63,7 +63,6 @@ in
   local.nix.remoteBuilderServer = {
     enable = true;
     cacheSigningKeyFile = config.sops.secrets.nix-cache-signing-key.path;
-    emulateSystems = [ "aarch64-linux" ];
     clients = {
       l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
       l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";

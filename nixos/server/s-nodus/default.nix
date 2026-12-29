@@ -27,6 +27,7 @@ let
   builderCacheKeyFor = host: lib.removeSuffix "\n" (
     lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/builder-cache/${host}.pub")
   );
+  cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
 in
 {
   imports = [
@@ -212,9 +213,9 @@ in
       sopsFile = relativeRepo.sourcePath "secrets/s-nodus.yaml";
     });
 
-  # s-nodus is a server-class client: it may offload to the whole builder
-  # fleet (s-sigma/s-tau, both serving aarch64-linux), unlike a laptop, which
-  # never uses another laptop as a builder.
+  # s-nodus is a server-class client: it offloads cross builds to the x86_64
+  # builder fleet (s-sigma/s-tau and the x86_64 laptops); there are no
+  # aarch64-linux builders.
   local.nix.remoteBuilderClient.class = "server";
 
   # s-sigma signs everything it realises with its binary-cache key, so a
@@ -225,6 +226,7 @@ in
   # (secrets/s-sigma-root.yaml, nix-cache-signing-key).
   local.nix.remoteBuilderClient.trustedBuilderKeys = [
     (builderCacheKeyFor "s-sigma")
+    cacheIdentities.caches.fleet.publicKey
   ];
 
   # s-sigma substitutes from cache.numtide.com, so the closure it hands us
@@ -337,24 +339,11 @@ in
   # unless the flakes experimental feature is enabled.
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
-  # Mostly-remote builds, with a small local allowance.
-  #
-  # The board has 4 Cortex-A73 cores and 4 GiB of RAM, and large closures are
-  # far beyond what it can build locally -- an attempt gets SIGKILLed by the OOM
-  # killer.  Those must go to the ssh-ng builders from
-  # profiles.nixos.nix.remote-builder-client.
-  #
-  # max-jobs was 0, which sends EVERY derivation to the builders.  That is
-  # wrong during bootstrap: the builders are reached over nebula, nebula needs
-  # the secrets, and the secrets need a rebuild -- so with no builder reachable
-  # the board cannot rebuild itself at all, not even the trivial config
-  # derivations (users-groups.json, vconsole.conf).
-  #
-  # A small allowance lets those tiny derivations build locally while the large
-  # ones still go remote on their own merits (they are far slower to build than
-  # to send), and a local rebuild now works before nebula is up.  Swap is sized
-  # for it: a 64 GiB file on the NVMe root plus zram, see swapDevices below.
-  nix.settings.max-jobs = 2;
+  # Mandatory remote builds: the board never builds locally (max-jobs = 0).
+  # All builds are cross closures with system=x86_64-linux dispatched to the
+  # x86_64 remote builders (s-sigma/s-tau) and copied back signed. No aarch64
+  # builder or binfmt is available on the fleet.
+  nix.settings.max-jobs = 0;
 
   # Evaluation of the network-* pipeline happens on this host and needs more
   # memory than the board's 4 GiB: it peaks around 3.3 GiB and an on-board

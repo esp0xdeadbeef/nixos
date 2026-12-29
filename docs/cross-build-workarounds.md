@@ -23,15 +23,15 @@ in the graph has `system = x86_64-linux` (the only other system values are Nix-i
 `builtin` fetchurl derivations, which never invoke a platform builder); the
 built system is still aarch64.
 
-- **Never realise a native aarch64 attribute on x86_64.** The fleet's x86_64
-  builders (`s-sigma`, `s-tau`) keep binfmt only for manual single tools (such as
-  `mk-sd-image.sh`'s `bootctl`) and set
-  `boot.binfmt.addEmulatedSystemsToNixSandbox = false`, so Nix does not accept
-  aarch64 derivations locally; an accidental native graph now fails loudly with
-  a platform mismatch instead of spawning qemu-aarch64. `s-sigma-builder` and
-  `s-tau-builder` advertise only `x86_64-linux`; native aarch64 offload goes to
-  `l-portal-builder`, and cross closures build on any x86_64 builder. The
-  `mk-sd-image.sh` scripts also refuse a native aarch64 attribute on x86_64.
+- **Never realise a native aarch64 attribute on x86_64.** `s-sigma` and
+  `s-tau` have no emulated aarch64 binfmt/extra-platforms at all and never
+  advertise an aarch64-linux builder; an accidental native aarch64 graph fails
+  loudly with a platform mismatch instead of spawning qemu-aarch64. Every
+  aarch64 target is built as its `<host>-cross-x86_64` graph (x86_64-linux
+  derivations) on those x86_64 builders. There is no aarch64 builder in the
+  fleet: `l-portal` is mandatory-remote (`max-jobs = 0`) like `s-nodus` and is
+  not a builder server. The `mk-sd-image.sh` scripts also refuse a native
+  aarch64 attribute on x86_64.
 - **Always pass `--no-reexec` to `nixos-rebuild` when deploying a cross build
   from an x86_64 builder.** nixos-rebuild-ng re-execs into the built system's
   `config.system.build.nixos-rebuild` — for an aarch64 target that is an

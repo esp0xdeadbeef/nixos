@@ -98,8 +98,8 @@ in
   # authority: two independent timers enumerate the same closure and start the
   # same derivations concurrently, and nothing in harmonia offers a claim or
   # lock, so duplicate work is the default rather than the exception. s-sigma is
-  # the authority because it is the host that already realises the aarch64
-  # closures and has the RAM to evaluate the router configs (measured: a normal
+  # the authority because it is the host that realises the cross x86_64
+  # closures for aarch64 targets and has the RAM to evaluate the router configs (measured: a normal
   # guest costs ~1 GiB, a router config ~21 GiB, so this is not a job for a
   # laptop or a 16 GiB CI runner).
   #
@@ -136,7 +136,6 @@ in
     excludeBuilders = [
       "l-envil-builder"
       "l-esp-builder"
-      "l-portal-builder"
     ];
 
     # 64 cores. The shared default of 8 leaves most of the machine idle, which
@@ -154,7 +153,6 @@ in
     # The public half goes in each client's
     # local.nix.remoteBuilderClient.trustedBuilderKeys.
     cacheSigningKeyFile = config.sops.secrets.nix-cache-signing-key.path;
-    emulateSystems = [ "aarch64-linux" ];
     clients = {
       l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
       l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
