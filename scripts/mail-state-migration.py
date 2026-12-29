@@ -197,7 +197,13 @@ spec:
             return manifest_local(self.source_root, STATE_PATHS)
         if self.args.local_source_root:
             return manifest_local(self.source_root, STATE_PATHS)
-        cmd = f"python3 -c {q(MANIFEST_CODE)} / {' '.join(map(q, STATE_PATHS))}"
+        manifest_cmd = f"exec \"$PY\" -c {q(MANIFEST_CODE)} / {' '.join(map(q, STATE_PATHS))}"
+        cmd = (
+            'PY=$(command -v python3 || true); '
+            'if [ -z "$PY" ]; then PY=$(ls -d /nix/store/*-python3-*/bin/python3 2>/dev/null | head -n1); fi; '
+            '[ -x "$PY" ] || { echo "python3 not found on source" >&2; exit 1; }; '
+            + manifest_cmd
+        )
         out = run(ssh_cmd(self.args.source_ssh, cmd, self.args.source_ssh_proxy)).strip()
         return json.loads(out)
 
