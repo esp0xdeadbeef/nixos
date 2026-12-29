@@ -3,7 +3,7 @@
     {
       "id": "p2-formatter-gate",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P200",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-3",
       "task": "Make the formatting gate real: decide with the owner whether flake.nix may gain a checks.<system>.formatting output, then make `nix flake check` / `nix fmt --check` fail on nixpkgs-fmt drift without reformatting unrelated files. Do not touch protected prod-network paths.",
@@ -18,7 +18,7 @@
     {
       "id": "p2-per-host-duplication-sweep",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P201",
       "branch": "testing",
       "source": "improvement.md#per-host-duplication-instead-of-profiles-full-fleet-migration",
       "task": "Continue the category-by-category sweep of host hardware/*.nix files for duplicated settings that belong in a shared profile. Migrate only genuine sibling duplicates, one host per commit, leaving machine-specific disk/key/hardware facts in the host.",
@@ -33,7 +33,7 @@
     {
       "id": "p2-build-distribution-activation",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P202",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-6",
       "task": "Finish activation of the already-configured fleet binary cache and prebuild authority: verify the cache server, signing-key secret wiring and single prebuild authority, then enable the client cache profile on hosts one at a time with a rollback path. Keep activation operator-approved; do not deploy from this issue unless explicitly authorized.",
@@ -48,7 +48,7 @@
     {
       "id": "p2-s-nodus-reactivation",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P203",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-7",
       "task": "Close the s-nodus generation drift by validating the mtk-eth-tso-off unit and current network generation on the board after an approved aarch64 build/deploy window; do not run an unapproved switch on the live board and do not touch protected prod-network surfaces.",
@@ -63,7 +63,7 @@
     {
       "id": "p2-router-host-naming",
       "repo": "nixos",
-      "priority": "P3",
+      "priority": "P204",
       "branch": "testing",
       "source": "improvement.md#host-naming-routers",
       "task": "Prepare the router host naming migration plan (s-router-prod -> s-router-neon-prod, s-router-neon -> s-router-neon-new, etc.) without touching protected prod-network/prod, prod-network/current, protected host configs or prod secrets. The plan must wait for explicit per-session operator permission naming exact protected files and a rebuild window.",
@@ -78,7 +78,7 @@
     {
       "id": "p2-renderer-fleet-upstream-contract",
       "repo": "nixos",
-      "priority": "P3",
+      "priority": "P205",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-8",
       "task": "Track the upstream renderer contract blocker (canonical realization content and equal-cost-multipath member set) and the staged proof that removes the blocked status once the producer emits them; avoid inventing network semantics in renderers and do not touch legacy spec documents or protected prod paths.",
@@ -93,7 +93,7 @@
     {
       "id": "p2-password-manager-browser-sync-research",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P206",
       "branch": "testing",
       "task": "Research, choose and implement the best open-source/free-license password manager and Google-free browser profile/history sync for private and business use in the k3s context platform. Do not assume a product: compare 1Password's zero-knowledge client-side model (master password + locally generated Secret Key, server stores only encrypted vaults, 2FA gates login not decryption; not self-hostable) against open-source self-hostable alternatives such as Vaultwarden/Bitwarden, Passbolt, KeePassXC/KeeWeb + WebDAV/Syncthing and any better option. Prefer the most permissive/free license feasible (MIT/BSD/Apache/public-domain first; document any copyleft/AGPL tradeoff), active maintenance, security track record/audits, apps for desktop/mobile plus real browser extension, E2E encryption, 2FA/WebAuthn/SSO options, backup/restore, and secure usability for non-technical family/business users. Implement the chosen password-manager workload in the private context and, if isolation requires, business context: own SOPS secrets, PVC, encrypted backups/restore test, TLS/ingress from SOPS domains, registrations closed, admin surface restricted, no plaintext secrets/logs, no dependency on shared Authentik for vault decryption, browser extension + native/mobile clients tested, docs/decision record included. Implement/choose Google-free browser profile + history/bookmark/tab sync: evaluate Firefox Sync self-hosted (syncstorage-rs/tokenserver or existing NixOS/k3s profile), xBrowserSync, Floccus and alternatives; do not use Google Sync or silently depend on Google; keep password sync off in browser and use the chosen password-manager extension; support separate private/business profiles/contexts, self-hosted encrypted sync storage, backup/restore, browser/app compatibility and clear onboarding. Respect the autonomous-pentesting URS/privacy/portal/auth boundaries and the k3s context model; include a concise license/security/usability comparison table, hermetic tests/mock services where possible, and no private domains/keys/secrets in repo/logs/tests. Use existing tooling where possible rather than inventing a custom password/browser-sync service.",
       "acceptance": "Show the comparison table and documented decision for password manager + browser sync (license, audit/security, clients/apps/browser extension, self-hostability, maintenance, migration/export, backup); show the implemented private/business context manifests/config, SOPS/PVC/backup/restore tests, TLS/domain/auth lockdown, no plaintext secrets in logs/tests, and browser-extension/mobile/desktop compatibility evidence; show Google-free browser profile/history sync setup with encrypted self-hosted storage, separate profiles/contexts, password sync disabled, backup/restore and hermetic tests; run nix flake check/existing checks and confirm protected prod-network paths untouched."
@@ -101,7 +101,7 @@
     {
       "id": "p2-agent-browser-access-leak-logging",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P207",
       "branch": "testing",
       "task": "Give agents in the k3s cluster safe browser access through a context-scoped browser service/proxy and log that access outside the agent's own context so leaked credentials/tokens/passwords can be detected and surfaced in the future management/status interface. Provide a browser-access capability per context (e.g. headless Chromium/Playwright sidecar or browser service exposed through the generic async MCP/capability broker) with per-context network/egress proxy, ephemeral browser profiles/cookies/storage, download policy, and context-scoped auth; agents must not bypass the browser proxy with direct egress where policy forbids it. Implement an independent, append-only browser audit/egress log that the agent cannot read, alter, or suppress: record sanitized URL/query/header/body metadata, destination, context/task identity, timestamp and detected secret/token/password patterns or known-secret matches; redact/hash all secret values so the audit/status UI never stores or shows plaintext credentials. Detect when a model/agent (for example an abliterated model trying to search the web) sends tokens/passwords/keys to search engines or any external site, generate an alert/status event for the management interface (and operator notification per policy), and preserve evidence metadata without payload secrets. Breakglass/operator god-mode is explicitly exempt from this logging restriction, but normal private/business/testing/pentest contexts are not. Respect URS privacy/record/egress/scope rules (no client payloads in central logs except sanitized metadata, no secrets in logs, fail-closed egress, no protected prod-network changes); add hermetic mock-browser/mock-egress tests for normal browsing, URL/query/header/body token/password detection, redaction, external-log tamper resistance, context isolation, direct-egress bypass denial, breakglass exemption, and status/alert integration.",
       "acceptance": "Show the context-scoped browser service/proxy + MCP integration, per-context egress/NetworkPolicy isolation and ephemeral profile behavior; show the independent browser/leak audit log schema and tamper-resistance/retention, status/alert integration and sanitized management-interface events; run hermetic tests with fake browser traffic and fake tokens/passwords proving detection of leaked credentials in search/query/header/body, redaction (no plaintext values stored/logged/shown), context isolation, direct-egress bypass denial, breakglass exemption, and alert/status delivery; run nix flake check/existing checks and confirm protected prod-network paths/secrets untouched."
