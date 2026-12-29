@@ -100,3 +100,19 @@ cuts require authenticated panel actions. Specifically:
 4. Cut over the website per record, run `prod-mail-website-monitor.py --all
    --jsonl <sanitized-file>` continuously, and request operator approval before
    removing old s-gamma state.
+
+## Latest probe (blocker record)
+
+- Monitor fix pushed: `openssl s_client -quit` is unsupported by the Nix
+  OpenSSL build; removing it makes `tls_ok` and `cert_days_ok` true for the
+  live zone edges. Pre-cutover monitor still reports 8 failures: stale
+  provider records (2 mismatches per zone), missing primary-zone inventory,
+  and s-delta edge certificate SPKI not matching the s-gamma mail TLSA pin
+  (DANE pin resolves to the legacy s-gamma mail certificate).
+- Registrar/DNS credential probes returned:
+  `NO_REGISTRAR_OR_DNS_API_SECRET_FILE` and
+  `NO_CREDENTIAL_KEYS_IN_SDELTA_SOPS`; `docs/registrar-panel-blocker.md`
+  begins `# BLOCKED: remaining registrar actions need a login this automation
+  cannot hold`. The validated plan is 24 actions with rollback JSON (mode 0600)
+  but cannot be applied without the operator's authenticated panel session or
+  a narrowly scoped DNS API token in SOPS.
