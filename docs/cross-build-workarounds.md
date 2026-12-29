@@ -180,6 +180,29 @@ The checker rejects `#!/bin/bash`, `#!/bin/sh`, any interpreter outside
 the x86_64 build bash). `scripts/test-cross-build-guard.sh` covers both the
 reject and accept cases hermetically.
 
+Verified on 2026-12-29:
+
+- Cross FRR build from x86_64 (`system=x86_64-linux`): the rebuilt output is
+  `/nix/store/zjzscxi0fsp3nz913zbvs0ciyafrssvp-frr-aarch64-unknown-linux-gnu-10.7.1`;
+  `scripts/check-frr-cross-shebangs.sh` passed with every shell helper pointing
+  at `/nix/store/30vd910d69kjmg53p8akmjd55n0z3bfr-bash-interactive-aarch64-unknown-linux-gnu-5.3p20/bin/{bash,sh}`
+  and no `/bin/bash` or `/bin/sh` left. The build ran on x86_64 with no
+  `qemu-aarch64` child processes (sampled max count 0).
+- `scripts/deploy-cross.sh boot .#s-nodus-cross-x86_64 --target-host
+  deadbeef@100.64.0.18 --sudo` from `s-sigma` deployed and rebooted `s-nodus`
+  into `/nix/store/4b67xy2qs8ycmnabbwcsv9pvmbcygj75-nixos-system-s-nodus-sd-card-26.11.20261228.c0e0185`;
+  host state `running` with no failed units and all 16 rendered containers
+  running.
+- In `upstream-selector`, `frr.service` is `active (running)`, `vtysh -d bfdd
+  -c 'show bfd peers brief'` shows all four peers `up` (policy/upstream fabric
+  pairs 10.1.0.20/21, 10.1.0.22/23 and their ULA equivalents), and both
+  `ip route show table 1007` and `table 1008` have the ECMP default via
+  10.1.0.20 and 10.1.0.22.
+- A temporary client namespace on the `ap-clients-vpn` bridge (10.2.31.50 /
+  fd42:dead:beef:231::50) reached both Cloudflare anycast endpoints through the
+  VPN path: IPv4 1.1.1.1 3/3 ping + HTTPS, IPv6 2606:4700:4700::1111 3/3 ping
+  + HTTPS. The test namespace and veth were removed afterwards.
+
 ## Disabled, not fixed
 
 | package | why |
