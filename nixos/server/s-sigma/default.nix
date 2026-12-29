@@ -88,7 +88,7 @@ in
 
   # The single prebuild authority for the fleet.
   #
-  # `improvement.md` ("Multi-site build coordination") requires exactly one
+  # The fleet build coordination contract requires exactly one
   # authority: two independent timers enumerate the same closure and start the
   # same derivations concurrently, and nothing in harmonia offers a claim or
   # lock, so duplicate work is the default rather than the exception. s-sigma is

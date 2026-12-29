@@ -115,10 +115,10 @@ is recorded here for the manager repository.
   existing fix or in-progress change before starting duplicate work. Prod-
   critical P0/P1 fixes still push directly to main when no existing fix covers
   them.
-- **Improvement conversion**: actionable items from `improvement.md` are
-  recorded as P2/P3 entries in `agent-queue/testing-queue.json`, each with
-  `acceptance` and machine-checkable `acceptance_checks`. They are not P0
-  backlog entries and are never pushed to `main` directly.
+- **Issue backlog**: actionable future/testing work is recorded as P2xx entries in
+  `agent-queue/testing-queue.json`, each with `acceptance` and machine-checkable
+  `acceptance_checks`. They are not P0 backlog entries and are never pushed to
+  `main` directly.
 - **Orchestration**: reuse existing tooling only — `nix flake check --no-build`
   and targeted `nix eval` for config contracts, `nix-eval-jobs`/Hydra
   jobset evaluation where a cluster job is wanted, and the existing
