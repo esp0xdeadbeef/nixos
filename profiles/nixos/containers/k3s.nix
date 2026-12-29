@@ -360,7 +360,7 @@ in
         owner = "root";
         group = "root";
         mode = "0400";
-        restartUnits = [ "k3s.service" "k3s-agent.service" ];
+        restartUnits = [ "k3s.service" ];
       };
 
       "k3s_encryption_config" = {
