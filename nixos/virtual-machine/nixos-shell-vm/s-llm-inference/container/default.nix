@@ -76,6 +76,7 @@ in
       imports = [
         (relativeRepo.module "profiles/nixos/containers/nixos-container")
         profiles.nixos.workstation.password-cracking
+        profiles.nixos.llm.ollama-base
         profiles.nixos.llm.ollama-gpu-ready
         profiles.nixos.llm.ollama-smoke-test
         ./network.nix
@@ -86,12 +87,10 @@ in
         inherit (config.nixpkgs.config) cudaCapabilities cudaForwardCompat;
       };
 
+      # Generic ollama-base profile supplies enable/package/host 0.0.0.0/port;
+      # this container is the deliberately exposed inference endpoint on vlan3.
       services.ollama = {
-        enable = true;
-        package = ollamaPackage;
         models = "/var/lib/ollama/models";
-        host = "0.0.0.0";
-        port = 11434;
         environmentVariables.OLLAMA_KEEP_ALIVE = "5m";
       };
 

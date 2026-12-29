@@ -7,6 +7,11 @@
   services.ollama = {
     enable = true;
     package = lib.mkDefault pkgs.ollamaForHost;
+    # Generic Ollama-host profile: every host listens on all interfaces so the
+    # listener shape is uniform; the NixOS firewall remains the single exposure
+    # control (closed unless a host explicitly allows 11434 on specific
+    # interfaces or globally).
+    host = lib.mkDefault "0.0.0.0";
 
     # ARTEX/PentAGI require at least 32K context; Ollama's default runtime
     # context (4096) makes even a short chat fail with "prompt is longer than
@@ -24,6 +29,13 @@
     # ollama-model-loader is the single writer that syncs that store.
     syncModels = lib.mkDefault (config.services.ollama.loadModels != [ ]);
   };
+
+  # All Ollama hosts bind 0.0.0.0; the firewall is the exposure control. Allow
+  # the local sandbox bridges on every host, never overlay/Wi-Fi/LAN. Only
+  # deliberately exposed endpoints (s-llm-inference container) add the global
+  # allowedTCPPorts = [ 11434 ] on top.
+  networking.firewall.interfaces.podman0.allowedTCPPorts = [ config.services.ollama.port ];
+  networking.firewall.interfaces.virbr0.allowedTCPPorts = [ config.services.ollama.port ];
 
   # `ollama rm` only deletes blobs referenced by a manifest, so staging
   # leftovers such as `blobs/split-gguf-*` from obsolete split-GGUF imports
