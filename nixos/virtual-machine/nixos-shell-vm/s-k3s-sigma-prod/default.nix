@@ -81,6 +81,7 @@ in
     profiles.nixos.network.nebula-cluster
     ../s-k3s-tau/ingress.nix
     ../s-k3s-tau/mail.nix
+    ../s-k3s-web.nix
     ./autopersist.nix
     ./home-page.nix
   ];

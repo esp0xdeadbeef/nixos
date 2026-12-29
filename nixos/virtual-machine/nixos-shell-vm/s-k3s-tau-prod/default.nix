@@ -78,6 +78,7 @@ in
     profiles.nixos.containers.k3s
     profiles.nixos.network.nebula-cluster
     ../s-k3s-tau/mail.nix
+    ../s-k3s-web.nix
   ];
 
   services.k3s.nodeLabel = [
