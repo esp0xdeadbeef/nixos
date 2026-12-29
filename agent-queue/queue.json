@@ -1,13 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-cobalt-clients-vpn-ipv6-egress-whataremyips",
-      "repo": "nixos",
-      "priority": "P0",
-      "task": "Fix intermittent IPv6 egress flapping on the production cobalt-clients-vpn network and make the HAT/FAT catch the intermittent behavior, not just a single snapshot. Live production s-nodus (100.64.0.18) serves the cobalt-clients-vpn tenant/network plane (10.2.31.0/24 + fd42:dead:beef:231::/64; cobalt-clients-vpn is the tenant/plane name, not an SSID \u2014 the actual SSID is derived from the Wi-Fi seed at runtime); IPv4 works and IPv6 egress has been observed both failing and working at different times, so a one-shot 'it works now' check is insufficient. Analyze why it sometimes fails: investigate the full path through client/Wi-Fi/access tenant, ND/RA/DHCPv6, FRR/BFD session flaps, upstream-selector IPv6 ECMP/default routes, WireGuard/provider exit, NAT66/firewall/conntrack/MTU/PMTU, provider or core-vpn-onyx/core-vpn-opal transitions, and any time-series/telemetry/HAT logs. Root-cause in the owning layer (prod model/renderer/host containment/NAT66/firewall/RA/WireGuard/provider as applicable) and do not assume the model is correct. HAT/FAT coverage: the current emulated cobalt FAT/HAT renders prod-network/testing and checks fake-world IPv6 once, passing while prod .18 intermittently fails; it must also render/exercise the production cobalt-clients-vpn path and fail before the fix and pass after, including repeated/soak probes, session/route/upstream flap or failover scenarios and stale-state/conntrack checks. Add explicit HAT/FAT probes from a cobalt-clients-vpn client (wired and emulated Wi-Fi/VPN client) for IPv6 connectivity/DNS/MTU over repeated intervals and failover; record before/after evidence and stability over repeated runs; do not touch protected prod-network paths or secrets.",
-      "acceptance": "Show the root-cause analysis/evidence for the intermittent failure (timeline/telemetry/logs and owning layer); show the fix diff and why it addresses the flap not just a lucky current state; show HAT/FAT probes for production cobalt-clients-vpn path (wired + emulated Wi-Fi/VPN) that failed before and pass after, including repeated/soak/flap/failover checks and MTU/DNS/IPv6 reachability; prove the fix in the owning layer and run relevant eval/tests; do not touch protected prod-network paths/secrets; report evidence honestly and push to main."
-    },
-    {
       "id": "p0-stale-queue-remediation-agent",
       "repo": "nixos",
       "priority": "P0",
