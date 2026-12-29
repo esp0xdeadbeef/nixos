@@ -6,7 +6,6 @@
 let
   rootfs = pkgs.runCommand "k3s-web-rootfs-${revision}" { } ''
     mkdir -p $out/bin $out/tmp $out/var/lib/web/branding
-    ln -s ${webPackage}/bin/webpage $out/bin/webpage
     ln -s ${pkgs.bash}/bin/bash $out/bin/sh
     ln -s ${pkgs.coreutils}/bin/mkdir $out/bin/mkdir
     ln -s ${pkgs.coreutils}/bin/chown $out/bin/chown
@@ -16,7 +15,7 @@ in
 pkgs.dockerTools.buildLayeredImage {
   name = "k3s-web";
   tag = revision;
-  contents = [ rootfs ];
+  contents = [ rootfs webPackage ];
   config = {
     Entrypoint = [ "/bin/webpage" ];
     Cmd = [ ];

@@ -88,7 +88,7 @@ let
               local link="$state/web-image.tar"
               local tag_file="$state/web-image.tag"
               local rev_file="$state/web-image.revision"
-              local snapshot webpkg expr image rev
+              local webpkg expr image rev
 
               if [[ ! -f "$checkout/flake.nix" ]] \
                 || ! git -C "$checkout" rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -105,26 +105,19 @@ let
                 return 0
               fi
               echo "k3s-image-builder: building web image for $guest at $rev"
-              snapshot=$(mktemp -d) || return 1
-              if ! git -C "$checkout" archive --format=tar "$rev" \
-                | tar -x -C "$snapshot"; then
-                rm -rf -- "$snapshot"
-                return 1
-              fi
               if ! webpkg=$(nix --extra-experimental-features 'nix-command flakes' \
                 build --no-link --print-out-paths --option builders "" \
-                --no-update-lock-file --no-write-lock-file "path:$snapshot#default"); then
-                rm -rf -- "$snapshot"
+                --no-update-lock-file --no-write-lock-file "path:$checkout#default"); then
                 return 1
               fi
-              expr=$(mktemp --suffix=.nix) || { rm -rf -- "$snapshot"; return 1; }
+              expr=$(mktemp --suffix=.nix) || return 1
               cat > "$expr" <<EOF
       let
         nixos = builtins.getFlake "path:/home/deadbeef/github/nixos";
         pkgs = nixos.inputs.nixpkgs.legacyPackages.x86_64-linux;
       in
       import (nixos.outPath + "/nixos/virtual-machine/nixos-shell-vm/s-k3s-web-image.nix") { inherit pkgs; } {
-        webPackage = builtins.storePath "$webpkg";
+        webPackage = $webpkg;
         revision = "$rev";
       }
       EOF
@@ -132,11 +125,9 @@ let
                 build --impure --no-link --print-out-paths --option builders "" \
                 --no-update-lock-file --no-write-lock-file --expr "import $expr"); then
                 rm -f -- "$expr"
-                rm -rf -- "$snapshot"
                 return 1
               fi
               rm -f -- "$expr"
-              rm -rf -- "$snapshot"
               ln -sfn "$image" "$link"
               printf 'k3s-web:%s\n' "$rev" > "$tag_file.tmp" || return 1
               mv -f "$tag_file.tmp" "$tag_file" || return 1
