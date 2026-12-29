@@ -17,7 +17,6 @@
   #   source = "${pkgs.jruby}/lib/jruby.jar";
   # };
 
-  programs.wireshark.enable = true;
   # also check nix-index btw :)
   # services.locate = {
   #   enable = true;
@@ -74,8 +73,6 @@
     python3.pkgs.pygraphviz
     podman-compose
     tcpdump
-    wireshark
-    tshark
     # ventoy-full
     htop
   ];

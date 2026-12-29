@@ -14,7 +14,7 @@ The host uses:
 - Btrfs subvolumes `/`, `/nix`, `/persist`, and `/vmstore`.
 - A temporary, host-specific Robotnix cache bind at `/var/cache/ccache`, backed
   by `/persist/var/cache/ccache` and capped at 400 GB.
-- Lanzaboote with `boot.lanzaboote.pkiBundle = "/persist/etc/secureboot"`.
+- Lanzaboote with `boot.lanzaboote.pkiBundle = "/persist/var/lib/sbctl"` (the profile default).
 - Clevis/Tang unlock for the root LUKS device.
 - SOPS for the installed user's password and host secrets.
 
@@ -31,7 +31,7 @@ Never commit or paste:
 
 - Plaintext passwords or passphrases.
 - iDRAC credentials, Redfish session tokens, service tags, or serial numbers.
-- Secure Boot private keys from `/persist/etc/secureboot` or `/var/lib/sbctl`.
+- Secure Boot private keys from `/persist/var/lib/sbctl` or `/var/lib/sbctl`.
 - The root SOPS age private key.
 - Disk IDs that include serial numbers.
 - Command output that includes the above values.
@@ -141,7 +141,7 @@ Live result from the 2026-06-30 `s-tau` run, with identifiers redacted:
 
 ```text
 iDRAC-with-Lifecycle-Controller_Firmware_VWF72_LN64_2.86.86.86_A00.BIN
-  2.83.83.83 -> 2.86.86.86
+  x.x.x.x -> x.x.x.x
   Exit code = 0 (Success)
   Redfish returned HTTP 200 after the iDRAC restarted.
 
@@ -306,25 +306,22 @@ nix-shell -p sbctl --run 'sbctl create-keys'
 install -d -m 0700 /mnt/persist/var/lib/sbctl
 cp -a /var/lib/sbctl/. /mnt/persist/var/lib/sbctl/
 
-install -d -m 0700 /mnt/persist/etc/secureboot
-cp -a /mnt/persist/var/lib/sbctl/. /mnt/persist/etc/secureboot/
-
-test -f /mnt/persist/etc/secureboot/keys/db/db.pem
-test -f /mnt/persist/etc/secureboot/keys/db/db.key
+test -f /mnt/persist/var/lib/sbctl/keys/db/db.pem
+test -f /mnt/persist/var/lib/sbctl/keys/db/db.key
 ```
 
 Optional, for manual firmware enrollment UI only:
 
 ```bash
 nix-shell -p openssl --run \
-  'openssl x509 -outform der -in /mnt/persist/etc/secureboot/keys/PK/PK.pem -out /mnt/boot/PK.cer'
+  'openssl x509 -outform der -in /mnt/persist/var/lib/sbctl/keys/PK/PK.pem -out /mnt/boot/PK.cer'
 nix-shell -p openssl --run \
-  'openssl x509 -outform der -in /mnt/persist/etc/secureboot/keys/KEK/KEK.pem -out /mnt/boot/KEK.cer'
+  'openssl x509 -outform der -in /mnt/persist/var/lib/sbctl/keys/KEK/KEK.pem -out /mnt/boot/KEK.cer'
 nix-shell -p openssl --run \
-  'openssl x509 -outform der -in /mnt/persist/etc/secureboot/keys/db/db.pem -out /mnt/boot/db.cer'
+  'openssl x509 -outform der -in /mnt/persist/var/lib/sbctl/keys/db/db.pem -out /mnt/boot/db.cer'
 ```
 
-The private keys under `/mnt/persist/etc/secureboot` are host-private. Losing
+The private keys under `/mnt/persist/var/lib/sbctl` are host-private. Losing
 them means future UKIs cannot be signed with the enrolled keys.
 
 ## 7. Create SOPS host key
@@ -523,7 +520,7 @@ ssh "$ADMIN_USER@$HOST" '
 Only enable firmware enforcement after:
 
 - Lanzaboote is enabled in the config.
-- `/persist/etc/secureboot/keys/db/db.key` exists on the installed host.
+- `/persist/var/lib/sbctl/keys/db/db.key` exists on the installed host.
 - `sudo sbctl list-enrolled-keys` shows the sbctl `Platform Key`,
   `Key Exchange Key`, and `Database Key`.
 - `bootctl status` shows a Lanzaboote UKI as the default boot entry.
@@ -635,7 +632,7 @@ If Secure Boot blocks boot:
 2. Boot the installed system or the installer ISO.
 3. Check iDRAC lifecycle logs for `UEFI0073`. That means firmware policy
    rejected the boot option before Linux started.
-4. Confirm `/persist/etc/secureboot` still contains the signing keys.
+4. Confirm `/persist/var/lib/sbctl` still contains the signing keys.
 5. Run `sudo sbctl list-enrolled-keys`. If it only shows vendor keys, use the
    `DeletePK` and `sbctl enroll-keys` flow above.
 6. Run `sudo nixos-rebuild switch --flake ".#s-tau"`.

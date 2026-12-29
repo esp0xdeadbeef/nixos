@@ -16,6 +16,7 @@ in
 {
   imports = [
     profiles.nixos.boot.lanzaboote
+    profiles.nixos.boot.tpm2
     profiles.nixos.laptop.intel-workstation
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh

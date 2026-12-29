@@ -16,12 +16,14 @@
       clevis-tang-unlock = import ./nixos/boot/clevis-tang-unlock.nix;
       lanzaboote = import ./nixos/boot/lanzaboote.nix;
       secure-boot-tools = import ./nixos/boot/secure-boot-tools.nix;
+      tpm2 = import ./nixos/boot/tpm2.nix;
       usb-removable = import ./nixos/boot/usb-removable.nix;
     };
     desktop = {
       common = import ./nixos/desktop/common.nix;
       gnome = import ./nixos/desktop/gnome.nix;
       i3 = import ./nixos/desktop/i3.nix;
+      keyring = import ./nixos/desktop/keyring.nix;
       sway = import ./nixos/desktop/sway.nix;
     };
     gaming = {
@@ -178,6 +180,7 @@
       android-emulator = import ./nixos/workstation/android-emulator.nix;
       binary-exploitation = import ./nixos/workstation/binary-exploitation.nix;
       full = import ./nixos/workstation/full.nix;
+      packet-capture = import ./nixos/workstation/packet-capture.nix;
       password-cracking = import ./nixos/workstation/password-cracking.nix;
       pentest-cleanup = import ./nixos/workstation/pentest-cleanup.nix;
       pentesting = import ./nixos/workstation/pentesting.nix;

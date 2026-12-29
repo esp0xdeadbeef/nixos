@@ -29,6 +29,7 @@ in
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh
     profiles.nixos.boot.usb-removable
+    profiles.nixos.workstation.packet-capture
     profiles.nixos.desktop.i3
     profiles.nixos.editors.neovim
     profiles.nixos.hardware.clock-sync
@@ -75,6 +76,8 @@ in
   };
 
   time.timeZone = "Europe/Amsterdam";
+
+  local.workstation.packetCapture.enable = true;
 
   nixpkgs = {
     overlays = [

@@ -33,7 +33,7 @@ The broad areas:
 
 - `nixos/`: concrete hosts, hardware, service stacks, VM definitions.
 - `home-manager/`: per-user Home Manager configs plus shared snippets.
-- `library/`: helpers plus the residual `library/01-general` tree.
+- `library/`: helpers only; the old `library/01-general` bundle has been split into named profiles and deleted.
 - `profiles/`: named NixOS and Home Manager profiles; the main reusable layer.
 - `modules/nixos` and `modules/home-manager`: exported module surfaces.
 - `overlays/`, `pkgs/`, `secrets/`: overlays, local packages, SOPS data.
@@ -42,10 +42,9 @@ The broad areas:
 
 Recorded so the remaining work can be scoped correctly.
 
-- **The `library/01-general` catch-all bundle is no longer imported.** No host
-  imports `library/01-general/default.nix`; the file is now dead. Hosts import
-  focused `profiles.*` plus a shrinking set of individual paths. The split is
-  what remains, not the decision to do it.
+- **The `library/01-general` catch-all bundle has been split and deleted.** Its
+  modules now live in focused `profiles.*` bundles; no host references the old
+  tree.
 - **The named-profile layer exists and is the live path.** `profiles/nixos/`
   now carries `base`, `core`, `boot`, `desktop`, `containers`, `editors`,
   `packages`, `nixpkgs`, `nix`, `network`, `virtualization`, `workstation`,
@@ -65,35 +64,11 @@ single-purpose and check `git log --diff-filter=A` before re-touching them.
 ## Open Problems
 
 > **Status note.** The subsections below are the original measurements and are
-> kept for their evidence, not as a current to-do list. Several are now closed:
-> the two-import-philosophies contradiction (both scanner call sites migrated),
-> the window-manager leftovers (folded into the desktop profiles),
-> `overlays/not-workingyet` (deleted), the unstable-access gap (`pkgs.unstable`
-> is now the only route), the exported module sets, the README, and the memory
-> reclaim policy. The authoritative remaining list is "Staged Cleanup Plan"
-> below, which marks each open item as ordinary work or BLOCKED.
+> kept for their evidence, not as a current to-do list. The authoritative
+> remaining list is "Staged Cleanup Plan" below, which marks each open item as
+> ordinary work or BLOCKED.
 
 These are the things still worth changing. Each maps to a cleanup step below.
-
-### Imports
-
-- Residual `library/01-general` imports: 39 occurrences across 25 files, hitting
-  23 distinct targets. The heavy repeats are `network/ssids.txt` (4),
-  `desktop/shell-env.nix` (4), `system/autoupdate.nix` (4),
-  `password-cracking/default.nix` (4), `system/garbage-collection.nix` (3),
-  `network/wifi-ssid-derive.sh` (3). These are mechanical profile moves plus a
-  `network` profile that owns the ssid data files.
-- `library/01-general/default.nix` is dead code: nothing imports it, but it
-  still imports ~45 modules and reads as the repo's centrepiece. Delete it with
-  the last of its split, or it will be re-adopted by mistake.
-- Two import philosophies coexist and the live code contradicts the stated
-  rule. The README and AGENTS.md say to import by explicit intent, yet
-  `library/imports.nix` still provides `enabledImports` /
-  `enabledImportsRecursive` directory-scanning discovery, and it is still called
-  from `home-manager/l-esp/configs/default.nix` and
-  `nixos/laptop/l-esp/optional/default.nix`. Either migrate those two call sites
-  to explicit imports and retire the helper, or document the exception. Do not
-  leave both conventions undocumented.
 
 ### Host naming (routers)
 
@@ -266,25 +241,12 @@ the Dell servers already are, which is why they never hit this.
 
 Remaining work in this area:
 
-1. **`boot.initrd.systemd.enable` has no owner on non-Lanzaboote hosts.**
-   `l-portal` still sets it (line 68 of its `hardware/bootloader.nix`), and it
-   is a hard evaluation error on ≥26.11 — the exact line that had to be removed
-   by hand for `l-envil`. The Lanzaboote profile now owns it for its four hosts,
-   gated on `lib.versionOlder lib.trivial.release "26.11"`, but `l-portal` is not
-   a Lanzaboote host and needs its own owner before it can move release. The
-   working example is `l-portal-unstable` (27.05), which correctly omits the
-   line. `s-gamma` and `s-nodus` do not set it at all.
-2. **Stop copying the bundle in provisioning docs.** The s-tau and s-sigma
-   READMEs still create `/persist/etc/secureboot` and copy the keys into it.
-   Nothing reads that path any more; the step should be dropped so a fresh
-   install does not recreate the duplicate.
-3. **Sweep category by category**, not file by file: for each `hardware/*.nix`
+1. **Sweep category by category**, not file by file: for each `hardware/*.nix`
    in a host directory, ask whether two or more hosts of that category set the
-   same thing. Verified still duplicated after the Lanzaboote work:
-   `boot.initrd.systemd.tpm2.enable` and `systemd.tpm2.enable` are set
-   independently by both `l-envil` and `l-esp`; `l-envil` also carries
-   `fileSystems."/".options` and `boot.extraModprobeConfig` inline with no
-   shared owner.
+   same thing. The repeated TPM2 enable pair moved into
+   `profiles/nixos/boot/tpm2.nix`; what remains is checking genuinely per-host
+   inline options such as `l-envil`'s `fileSystems."/".options` and
+   `boot.extraModprobeConfig` for sibling duplicates.
 
 Two rules to keep this from becoming churn:
 
@@ -346,8 +308,8 @@ Why not adopt it now, and why it is written down instead of done:
   readability *loss* for a tree whose modules take nine named arguments on
   purpose.
 
-Precondition before this is ever considered: finish the `library/01-general`
-split and the Staged Cleanup Plan, then re-evaluate. If it is adopted later, do
+Precondition before this is ever considered: finish the Staged Cleanup Plan,
+then re-evaluate. If it is adopted later, do
 it as a from-scratch rebuild of one leaf host (a disposable VM such as
 `nixos-shell-vm/`), measure whether import order actually changed any effective
 config, and only then touch anything with a site attached.
@@ -359,10 +321,6 @@ config, and only then touch anything with a site attached.
   explicit-file path exits 0 with `No .nix files supplied; skipping formatter.`
   when handed no `.nix` file. Nothing enforces the AGENTS.md formatting rule, and
   the tree has drifted. Fix the wrapper, then clear the drift.
-- The AGENTS.md checking gate, `nix flake check --all-systems`, has no PR-time
-  workflow. CI carries only `flake-lock-update-main.yml` and
-  `network-model-check.yml`; neither runs a flake check. A push/PR check would
-  close the loop for ordinary changes.
 
 ### Repo hygiene
 
@@ -375,25 +333,6 @@ config, and only then touch anything with a site attached.
   further network work, not left dangling. There are still no tags, so these
   branches hold the only refs to that history; delete them only after confirming
   nothing unique is lost.
-- `overlays/not-workingyet/` (tracked: `flake.nix`, `flake.lock`) is
-  unreferenced and overlaps the stale-file cleanup.
-- `library/02-window-manager-i3` and `library/03-window-manager-sway` still
-  exist and both are still reached, so they cannot simply be deleted: `i3`
-  comes from `profiles/nixos/desktop/i3.nix` **and**
-  `nixos/virtual-machine/dedicated-vm/l-envil-llm-jail/default.nix`, while
-  `sway` comes from `profiles/nixos/desktop/sway.nix`. They now overlap with
-  the desktop profiles that wrap them, so the fix is to fold each bundle's
-  content into its owning `profiles/nixos/desktop/{i3,sway}.nix`, repoint the
-  `l-envil-llm-jail` importer at the profile, and only then delete both
-  directories.
-
-### Unstable Package Set (adoption gap)
-
-`pkgs.unstable` exists but is barely adopted: one module uses `pkgs.unstable.*`,
-while ad hoc `inputs.nixpkgs-unstable` reaches across `overlays/unstable-packages.nix`,
-`home-manager/s-test-vm/home.nix`, and
-`library/01-general/packages/pentesting/packages.nix`. Normalize before the
-`01-general` split hardens the current access pattern into a profile.
 
 ### Memory reclaim policy is absent, and it costs wifi (l-esp case study)
 
@@ -1046,7 +985,7 @@ Boundaries:
 - `modules/nixos` / `modules/home-manager`: real option-bearing reusable modules.
 - `pkgs/`: all local package derivations.
 - `overlays/`: only package-set modifications that cannot be a package.
-- `library/`: helpers only, once `library/01-general` is fully split.
+- `library/`: helpers only.
 
 ### Convenience Bundles
 
@@ -1092,8 +1031,8 @@ outputs.homeManagerModules.editors-vscode
 ```
 
 Hosts can still use relative paths, but exported names make reuse in tests, VMs,
-and external flakes easier. `modules/nixos` already carries several; the gap is
-`modules/home-manager`, which still has only `default.nix`.
+and external flakes easier. Both `modules/nixos` and `modules/home-manager` export
+their reusable modules.
 
 ## Overlays
 
@@ -1664,40 +1603,26 @@ hardware-bound services. It is:
 These were noticed while moving GUI applications out of NixOS package sets and
 into Home Manager. The unresolved ones remain open work.
 
-- Secure Boot tooling belongs in a boot profile, not core. `sbctl` should follow
-  `boot.lanzaboote.enable`; key enrollment stays an explicit per-machine action.
-  **Done:** `profiles/nixos/boot/secure-boot-tools.nix` owns `pkgs.sbctl` and is
-  the only importer of it, reached from `profiles/nixos/laptop/intel-workstation.nix`
-  and `profiles/nixos/server/dell-vm-host.nix`. Do not re-add `sbctl` to core.
-  **Superseded:** `pkiBundle` no longer belongs in host `hardware/` files —
-  `profiles/nixos/boot/lanzaboote.nix` owns it (see the profile-duplication
-  section above); the three spellings it had drifted into were all one path.
+- Secure Boot tooling belongs in a boot profile, not core. `sbctl` is owned by
+  `profiles/nixos/boot/secure-boot-tools.nix`; do not re-add it to core.
+  `pkiBundle` is owned by `profiles/nixos/boot/lanzaboote.nix`.
 - Rich Neovim/LSP setup stays an editor profile, not a core dependency. `core`
   is imported by nixos-shell VM host configs, so editor-heavy profiles must
   attach only to interactive hosts that want them. Keep plain `vim` in core
   because nano is disabled and every machine needs a fallback editor.
 - Xorg and i3 helper packages stay in desktop/i3 profiles, not core.
-- Wireshark stays system-side (capture permissions/groups are NixOS concerns)
-  but should sit behind a small workstation or pentest-capture profile.
-- KDE Connect stays system-side where it enables `programs.kdeconnect`, but
-  host-local duplicates should collapse into the Android workstation profile or
-  an explicit KDE Connect profile. `profiles/nixos/workstation/android.nix` is
-  the natural home.
 - Desktop session plumbing stays NixOS-side (display manager, X11/i3, PAM/i3lock,
   dconf, keyring); browsers, chat clients, PDF readers, RDP clients, LLM GUIs,
   and torrent clients belong in Home Manager.
 - NAS/CIFS client glue is a repeated host-local `connect-nas` module. Consider a
   storage/NAS client profile owning `cifs-utils`, mount defaults, and shared
   mechanics while secrets and endpoints stay host-local.
-- Repeated `security.pam.services.login.enableGnomeKeyring = true` should become
-  part of a desktop keyring profile.
 - Host-local VM/nixos-shell support should keep moving toward clearly-named
   profiles; do not mix VM host plumbing, debug packages, network management, and
   persistence disks into a broad host root.
-- `library/01-general/desktop/packages.nix` still mixes virtualization, desktop
+- `profiles/nixos/desktop/packages.nix` still mixes virtualization, desktop
   tools, CLI utilities, and privilege-bearing packages. Split or retire it before
-  reusing it on new hosts. It is still reached via
-  `library/01-general/default.nix` and individual imports.
+  reusing it on new hosts.
 
 ## Staged Cleanup Plan
 
@@ -1885,7 +1810,7 @@ SQLite "database is busy" warning; that is benign.
 - Do not combine unrelated cleanup with package updates.
 - Do not touch `prod-network/{prod,testing,current}/` without explicit,
   per-session permission naming the exact files.
-- Do not re-add `library/01-general/default.nix`. It is being retired on purpose;
+- Do not re-add `library/01-general/default.nix`. It is retired and deleted;
   a new host that needs much of it wants a `profiles.*` bundle instead.
 - Do not leave a mixed commit that "also adds" or "also removes" a probe host
   stub alongside unrelated fixes; that pattern has silently undone deliberate
@@ -1924,9 +1849,7 @@ The repo should make these questions easy to answer:
 - Which modules are reusable outside this repo?
 - Which files are host-specific hardware or secrets glue?
 
-The next concrete action is step 0 above: make `nix fmt` enforce something, then
-clear the formatter drift and the two stashes before finishing the
-`library/01-general` split one host at a time.
+The remaining open items are the BLOCKED entries in the Staged Cleanup Plan.
 
 ## Canonical realization content is absent: the renderer fleet is BLOCKED on an upstream contract
 
