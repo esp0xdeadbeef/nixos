@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Hermetic checks for canonical P000-P999 priority bands, queues and docs examples."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_module(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def main() -> int:
+    worker = load_module(
+        "agent_queue_worker",
+        "nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py",
+    )
+    checker = load_module("agent_queue_checker", "scripts/check-agent-queue-json.py")
+
+    # Band classification and ordering: P000-P099, P100-P199, P200-P999.
+    assert worker.priority_band(0) == "P000-P099"
+    assert worker.priority_band(99) == "P000-P099"
+    assert worker.priority_band(100) == "P100-P199"
+    assert worker.priority_band(199) == "P100-P199"
+    assert worker.priority_band(200) == "P200-P999"
+    assert worker.priority_band(999) == "P200-P999"
+    band_tasks = [
+        {"id": "p2", "priority": "P200"},
+        {"id": "p1", "priority": "P100"},
+        {"id": "p0-a", "priority": "P099"},
+        {"id": "p0-b", "priority": "P000"},
+        {"id": "p1-b", "priority": "P199"},
+    ]
+    assert [t["id"] for t in worker.order_queue_tasks(band_tasks)] == [
+        "p0-a", "p0-b", "p1", "p1-b", "p2"
+    ]
+
+    # Push-policy boundaries and routing defaults.
+    assert worker.validate_task_push_policy({"priority": "P099"}) == ("P099", "main")
+    assert worker.validate_task_push_policy({"priority": "P100", "id": "x"}) == (
+        "P100", "preprod/x"
+    )
+    assert worker.validate_task_push_policy({"priority": "P199", "id": "x"}) == (
+        "P199", "preprod/x"
+    )
+    assert worker.validate_task_push_policy({"priority": "P200"}) == ("P200", "testing")
+    assert worker.validate_task_push_policy({"priority": "P999"}) == ("P999", "testing")
+    for value in ("P100", "P199", "P200", "P999"):
+        try:
+            worker.validate_task_push_policy({"priority": value, "branch": "main"})
+            raise AssertionError(f"direct-main allowed for {value}")
+        except worker.PushPolicyError:
+            pass
+    for bad in ("P0", "P1", "P2", "P3", "P99", "P1000"):
+        try:
+            worker.parse_task_priority({"priority": bad})
+            raise AssertionError(f"malformed priority allowed: {bad}")
+        except worker.PushPolicyError:
+            pass
+
+    # Both queue files are fully migrated and accepted by the commit gate.
+    for rel in checker.QUEUE_FILES:
+        raw = (ROOT / rel).read_text(encoding="utf-8")
+        assert checker.validate(rel, raw) == 0, rel
+        data = json.loads(raw)
+        for task in data["tasks"]:
+            priority = task["priority"]
+            number = int(priority[1:])
+            if rel.endswith("testing-queue.json"):
+                assert number >= 200, (rel, task["id"], priority)
+            if priority == "P100" or 100 <= number < 200:
+                if task.get("branch"):
+                    assert task["branch"] not in {
+                        "main", "refs/heads/main", "testing", "refs/heads/testing"
+                    }, (task["id"], task["branch"])
+
+    # README queue examples parse and validate; each canonical boundary is shown.
+    readme = (ROOT / "agent-queue/README.md").read_text(encoding="utf-8")
+    for marker in (
+        "P000-P099", "P100-P199", "P200-P999",
+        "P099", "P100", "P199", "P200", "P999",
+        "p1_created_notify_p0", "p2_feature_request_notify_p1",
+        "p1_included_in_p0_merge_notify_requester",
+    ):
+        assert marker in readme, f"README missing {marker}"
+    examples = []
+    for line in readme.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('{"id":'):
+            example = json.loads(stripped)
+            rc = checker.validate("README-example", json.dumps({"tasks": [example]}))
+            assert rc == 0, f"README example failed validation: {stripped}"
+            examples.append(example)
+    assert {e["priority"] for e in examples} >= {
+        "P099", "P100", "P199", "P200", "P999"
+    }
+    assert not any(
+        legacy in readme for legacy in ("P000-P299", "P200-P299", "P0xx", "P1xx", "P2xx")
+    )
+
+    for rel in (
+        "agent-queue/README.md",
+        "docs/nonprod-testing-lane.md",
+        "docs/p0xx-breakglass.md",
+        "docs/agent-watchers.md",
+    ):
+        text = (ROOT / rel).read_text(encoding="utf-8").replace("`", "")
+        for band in ("P000-P099", "P100-P199", "P200-P999"):
+            assert band in text, (rel, band)
+
+    print(
+        "priority-band hermetic tests passed: bands/order/policy boundaries, "
+        "queue migration, README examples and docs"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

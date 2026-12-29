@@ -313,6 +313,7 @@ and single-consumption/atomic cleanup):
 ```sh
 python3 -m py_compile nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py
 python3 nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py --selftest
+python3 scripts/test-priority-bands.py
 scripts/rekey --selftest
 ```
 

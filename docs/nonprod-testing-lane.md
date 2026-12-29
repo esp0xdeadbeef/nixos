@@ -161,6 +161,9 @@ testing/wishlist (must be implemented someday, nice-to-have).
   default `testing` branch routing with queue consumption on testing and `main`
   untouched, cross-band notification metadata/dedup/failure isolation, and the
   testing-branch/VM duplicate-check prompt.
+- `python3 scripts/test-priority-bands.py` — priority-band hermetic tests
+  passed: canonical bands/order/push-policy boundaries, both migrated queue
+  files, and README examples/docs.
 - `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/cleanup-verifier.py
   --selftest` — pass-path fixture reports 9 checks PASS; the intentionally
   broken fixture still triggers exactly one redacted alert.
