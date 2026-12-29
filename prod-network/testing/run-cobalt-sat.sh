@@ -99,6 +99,8 @@ mkdir -p "$site_fixture/GAMP/HAT"
 cp -a "$SITE_REPO/GAMP/HAT/egress-chain" "$site_fixture/GAMP/HAT/"
 mkdir -p "$site_fixture/GAMP/HAT/dnsperf"
 cp -a "$SITE_REPO/GAMP/HAT/dnsperf/hatdns" "$site_fixture/GAMP/HAT/dnsperf/"
+mkdir -p "$site_fixture/scripts"
+cp "$SITE_REPO/scripts/hat-bridge-carrier.py" "$site_fixture/scripts/"
 ln -sfn "$work/prod-network/testing/intent-cobalt.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-cobalt.nix"
 ln -sfn "$work/prod-network/testing/intent-neon.nix" "$site_fixture/GAMP/HAT/egress-chain/model/intent-neon.nix"
 

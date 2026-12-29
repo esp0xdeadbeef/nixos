@@ -23,7 +23,7 @@
 #
 # What it is NOT
 # --------------
-# It uses `-netdev user`, not the real `br-cobalt-lan` / `br-cobalt-wan`
+# It uses `-netdev user`, not the real rendered `br-lan-trunk` / `br-cobalt-wan`
 # bridges, so it proves nothing about forwarding, VLANs, egress, DNS or
 # packet behaviour. Those bnc only exist on s-nodus. SOPS secrets are also
 # absent, so secret-consuming units (the Nebula PKI materialisation) fail

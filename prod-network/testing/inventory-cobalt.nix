@@ -625,12 +625,10 @@ let
 
       tenant-cobalt-clients = tenantPort {
         logicalInterface = "tenant-cobalt-clients";
-        # The host terminates cobalt-clients on `vlan30` (cobalt-bridges.nix),
-        # which is also the AP clients bridge. Keeping the tenant port on a
-        # separate renderer transit bridge `clients` split VLAN 30 into two
-        # unconnected L2 domains: wifi clients on vlan30 had no gateway, and
-        # ap-plane-anchors' move of the veth was undone by networkd's rendered
-        # 40-<veth>.network (Bridge=clients). Use the host's bridge directly.
+        # The renderer terminates cobalt-clients on the `vlan30` transit bridge,
+        # which is also where the AP clients BSSes and the mxl_lan3 access jack
+        # bind. Keeping the tenant port on a separate bridge `clients` would
+        # split VLAN 30 into two unconnected L2 domains.
         bridge = "vlan30";
         interfaceName = "clients";
         addr4 = "10.2.30.1/24";
@@ -1209,8 +1207,8 @@ in
             # Container target: the LAN trunk is the MT7988 DSA trunk port
             # itself (mxl_lan0), not the eth0 virtio NIC that only exists
             # inside the QEMU envelope. The renderer builds br-lan-trunk and
-            # the transit VLANs on this parent, so the host must NOT also
-            # enslave it into br-cobalt-lan (see s-nodus cobalt-bridges.nix).
+            # the transit VLANs on this parent; the host platform binding only
+            # maps access jacks onto those rendered bridges (cobalt-bridges.nix).
             parent = "mxl_lan0";
             bridge = "br-lan-trunk";
             mode = "trunk";
@@ -1224,9 +1222,9 @@ in
             parentUplink = "trunk";
           };
 
-          # Same bridge as cobalt-bridges.nix / wifi-ap.nix: the renderer's
-          # transit VLAN 30 child must land on `vlan30`, not a second bridge
-          # `clients` that no AP plane sees.
+          # Same bridge the mxl_lan3 access jack and Wi-Fi clients plane bind
+          # to: the renderer's transit VLAN 30 child lands on `vlan30`, not a
+          # second bridge `clients` that no AP plane sees.
           vlan30 = {
             name = "vlan30";
             vlan = 30;
@@ -1616,17 +1614,12 @@ in
   testFixtures = {
     cobaltSat = {
       wifi = {
-        trunkBridge = "br-lan-trunk";
-        clientsBridge = "vlan30";
-        planeAnchors = {
-          vlan30 = "access-clients:vlan30";
-          ap-clients-vpn = "access-clients-vpn:clients-vpn";
-          ap-mgmt = "access-mgmt:mgmt";
-          ap-unlock = "access-unlock:unlock";
-        };
         clientBridge = "vlan30";
         vpnClientBridge = "clients-vpn";
-        unlockPlaneBridge = "ap-unlock";
+        iotClientBridge = "iot";
+        unlockPlaneBridge = "unlock";
+        iotClientGateway4 = "10.2.50.1";
+        iotClientSubnet4 = "10.2.50.0/24";
         clientTenant = "cobalt-clients";
         clientVpnTenant = "cobalt-clients-vpn";
         clientGateway4 = "10.2.30.1";

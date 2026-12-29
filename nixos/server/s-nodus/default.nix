@@ -157,7 +157,7 @@ in
   # Local fabric capacity, measured 2026-11-05 with iperf3 between netns pairs
   # on the board itself (no WAN involved), 4 parallel streams:
   #   veth pair:                     8.97 Gbits/sec
-  #   via br-cobalt-lan (L2 paths):   8.84 Gbits/sec
+  #   via the rendered LAN bridges:   8.84 Gbits/sec
   # eth1/eth2 negotiate speed=10000 with 0 tx_errors.
   # So the hardware, kernel and bridge paths do ~9 Gbps: the router is not the
   # bottleneck. Against internet test endpoints the same box managed only
@@ -260,8 +260,8 @@ in
   # Interfaces are NOT listed here: s-nodus expresses its whole network as
   # systemd-networkd netdevs/networks (./cobalt-bridges.nix, ./network.nix,
   # ./wifi-ap.nix), and nix-topology's systemd-network extractor derives the
-  # interface graph -- the mxl_* jacks, the vlan20/30/50 netdevs, br-cobalt-lan
-  # and its members -- from those units directly.  Repeating them below would
+  # interface graph -- the mxl_* jacks, the rendered trunk/tenant bridges and
+  # VLAN children -- from those units directly.  Repeating them below would
   # create a second source of truth that silently drifts from the netdevs that
   # actually exist on the board.
   #

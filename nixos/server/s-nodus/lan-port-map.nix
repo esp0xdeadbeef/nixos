@@ -42,9 +42,9 @@
 #     the `gbeN_led0` pin groups (pins 64..67).
 #
 # Role meanings (realization mechanics, no network meaning; FS-176/FS-187):
-#   trunk      -> 802.1Q trunk into br-cobalt-lan
-#   access     -> untagged clients VLAN into the untagged access bridge
-#   management -> host uplink (DHCP), left on its own netdev, not bridged
+#   trunk      -> renderer-owned 802.1Q trunk uplink (mxl_lan0 -> br-lan-trunk)
+#   access     -> untagged access jack bound to its rendered bridge (vlan30/iot)
+#   management -> inert jack; host management uses rendered mgmt (VLAN 10)
 #   unused     -> realized as a plain DT-enabled netdev, not bridged
 let
   # Management jack: MT7988 internal switch port 0, labelled `lan5` by the

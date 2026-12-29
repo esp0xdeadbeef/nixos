@@ -48,30 +48,48 @@ let
   base = flake.nixosConfigurations.s-nodus.config;
   new = base;
   neonNew = flake.nixosConfigurations.s-router-neon-new.config;
-  anchorScript = new.systemd.services.ap-plane-anchors.script;
   wanNet = new.systemd.network.networks."40-cor-wan-eca" or {};
   wanWarnings = builtins.filter (
     w: builtins.isString w && lib.hasInfix "CONTAINER_WAN_VETH" w
   ) new.warnings;
-  planeScript = new.systemd.services.ap-planes.script;
   lib = flake.inputs.nixpkgs.lib;
   repo = builtins.getEnv "NIXOS_SRC";
-  api = base.local.sNodusWifi.planeAnchors;
+  planeBridges = new.local.sNodusWifi.planeBridges;
+  mxl = label: new.systemd.network.networks."10-${label}" or {};
+  bridgeOf = label: (mxl label).networkConfig.Bridge or null;
   expectedDeviceSecrets = map (id: "cobalt-device-${id}")
     (builtins.attrNames (import (repo + "/prod-network/prod/cobalt-reservations.nix")));
   actualDeviceSecrets = builtins.filter (n: lib.hasPrefix "cobalt-device-" n)
     (builtins.attrNames new.sops.secrets);
   checks = {
-    apUnlockAnchored = (api ? ap-unlock) && api.ap-unlock == "access-unlock:unlock";
-    newHasAnchorUnit = new.systemd.services ? ap-plane-anchors;
-    newHasRendererOwnedPlanes = lib.hasInfix "renderer_owned_bridges=1" planeScript;
-    newAnchorDiscoversHostPeer = lib.hasInfix "@if\\([0-9]" anchorScript;
-    newAnchorLinksBridges = lib.hasInfix "link_bridges" anchorScript;
+    newNoApPlaneWorkaroundUnits =
+      !(new.systemd.services ? ap-planes) && !(new.systemd.services ? ap-plane-anchors);
+    newPlaneBridgesBindRendered =
+      planeBridges.cobalt-clients == "vlan30"
+      && planeBridges.cobalt-clients-vpn == "clients-vpn"
+      && planeBridges.cobalt-mgmt == "mgmt"
+      && planeBridges.cobalt-unlock == "unlock";
+    newTangOnRenderedUnlock = (new.containers.tang.hostBridge or null) == "unlock";
     newNoCarrierUnit = !(new.systemd.services ? nixos-shell-wan-router-vms);
     newNoHostVlan30Netdev = !(new.systemd.network.netdevs ? vlan30);
     newNoHostEth1 = !(new.systemd.network.networks ? "10-eth1");
     newNoHostMxl = !(new.systemd.network.networks ? "10-mxl_lan0");
-    newTrunkBridge = new.local.sNodusWifi.trunkBridge == "br-lan-trunk";
+    newNoHardcodedCobaltBridgeTopology =
+      !(new.systemd.network.netdevs ? "10-br-cobalt-lan")
+      && !(new.systemd.network.netdevs ? "20-cobalt-lan.30")
+      && !(new.systemd.network.netdevs ? "20-cobalt-lan.50")
+      && !(new.systemd.network.netdevs ? vlan50)
+      && !(new.systemd.network.networks ? "10-br-cobalt-lan")
+      && !(new.systemd.network.networks ? "20-cobalt-lan.30")
+      && !(new.systemd.network.networks ? "20-cobalt-lan.50")
+      && !(new.systemd.network.networks ? "20-vlan50");
+    newAccessPortsBindRenderedBridges =
+      bridgeOf "mxl_lan1" == "iot"
+      && bridgeOf "mxl_lan2" == "iot"
+      && bridgeOf "mxl_lan3" == "vlan30"
+      && ((new.systemd.network.networks ? "20-mxl_lan0")
+        -> ((new.systemd.network.networks."20-mxl_lan0".networkConfig.Bridge or null) == "br-lan-trunk"));
+    newNoWifiTrunkBridgeOption = !(new.local.sNodusWifi ? trunkBridge);
     newDeviceSecretsOnlyCobaltReservations = actualDeviceSecrets == expectedDeviceSecrets;
     neonNewHostName = neonNew.networking.hostName == "s-router-neon-new";
     neonNewStateVersion = neonNew.system.stateVersion == "26.05";
@@ -161,5 +179,5 @@ if not d["ok"]:
     print("FAIL cobalt-sat-nixos-fixes: " + ", ".join(d["failed"]), file=sys.stderr)
     print(json.dumps(d["checks"], indent=2), file=sys.stderr)
     raise SystemExit(1)
-print("PASS cobalt-sat-nixos-fixes: emulated HAT service/timer naming, Wi-Fi anchor discovery/linking, ap-unlock anchor, no -new mkForce, preserved hostName/stateVersion, renderer-owned WAN veth attachment without obsolete fallback, renderer-owned ports, carrier off, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
+print("PASS cobalt-sat-nixos-fixes: emulated HAT service/timer naming, Wi-Fi bindings on rendered bridges, no host AP/bridge workaround units, no -new mkForce, preserved hostName/stateVersion, renderer-owned WAN veth attachment without obsolete fallback, access ports bound to rendered iot/vlan30 and trunk, no hardcoded br-cobalt-lan topology, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
 PY

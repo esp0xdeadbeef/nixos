@@ -280,6 +280,37 @@ in
     };
   };
 
+  # A second tenant client on the rendered iot bridge (VLAN 50), the same
+  # rendered bridge the cobalt physical mxl_lan1/mxl_lan2 access jacks bind to.
+  # This proves the access-iot DHCP/gateway path carries a LAN client even with
+  # no physical cable member supplying bridge carrier (FS-160/FS-992).
+  containers.tenant-client-iot = {
+    autoStart = true;
+    privateNetwork = true;
+    hostBridge = wifiFacts.iotClientBridge;
+    bindMounts."/run/world-tls" = {
+      hostPath = "/var/lib/world-tls";
+      isReadOnly = true;
+    };
+    config = { pkgs, lib, ... }: {
+      networking.firewall.enable = false;
+      networking.useDHCP = false;
+      networking.useNetworkd = true;
+      systemd.network.enable = true;
+      networking.useHostResolvConf = lib.mkOverride 10 false;
+      services.resolved.enable = true;
+      networking.resolvconf.enable = false;
+      systemd.network.networks."20-eth0" = {
+        matchConfig.Name = "eth0";
+        networkConfig.DHCP = "ipv4";
+        dhcpV4Config.UseRoutes = true;
+        dhcpV4Config.UseDNS = true;
+      };
+      environment.systemPackages = with pkgs; [ curl iputils dnsutils iproute2 ];
+      system.stateVersion = "26.05";
+    };
+  };
+
   boot.kernelModules = [ "mac80211_hwsim" ];
   boot.extraModprobeConfig = "options mac80211_hwsim radios=4";
   services.udev.extraRules = ''
@@ -288,7 +319,6 @@ in
     SUBSYSTEM=="net", ACTION=="add", KERNEL=="wlan2", NAME="wlp1s-6"
     SUBSYSTEM=="net", ACTION=="add", KERNEL=="wlan3", NAME="wcli"
   '';
-  local.sNodusWifi.trunkBridge = lib.mkOverride 10 wifiFacts.trunkBridge;
   systemd.services.wifi-test-secret = {
     description = "Write ephemeral fake test Wi-Fi secret";
     wantedBy = [ "multi-user.target" ];
