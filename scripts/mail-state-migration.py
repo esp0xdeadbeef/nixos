@@ -53,7 +53,14 @@ for rel in paths:
         for p in entries:
             relp = os.path.relpath(p, root)
             st = os.lstat(p)
-            kind = 'l' if stat.S_ISLNK(st.st_mode) else ('d' if stat.S_ISDIR(st.st_mode) else 'f')
+            if stat.S_ISLNK(st.st_mode):
+                kind = 'l'
+            elif stat.S_ISDIR(st.st_mode):
+                kind = 'd'
+            elif stat.S_ISREG(st.st_mode):
+                kind = 'f'
+            else:
+                continue
             rec = [relp, kind, oct(stat.S_IMODE(st.st_mode)), str(st.st_uid), str(st.st_gid)]
             if kind == 'l':
                 rec.append(os.readlink(p))
@@ -348,7 +355,9 @@ def source_tar_cmd(args: argparse.Namespace) -> list[str]:
     paths = " ".join(q(p) for p in STATE_PATHS)
     cmd = (
         f"tar -C {q(root)} --ignore-failed-read --numeric-owner --xattrs --acls "
-        f"--preserve-permissions -cf - {paths}"
+        f"--preserve-permissions --exclude=var/lib/postfix/queue/private "
+        f"--exclude=var/lib/postfix/queue/pid --exclude=var/lib/postfix/queue/public "
+        f"-cf - {paths}"
     )
     if args.local_source_root:
         return shlex.split(cmd)
