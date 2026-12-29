@@ -28,6 +28,7 @@ in
     # claude -> deepseek wrapper. Both read the same sops keys the host's NixOS
     # provider profile declares, i.e. the ones l-esp and s-agents use too.
     profiles.home-manager.deepseek
+    profiles.home-manager.pi
     profiles.home-manager.claude-code
     ./desktop.nix
     ./rclone-wrapper/rclone.nix

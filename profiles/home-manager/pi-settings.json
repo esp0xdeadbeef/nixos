@@ -1,0 +1,24 @@
+{
+  "httpIdleTimeoutMs": 0,
+  "compaction": {
+    "reserveTokens": 100000,
+    "keepRecentTokens": 20000
+  },
+  "retry": {
+    "enabled": true,
+    "maxRetries": 300,
+    "baseDelayMs": 2000,
+    "maxAgentDelayMs": 60000
+  },
+  "markdown": {
+    "mermaid": "streaming"
+  },
+  "enableInstallTelemetry": false,
+  "defaultProjectTrust": "always",
+  "doubleEscapeAction": "tree",
+  "warnings": {
+    "anthropicExtraUsage": true
+  },
+  "fullscreenScrollbar": "auto",
+  "fullscreenWheelScrollLines": "auto"
+}

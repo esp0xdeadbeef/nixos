@@ -247,6 +247,7 @@ in
       imports = [
         profiles.home-manager.claude-code
         profiles.home-manager.deepseek
+        profiles.home-manager.pi
         profiles.home-manager.sops-install
       ];
 

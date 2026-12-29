@@ -2,10 +2,6 @@
 let
   apiKeyPath = "${config.home.homeDirectory}/.config/sops-nix/secrets/deepseek-api";
   xfieldApiKeyPath = "${config.home.homeDirectory}/.config/sops-nix/secrets/xfield-api";
-  # Single source of truth for the default agent model, shared with the NixOS
-  # agent-model profile so the interactive `pi` default and the router bot agree.
-  agentModel = import ../llm-agent-model.nix;
-
   modelsPath = "${config.home.homeDirectory}/.pi/agent/models.json";
   # Static providers (deepseek, ollama) live in the flake; xfield is discovered
   # live by the script below because its catalogue changes too often to pin.
@@ -83,51 +79,6 @@ in
     };
     Install.WantedBy = [ "timers.target" ];
   };
-
-  # Seed the interactive `pi` default model. Pi reads `defaultProvider` /
-  # `defaultModel` from its user settings.json, and with no default it falls
-  # back to "Automatic" -- which had an agent host landing on the pro model
-  # while the workstation used flash. settings.json is runtime state that pi
-  # rewrites (lastChangelogVersion, `/model` Ctrl+S saves), so it cannot be a
-  # read-only store symlink; instead merge the defaults into it on activation,
-  # only when a key is absent so a deliberate `/model` save is not clobbered.
-  # Every host that imports this profile therefore starts pi on the same model.
-  home.activation.seedPiDefaultModel = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    settings="${config.home.homeDirectory}/.pi/agent/settings.json"
-    jq=${lib.getExe pkgs.jq}
-    provider=${lib.escapeShellArg agentModel.provider}
-    model=${lib.escapeShellArg agentModel.model}
-    if [ ! -f "$settings" ]; then
-      if [ -n "''${DRY_RUN_CMD:-}" ]; then
-        echo "would seed $settings with the default pi model"
-      elif mkdir -p "$(dirname "$settings")" \
-        && $jq -n --arg p "$provider" --arg m "$model" \
-          '{defaultProvider:$p, defaultModel:$m}' > "$settings.tmp" \
-        && mv "$settings.tmp" "$settings"; then
-        :
-      else
-        rm -f "$settings.tmp"
-        echo "seedPiDefaultModel: failed to create $settings" >&2
-      fi
-    elif $jq -e '.defaultProvider and .defaultModel' "$settings" >/dev/null 2>&1; then
-      : # both keys already present; a deliberate /model save is left untouched
-    elif $jq -e . "$settings" >/dev/null 2>&1; then
-      if [ -n "''${DRY_RUN_CMD:-}" ]; then
-        echo "would set the default pi model in $settings"
-      elif $jq --arg p "$provider" --arg m "$model" \
-        '.defaultProvider = (.defaultProvider // $p)
-         | .defaultModel = (.defaultModel // $m)' \
-        "$settings" > "$settings.tmp" \
-        && mv "$settings.tmp" "$settings"; then
-        :
-      else
-        rm -f "$settings.tmp"
-        echo "seedPiDefaultModel: failed to update $settings" >&2
-      fi
-    else
-      echo "seedPiDefaultModel: $settings is not valid JSON; leaving it unchanged" >&2
-    fi
-  '';
 
   home.file.".zshenv".text = ''
     # Add user bin to PATH for wrappers (e.g. claude)
