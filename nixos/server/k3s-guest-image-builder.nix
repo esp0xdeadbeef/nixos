@@ -28,6 +28,7 @@ let
       pkgs.coreutils
       pkgs.gitMinimal
       pkgs.gnutar
+      pkgs.jq
       pkgs.nix
     ];
     text = ''
@@ -88,7 +89,7 @@ let
               local link="$state/web-image.tar"
               local tag_file="$state/web-image.tag"
               local rev_file="$state/web-image.revision"
-              local expr image rev
+              local expr image rev tag
 
               if [[ ! -f "$checkout/flake.nix" ]] \
                 || ! git -C "$checkout" rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -125,7 +126,8 @@ let
               fi
               rm -f -- "$expr"
               ln -sfn "$image" "$link"
-              printf 'k3s-web:%s\n' "$rev" > "$tag_file.tmp" || return 1
+              tag=$(tar -xOzf "$image" manifest.json | jq -r '.[0].RepoTags[0]') || return 1
+              printf '%s\n' "$tag" > "$tag_file.tmp" || return 1
               mv -f "$tag_file.tmp" "$tag_file" || return 1
               printf '%s\n' "$rev" > "$rev_file.tmp" || return 1
               mv -f "$rev_file.tmp" "$rev_file" || return 1

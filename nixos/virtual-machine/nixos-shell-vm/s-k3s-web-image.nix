@@ -12,9 +12,12 @@ let
     chmod 1777 $out/tmp
   '';
 in
+let
+  imageTag = builtins.substring 0 24 (builtins.hashString "sha256" "${revision}:${rootfs.drvPath}:${webPackage.drvPath}");
+in
 pkgs.dockerTools.buildLayeredImage {
   name = "k3s-web";
-  tag = revision;
+  tag = imageTag;
   contents = [ rootfs webPackage ];
   config = {
     Entrypoint = [ "/bin/webpage" ];
