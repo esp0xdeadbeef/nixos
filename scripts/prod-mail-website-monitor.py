@@ -122,13 +122,13 @@ def cert_spki_days(host: str, port: int) -> tuple[str | None, int | None, bool]:
     if port in (25, 587):
         proc = subprocess.run(
             ["openssl", "s_client", "-starttls", "smtp", "-servername", host,
-             "-connect", connect, "-quit"],
+             "-connect", connect],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=20,
         )
     else:
         proc = subprocess.run(
-            ["openssl", "s_client", "-servername", host, "-connect", connect, "-quit"],
+            ["openssl", "s_client", "-servername", host, "-connect", connect],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=20,
         )
