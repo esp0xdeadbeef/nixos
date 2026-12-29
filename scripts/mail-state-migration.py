@@ -31,7 +31,6 @@ STATE_PATHS = [
     "var/dkim",
     "var/lib/postfix",
     "var/lib/dovecot",
-    "var/lib/mail",
 ]
 MAIL_UNITS = ["postfix", "dovecot", "rspamd"]
 
@@ -96,8 +95,12 @@ def run(cmd: list[str], *, input_text: str | None = None) -> str:
     return proc.stdout.decode("utf-8", "replace")
 
 
-def ssh_cmd(target: str, command: str) -> list[str]:
-    return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, command]
+def ssh_cmd(target: str, command: str, proxy: str | None = None) -> list[str]:
+    args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+    if proxy:
+        args.extend(["-J", proxy])
+    args.extend([target, command])
+    return args
 
 
 class Target:
@@ -111,7 +114,7 @@ class Target:
     def _kubectl(self, subcmd: str, *, stream: bool = False) -> list[str]:
         command = f"{self.args.kubectl} -n {q(self.args.namespace)} {subcmd}"
         if self.args.target_ssh:
-            base = ssh_cmd(self.args.target_ssh, command)
+            base = ssh_cmd(self.args.target_ssh, command, self.args.target_ssh_proxy)
         else:
             base = shlex.split(command)
         return base
@@ -195,7 +198,7 @@ spec:
         if self.args.local_source_root:
             return manifest_local(self.source_root, STATE_PATHS)
         cmd = f"python3 -c {q(MANIFEST_CODE)} / {' '.join(map(q, STATE_PATHS))}"
-        out = run(ssh_cmd(self.args.source_ssh, cmd)).strip()
+        out = run(ssh_cmd(self.args.source_ssh, cmd, self.args.source_ssh_proxy)).strip()
         return json.loads(out)
 
     def wipe_target(self) -> None:
@@ -297,7 +300,7 @@ def source_units_active(args: argparse.Namespace) -> bool:
     cmd = f"for u in {units}; do systemctl is-active --quiet \"$u\" && exit 0; done; exit 1"
     # Exit status is the only thing we consume; never capture unit output.
     probe = subprocess.run(
-        ssh_cmd(args.source_ssh, cmd),
+        ssh_cmd(args.source_ssh, cmd, args.source_ssh_proxy),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     return probe.returncode == 0
@@ -306,7 +309,7 @@ def source_units_active(args: argparse.Namespace) -> bool:
 def stop_source(args: argparse.Namespace) -> None:
     if args.local_source_root:
         return
-    run(ssh_cmd(args.source_ssh, "systemctl stop postfix dovecot rspamd"))
+    run(ssh_cmd(args.source_ssh, "systemctl stop postfix dovecot rspamd", args.source_ssh_proxy))
     if source_units_active(args):
         raise SystemExit("source mail units are still active after stop")
 
@@ -314,7 +317,7 @@ def stop_source(args: argparse.Namespace) -> None:
 def start_source(args: argparse.Namespace) -> None:
     if args.local_source_root:
         return
-    run(ssh_cmd(args.source_ssh, "systemctl start dovecot rspamd postfix"))
+    run(ssh_cmd(args.source_ssh, "systemctl start dovecot rspamd postfix", args.source_ssh_proxy))
     if not start_source_active(args):
         raise SystemExit("source mail units did not start")
     print(json.dumps({"source_services": "started"}))
@@ -326,7 +329,7 @@ def start_source_active(args: argparse.Namespace) -> bool:
     # At least postfix and dovecot must become active again for rollback.
     cmd = "systemctl is-active --quiet postfix && systemctl is-active --quiet dovecot"
     probe = subprocess.run(
-        ssh_cmd(args.source_ssh, cmd),
+        ssh_cmd(args.source_ssh, cmd, args.source_ssh_proxy),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     return probe.returncode == 0
@@ -338,12 +341,12 @@ def source_tar_cmd(args: argparse.Namespace) -> list[str]:
         root = str(Path(args.local_source_root).resolve())
     paths = " ".join(q(p) for p in STATE_PATHS)
     cmd = (
-        f"tar -C {q(root)} --numeric-owner --xattrs --acls "
+        f"tar -C {q(root)} --ignore-failed-read --numeric-owner --xattrs --acls "
         f"--preserve-permissions -cf - {paths}"
     )
     if args.local_source_root:
         return shlex.split(cmd)
-    return ssh_cmd(args.source_ssh, cmd)
+    return ssh_cmd(args.source_ssh, cmd, args.source_ssh_proxy)
 
 
 def print_summary(action: str, source: dict | None = None, target: dict | None = None) -> None:
@@ -461,7 +464,7 @@ def selftest() -> int:
             xattr_ok = False
 
         ns = argparse.Namespace(
-            source_ssh="", target_ssh="", kubectl="k3s kubectl",
+            source_ssh="", target_ssh="", source_ssh_proxy="", target_ssh_proxy="", kubectl="k3s kubectl",
             namespace="mail", deployment="mail", pod_name="mail-state-migration",
             local_source_root=str(src_root), local_target_root=str(dst_root),
         )
@@ -508,6 +511,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-ssh", default=os.environ.get("MAIL_SOURCE_SSH", ""))
     parser.add_argument("--target-ssh", default=os.environ.get("MAIL_TARGET_SSH", ""))
+    parser.add_argument("--source-ssh-proxy", default=os.environ.get("MAIL_SOURCE_SSH_PROXY", ""))
+    parser.add_argument("--target-ssh-proxy", default=os.environ.get("MAIL_TARGET_SSH_PROXY", ""))
     parser.add_argument("--kubectl", default=os.environ.get("MAIL_TARGET_KUBECTL", "k3s kubectl"))
     parser.add_argument("--namespace", default=os.environ.get("MAIL_TARGET_NAMESPACE", "mail"))
     parser.add_argument("--deployment", default=os.environ.get("MAIL_TARGET_DEPLOYMENT", "mail"))
