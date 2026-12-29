@@ -1,10 +1,10 @@
 # SSH authorized_keys cleanup
 
-This change makes persisted/imperative `authorized_keys` overrides go away
-through declarative NixOS activation, with a lockout guard that refuses to
-remove a fallback unless the corresponding Nix-store key set exists and is
-non-empty. The module lives in `profiles/nixos/ssh/authorized-keys-cleanup.nix`
-with the runtime helper in `profiles/nixos/ssh/authorized-keys-cleanup.sh`.
+This change removes persisted/imperative `authorized_keys` overrides through
+declarative NixOS activation, with a lockout guard that refuses to remove a
+fallback unless the corresponding Nix-store key set exists and is non-empty.
+The module lives in `profiles/nixos/ssh/authorized-keys-cleanup.nix` with the
+runtime helper in `profiles/nixos/ssh/authorized-keys-cleanup.sh`.
 
 ## What the cleanup does
 
@@ -48,24 +48,30 @@ Enablement:
   `s-router-*` sandbox shapes whose host-config profile is also consumed by
   production routers. No protected path is edited by this change.
 
-`l-envil`'s declarative `deadbeef` key set was widened to the operators that
-were previously carried only in its imperative home file:
-`trustedKeysForAll [ "s-agents" "l-portal" "l-esp" "l-envil" ]`.
+Declarative keysets were completed by moving keys that were already present in
+imperative home files into the existing manifest-backed trust sets (no new SSH
+identities were created or added to `ssh-keys/manifest.json`):
 
-## Live inventory (read-only, 2026-12-29)
+- `l-envil` and `l-esp` `deadbeef`:
+  `trustedKeysForAll [ "s-agents" "l-portal" "l-esp" "l-envil" ]`.
+- `s-nodus` / `s-nodus-nixos-hardware` `deadbeef`:
+  `trustedKeysForAll [ "l-portal" "l-esp" "s-sigma" "s-agents" ]`.
 
-Only read-only checks were run; no host was deployed or rebooted by this pass,
-and no private key material was read or printed. Hashes are compared by file
-equality against `/run/current-system`; only paths/counts/status are recorded.
+## Live inventory and rollout evidence (2026-12-29)
 
-| Box / reachability | Store-generated keys | Persisted/live copies | Classification / action |
-|---|---|---|---|
-| `s-agents` (local) | generation `20261223.a70507a`; store `deadbeef` matches `/etc` and `/persist/etc` authorized_keys.d | no `/persist/home/*/.ssh/authorized_keys` or `/persist/root/.ssh/authorized_keys`; stale persisted `/etc/ssh/authorized_keys.d/root` remains while the store has no root key and root SSH is disabled | Cleanup is enabled declaratively; the stale root file is removed on the next `s-agents` VM image rollout (never self-run `nixos-rebuild` inside the VM). |
-| `s-sigma` (reachable) | generation `20261223.a70507a`; store `deadbeef` differs from `/etc` + `/persist/etc` override; `nix-ssh` matches | `/etc` and `/persist/etc` `authorized_keys.d/deadbeef` are stale overrides; `nix-ssh.bak-1791309211` is stale; `/persist/home/deadbeef/.ssh/authorized_keys` and `/home/deadbeef/.ssh/authorized_keys` present (1 line each) | Needs a canary rollout of this config; activation will keep store keys, remove stale `.bak` and home files. Until then the persisted override remains in place. |
-| `s-test` (reachable) | generation `20261223.a70507a`; store `deadbeef` and `root` match `/etc` exactly | no `/persist/etc/ssh/authorized_keys.d`; no home/root `authorized_keys` files | Already store-only; cleanup is enabled so future drift is removed. |
-| `s-gamma`, `s-delta`, `s-nodus`, `s-nodus-nixos-hardware` | declarative configs evaluate with `s-agents` plus operator keys (`s-nodus*`: `l-portal`, `l-esp`, `s-agents`; servers: `l-portal`, `l-esp`, `l-esp-root`, `s-agents`) | not reachable during the 2026-12-29 read-only check (connection timed out) | No manual copy touched; cleanup enabled declaratively for next deploy/inventory. |
-| `l-envil`, `l-esp` | declarative configs include `s-agents` and operator keys | not reachable during the 2026-12-29 read-only check (connection timed out) | No manual copy touched; cleanup enabled declaratively for next deploy/inventory. The `l-envil` operator keyset fix is declarative in this change. |
-| `l-portal`, `l-portal-unstable`, `s-tau`, `s-llm-inference` and the other explicitly enabled VMs | declarative configs evaluate to include `s-agents`/operator keys | not individually reachable in this pass | Cleanup enabled declaratively; verify declarative store login before removing any remaining override on deploy. |
+Only read-only checks and the declarative rollouts below were run; no private
+key material was read or printed. File comparisons are byte equality against
+`/run/current-system/etc/ssh/authorized_keys.d`.
+
+| Box | Before cleanup | Action / after cleanup |
+|---|---|---|
+| `l-envil` | Old gen `20261223.a70507a`; store `deadbeef` had only the 2 s-agents keys; imperative `/persist/home/deadbeef/.ssh/authorized_keys` (and bound `/home/...`) carried `rekey-l-esp-user-2026-12-21`; `/etc` and `/persist/etc` matched the old 2-key store. | Canary: switched to new generation (`20261228.c0e0185`), then rebooted. Activation removed the manual home file; `/etc` + `/persist/etc` now match the store's 8 keys (`s-agents`, `l-portal`, `l-esp`, `l-envil` active+previous). Fresh sessions after reboot worked from `s-agents` (`deadbeef` + `sudo -n id -un` = root) and from `l-esp`'s operator key; `l-envil` root home files absent when checked with sudo. Store/root and `/persist` copies stayed clean after reboot. |
+| `l-esp` | Old gen `20261223.a70507a`; store `deadbeef` had only 2 s-agents keys, root had 8 keys; manual home file had 5 keys (l-envil active/previous + old/unmanaged keys); `/etc`/persist matched old store. | Switched to `iyamr7dwl92x8kdanxwhvj8az6q04rk7-nixos-system-l-esp-26.11.20261228.c0e0185`; activation removed the manual home file. After switch `/etc` and `/persist/etc` `deadbeef`, `root`, `nix-ssh` all match the store (deadbeef=8, root=8, nix-ssh=12). Fresh sessions work from `s-agents`, from `l-envil`'s operator key, and root fallback from `l-esp`'s own key (`root@127.0.0.1`). Not rebooted in this pass (the canary `l-envil` covered reboot persistence). |
+| `s-nodus` | Gen `20261228.c0e0185`; store `deadbeef` had 6 keys; stale `/etc/ssh/authorized_keys.d/deadbeef.bak`; manual `/home/deadbeef/.ssh/authorized_keys` carried `rekey-s-sigma-user-2026-12-21`; no `/persist/etc/ssh/authorized_keys.d`. | Deployed from x86_64 `l-esp` with `scripts/deploy-cross.sh boot` then `switch` for `.#s-nodus-cross-x86_64` (`--no-reexec`); activation removed stale `deadbeef.bak` and the manual home file. Store now has 8 keys including `s-sigma`; `/etc` has only `deadbeef` matching the store; no manual `/home`/`/persist/home` files. Fresh sessions work from `s-agents` (`deadbeef` + sudo = root) and `l-esp`; rendered containers were restarted by the switch and `container@core.service`/`container@tang.service` are active. Not rebooted (production router host). |
+| `s-test` | Unchanged `20261223.a70507a`; store `deadbeef` (10) and `root` (2) matched `/etc` exactly; no persisted authorized_keys.d, no home/root manual files. | Already store-only; cleanup is enabled declaratively for future drift. No live changes needed. |
+| `s-sigma` | Still on `20261223.a70507a`; `/etc` + `/persist/etc` `authorized_keys.d/deadbeef` differ from the 8-key store; stale `nix-ssh.bak-1791309211`; `/home` + `/persist/home` `authorized_keys` present with `s-nodus@board`. | Not cleaned live yet: switching s-sigma from inside s-agents would restart the s-agents VM running this session, and s-sigma full config eval is slow; cleanup is enabled declaratively and will apply on the next operator rollout. |
+| `s-agents` | Local `20261223.a70507a`; store `deadbeef` matches `/etc` and `/persist/etc`; stale `/etc` + `/persist/etc` `authorized_keys.d/root` remains while the store has no root key and root SSH is disabled; no home/root manual files. | Cleanup is enabled declaratively; the stale root entry will be removed on the next VM image rollout (never self-run `nixos-rebuild` inside the VM). |
+| `s-gamma`, `s-delta`, `s-nodus-nixos-hardware`, `l-portal`, `l-portal-unstable`, `s-tau`, `s-llm-inference` and other enabled hosts | Declarative configs evaluate with s-agents/operator keys (see keyset changes above where applicable). | Not reachable from s-agents during the 2026-12-29 read-only checks (connection timed out); no manual copies touched; cleanup enabled declaratively for next deploy/inventory. |
 
 Protected boxes intentionally skipped (no read/edit/deploy/inventory):
 `prod-network/prod/`, `prod-network/current/`, the `*-prod` /
@@ -75,12 +81,11 @@ sandbox shapes.
 
 ## Rollout, grace, rollback and lockout safeguards
 
-- **Canary first:** deploy one non-hypervisor host first (for example a test
-  VM or laptop), confirm a fresh session from `s-agents` and an independent
-  operator path (plus `sudo -n id -un` where applicable), then reboot and repeat
-  before moving to `s-sigma`/servers. Do not run `nixos-rebuild switch`/`boot`
-  inside `s-agents` or another nixos-shell VM; use the hypervisor rollout path
-  from `docs/p0-breakglass.md`.
+- **Canary first:** `l-envil` was switched and rebooted; fresh `s-agents`,
+  `l-esp` operator, and sudo/root checks passed before and after reboot. Then
+  `l-esp` and `s-nodus` were rolled out and re-tested. `s-sigma` and
+  `s-agents` remain for an operator/staged rollout because of their VM hosting
+  relationship.
 - **Grace period:** existing `ssh-keys/manifest.json` `previous` generations
   stay trusted; no key generation is pruned here.
 - **Rollback:** previous NixOS generations and boot entries remain available
