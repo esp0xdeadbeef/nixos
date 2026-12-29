@@ -225,7 +225,7 @@ def read_secret_file(path: Path, label: str) -> str:
 def load_github_fallback_config() -> GitConfig:
     token = read_secret_file(GH_TOKEN_FILE, "GitHub token")
     return GitConfig(
-        endpoint="https://github.com/",
+        endpoint="ssh://git@github.com/",
         psk=token,
         previous_psk="",
         psk_file=GH_TOKEN_FILE,
@@ -1353,15 +1353,26 @@ def run_task(
             if task_repo != queue_repo_name:
                 queue_repo_dir = job_dir / "queue-repo"
                 ensure_clean_repo(queue_repo_name, queue_repo_dir, branch, cfg, askpass)
-            consume_queue_entry(
-                task_id,
-                queue_repo_dir,
-                branch,
-                cfg,
-                askpass,
-                required=from_queue,
-                priority=priority,
-            )
+            try:
+                consume_queue_entry(
+                    task_id,
+                    queue_repo_dir,
+                    branch,
+                    cfg,
+                    askpass,
+                    required=from_queue,
+                    priority=priority,
+                )
+            except RuntimeError as exc:
+                # Queue consume push/verify failed before pi launched:
+                # infrastructure failure, keep the task pending and retry.
+                msg = str(exc)
+                if (
+                    "mandatory git push failed" in msg
+                    or "remote branch verification fetch failed" in msg
+                ):
+                    raise InternalGitError(f"queue consume failed: {msg}") from exc
+                raise
             log.write(f"[{now()}] consumed task {task_id}\n")
             log.flush()
 
@@ -1706,7 +1717,7 @@ def selftest() -> int:
         GH_TOKEN_FILE.write_text("selftest-gh-token\n", encoding="utf-8")
         fallback_cfg = load_git_config()
         assert fallback_cfg.github, "empty internal endpoint must select GitHub fallback"
-        assert fallback_cfg.endpoint == "https://github.com/"
+        assert fallback_cfg.endpoint == "ssh://git@github.com/"
         assert fallback_cfg.psk == "selftest-gh-token"
         assert fallback_cfg.psk_file == GH_TOKEN_FILE
         assert fallback_cfg.psk != active_psk
@@ -2496,8 +2507,15 @@ def main(argv: list[str] | None = None) -> int:
                 if not task_is_valid(task):
                     continue
                 tid = task["id"]
-                if tid in state["tasks"]:
-                    continue
+                entry = state["tasks"].get(tid)
+                if entry is not None:
+                    status = entry.get("status")
+                    error = str(entry.get("error") or "")
+                    # A task still present in the queue was not consumed; retry
+                    # previous infrastructure failures, but do not loop on a
+                    # task deliberately left for operator re-routing.
+                    if status != "failed" or error.startswith("push policy rejected:"):
+                        continue
                 pending = task
                 break
             if pending is None:
