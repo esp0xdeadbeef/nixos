@@ -12,6 +12,8 @@ let
     builtins.dirOf file;
 in
 {
+  local.ssh.authorizedKeysCleanup.enable = true;
+
   _module.args.vmRoot = vmRoot;
 
   # The role lives here, the wiring lives in the profile: there is no reason for
@@ -69,6 +71,7 @@ in
 
 
   imports = [
+    profiles.nixos.ssh.authorized-keys-cleanup
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.containers.k3s
     # Both servers run the same runtime sync, so either surviving VM can render

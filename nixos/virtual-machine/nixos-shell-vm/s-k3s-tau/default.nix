@@ -12,6 +12,8 @@
 , ...
 }:
 {
+  local.ssh.authorizedKeysCleanup.enable = true;
+
   # Without this the sops-nix installer unit is never generated and
   # /run/secrets stays empty, so every SOPS-backed service waits forever.
   # The VM manager boots the kernel/initrd straight from the store, so a
@@ -28,6 +30,7 @@
   sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
 
   imports = [
+    profiles.nixos.ssh.authorized-keys-cleanup
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.network.nebula-cluster

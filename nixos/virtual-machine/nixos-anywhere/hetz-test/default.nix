@@ -12,11 +12,14 @@ let
   installDisk = "/dev/sda";
 in
 {
+  local.ssh.authorizedKeysCleanup.enable = true;
+
   networking.hostName = lib.mkForce hostName;
 
   imports = [
     inputs.disko.nixosModules.disko
     profiles.nixos.impermanence.module
+    profiles.nixos.ssh.authorized-keys-cleanup
     inputs.sops-nix.nixosModules.sops
 
     ./hardware.nix

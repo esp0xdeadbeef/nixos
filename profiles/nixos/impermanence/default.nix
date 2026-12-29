@@ -549,7 +549,7 @@ let
     normalUserNames;
 in
 {
-  imports = [ ./rotate.nix ];
+  imports = [ ./rotate.nix ../ssh/authorized-keys-cleanup.nix ];
 
   options.local.impermanence = {
     enable = lib.mkEnableOption "shared impermanence defaults";
@@ -691,6 +691,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    local.ssh.authorizedKeysCleanup.enable = lib.mkDefault true;
+
     assertions = [
       {
         assertion = contributedNoCowWithoutDirectory == [ ];
