@@ -21,9 +21,16 @@ tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
-nix_store="$system/sw/bin/nix-store"
-if [[ ! -x "$nix_store" ]]; then
-  nix_store=$(command -v nix-store)
+# Use the host nix-store first: the target system closure is aarch64, so
+# executing its nix-store on an x86_64 cross-builder fails with Exec format
+# error. The target binary is only a fallback when no host nix-store exists.
+nix_store=$(command -v nix-store || true)
+if [[ -z "$nix_store" && -x "$system/sw/bin/nix-store" ]]; then
+  nix_store="$system/sw/bin/nix-store"
+fi
+if [[ -z "$nix_store" ]]; then
+  echo "$0: nix-store not found on host or in $system" >&2
+  exit 1
 fi
 
 printf '%s\n' "$system" > "$tmp/system-path"

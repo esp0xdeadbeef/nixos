@@ -1,9 +1,15 @@
 # QNAP NAS LXD compute node.
 #
 # Built as an ordinary NixOS LXC image from the repo; the running container
-# consumes system update bundles from the mounted qnap-node share. No k3s
-# wiring yet; that is layered on later.
-{ lib
+# consumes system update bundles from the mounted qnap-node share. The k3s
+# agent joins the isolated testing cluster over the testing Nebula overlay.
+# Every cluster credential is read from the container-scoped credential
+# directory on the qnap-node share; no QNAP host credential or host mount is
+# used.
+{ config
+, inputs
+, lib
+, pkgs
 , relativeRepo
 , profiles
 , ...
@@ -12,13 +18,101 @@ let
   sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") {
     inherit lib relativeRepo;
   };
+  credentialsDir = config.local.lxdNode.credentialsDir;
+  k3sReal = pkgs.k3s_1_34;
+  # QTS' 5.10 kernel boots cgroup v1; the LXD instance's cgroup2 mount has no
+  # controllers. The wrapper gives the k3s agent a private cgroup v1 layout in
+  # its own mount namespace without disturbing systemd/QTS' cgroup layout.
+  k3sPackage = pkgs.runCommand "k3s-${k3sReal.version}-qnap-cgroup-v1"
+    {
+      inherit (k3sReal) version;
+      meta = k3sReal.meta;
+    } ''
+    mkdir -p $out/bin
+    for f in ${k3sReal}/bin/*; do
+      name=$(basename "$f")
+      [ "$name" = k3s ] && continue
+      ln -s "$f" "$out/bin/$name"
+    done
+    cat > $out/bin/k3s <<'WRAPPER'
+    #!${pkgs.runtimeShell}
+    set -euo pipefail
+    if [ "$1" = "agent" ]; then
+      if [ "$(${pkgs.coreutils}/bin/stat -f -c %T /sys/fs/cgroup)" = "cgroup2fs" ] && \
+        ! ${pkgs.gnugrep}/bin/grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then
+        ${pkgs.util-linux}/bin/umount /sys/fs/cgroup
+        ${pkgs.util-linux}/bin/mount -t tmpfs -o mode=0755 tmpfs /sys/fs/cgroup
+        for c in cpu cpuacct cpuset memory blkio devices freezer hugetlb perf_event pids; do
+          ${pkgs.coreutils}/bin/mkdir -p "/sys/fs/cgroup/$c"
+          ${pkgs.util-linux}/bin/mount -t cgroup -o "$c" none "/sys/fs/cgroup/$c"
+        done
+        ${pkgs.coreutils}/bin/mkdir -p /sys/fs/cgroup/systemd
+        ${pkgs.util-linux}/bin/mount -t cgroup -o none,name=systemd none /sys/fs/cgroup/systemd || true
+      fi
+    fi
+    exec ${k3sReal}/bin/k3s "$@"
+    WRAPPER
+    chmod +x $out/bin/k3s
+  '';
 in
 {
-  imports = [ profiles.nixos.containers.lxd-node ];
+  imports = [
+    inputs.sops-nix.nixosModules.sops
+    profiles.nixos.containers.lxd-node
+    profiles.nixos.containers.k3s
+    profiles.nixos.network.nebula-cluster
+  ];
 
   networking.hostName = "s-qnap-node";
   nixpkgs.hostPlatform = "aarch64-linux";
   local.lxdNode.enable = true;
+
+  # Testing cluster chosen for the first join: isolated trust zone with its own
+  # etcd/API/overlay, verified in the testing lane before any production join.
+  local.network.nebula-clusters.testing = {
+    enable = true;
+    listenPort = 4250;
+    runtimeFiles = {
+      enable = true;
+      caFile = "${credentialsDir}/nebula/testing/ca.crt";
+      certFile = "${credentialsDir}/nebula/testing/host.crt";
+      keyFile = "${credentialsDir}/nebula/testing/host.key";
+      endpointFile = "${credentialsDir}/nebula/testing/lighthouse-endpoint";
+    };
+  };
+
+  local.k3s = {
+    enable = true;
+    role = "agent";
+    serverAddr = "https://100.68.0.21:6443";
+    # Nebula testing address of this node; also pins k3s nodeIP/nodeExternalIP
+    # and the flannel underlay to the testing overlay.
+    tlsSans = [ "100.68.0.23" ];
+    etcdCluster = "testing";
+    nebulaService = "nebula-testing.service";
+    tokenFile = "${credentialsDir}/k3s/token";
+    persistRoot = config.local.lxdNode.stateDir;
+    stateRoot = config.local.lxdNode.stateDir;
+    instanceIdFile = "${config.local.lxdNode.stateDir}/k3s-instance-id";
+  };
+
+  # QTS 5.10 booted its cgroup v1 hierarchies and exposes no cgroup2 CPU
+  # controller; k3s 1.36 (Kubernetes 1.36) requires cgroup v2. k3s 1.34 still
+  # supports the host's cgroup v1 layout and is within the kubelet skew of the
+  # 1.36 testing control plane.
+  services.k3s.package = k3sPackage;
+  nixpkgs.config.permittedInsecurePackages = [
+    "k3s-1.34.13+k3s1"
+    "k3s-1.34.13+k3s1-qnap-cgroup-v1"
+  ];
+  systemd.services.k3s.serviceConfig.PrivateMounts = true;
+
+  networking.firewall.trustedInterfaces = [ "nebula.testing" ];
+
+  # The runtime credentials live on the share; wait for it before the k3s
+  # preflight and the Nebula config generation read them.
+  systemd.services.k3s-secret-preflight.unitConfig.RequiresMountsFor = [ config.local.lxdNode.shareMount ];
+  systemd.services.nebula-testing.unitConfig.RequiresMountsFor = [ config.local.lxdNode.shareMount ];
 
   users.users.root.openssh.authorizedKeys.keys =
     sshKeys.trustedKeysForAll [ "s-agents" "l-esp" "l-portal" ];

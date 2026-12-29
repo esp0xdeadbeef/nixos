@@ -121,6 +121,12 @@ in
       default = "/var/lib/lxd-node";
       description = "Local container state directory (not on the NAS share).";
     };
+
+    credentialsDir = lib.mkOption {
+      type = lib.types.str;
+      default = "${cfg.shareMount}/credentials";
+      description = "Container-scoped credential directory on the qnap-node share (never QNAP host credentials).";
+    };
   };
 
   config = lib.mkIf cfg.enable {

@@ -36,7 +36,10 @@ let
   serverTokenPath =
     if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.tokenFile
     else config.sops.secrets."k3s-cluster-token".path;
-  agentTokenPath = if cfg.tokenFile != null then toString cfg.tokenFile else "";
+  agentTokenPath =
+    if cfg.tokenFile != null then toString cfg.tokenFile
+    else if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.tokenFile
+    else "";
   encryptionConfigPath =
     if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.encryptionConfigFile
     else config.sops.templates."k3s-encryption-config".path;
@@ -175,6 +178,16 @@ in
         Persistent state root for k3s agent containerd and node credentials.
         The control-plane VMs use their local state disk; s-delta uses
         /persist because its root filesystem is tmpfs.
+      '';
+    };
+
+    persistRoot = lib.mkOption {
+      type = lib.types.str;
+      default = "/persist";
+      description = ''
+        Persistent root backing /var/lib/rancher (TLS material, rendered
+        manifests, agent state). Containers without /persist keep this under
+        their local state directory.
       '';
     };
 
@@ -398,7 +411,7 @@ in
         message = "local.k3s: role = \"agent\" needs serverAddr (the control plane's nebula address).";
       }
       {
-        assertion = cfg.role != "agent" || cfg.tokenFile != null;
+        assertion = cfg.role != "agent" || cfg.tokenFile != null || (cfg.runtimeSecrets.enable && cfg.runtimeSecrets.tokenFile != "");
         message = "local.k3s: role = \"agent\" needs tokenFile (an agent-scoped sops token).";
       }
       {
@@ -410,8 +423,8 @@ in
         message = "local.k3s: flannelInterface must be the ${cfg.etcdCluster} cluster overlay (${cluster.flannelInterface}).";
       }
       {
-        assertion = !cfg.runtimeSecrets.enable || (cfg.runtimeSecrets.tokenFile != "" && cfg.runtimeSecrets.encryptionConfigFile != "" && cfg.runtimeSecrets.caFile != "");
-        message = "local.k3s: runtimeSecrets.enable requires tokenFile, encryptionConfigFile and caFile paths.";
+        assertion = !cfg.runtimeSecrets.enable || (cfg.runtimeSecrets.tokenFile != "" && cfg.runtimeSecrets.caFile != "" && (cfg.role != "server" || cfg.runtimeSecrets.encryptionConfigFile != ""));
+        message = "local.k3s: runtimeSecrets.enable requires tokenFile and caFile paths (and encryptionConfigFile on a server).";
       }
     ];
 
@@ -469,7 +482,7 @@ in
     };
 
     systemd.tmpfiles.rules = [
-      "d /persist/var/lib/rancher 0700 root root -"
+      "d ${cfg.persistRoot}/var/lib/rancher 0700 root root -"
       "d ${cfg.stateRoot}/k3s/containerd 0700 root root -"
     ]
     ++ lib.optionals cfg.storageNode (
@@ -486,8 +499,8 @@ in
     systemd.services.k3s-secret-preflight = lib.mkIf cfg.preflight.enable {
       description = "Fail-closed preflight for k3s join key, CA, encryption and etcd secrets";
       before = [ "k3s.service" "k3s-agent.service" ];
-      after = [ "sops-install-secrets.service" ];
-      wants = [ "sops-install-secrets.service" ];
+      after = lib.optional (config.sops.secrets != { }) "sops-install-secrets.service";
+      wants = lib.optional (config.sops.secrets != { }) "sops-install-secrets.service";
       path = [ pkgs.coreutils ];
       serviceConfig = {
         Type = "oneshot";
@@ -509,7 +522,7 @@ in
       description = "Fence duplicate active k3s node identity ${cfg.nodeName}";
       wantedBy = [ "multi-user.target" ];
       after = [ "k3s.service" "k3s-agent.service" ];
-      path = [ pkgs.python3 pkgs.k3s pkgs.coreutils pkgs.systemd ];
+      path = [ pkgs.python3 config.services.k3s.package pkgs.coreutils pkgs.systemd ];
       serviceConfig = {
         Type = "simple";
         Restart = "always";
@@ -517,7 +530,7 @@ in
       };
       script = ''
         exec ${pkgs.python3}/bin/python3 ${./k3s-fence.py} \
-          --kubectl ${lib.getExe' pkgs.k3s "k3s"} \
+          --kubectl ${lib.getExe' config.services.k3s.package "k3s"} \
           --node-name ${lib.escapeShellArg cfg.nodeName} \
           --instance-id-file ${lib.escapeShellArg cfg.instanceIdFile} \
           --lease-prefix ${lib.escapeShellArg cfg.fence.leasePrefix} \
@@ -527,7 +540,7 @@ in
     };
 
     systemd.services.k3s = {
-      unitConfig.RequiresMountsFor = lib.concatStringsSep " " (lib.unique [ "/persist" cfg.stateRoot ]);
+      unitConfig.RequiresMountsFor = lib.concatStringsSep " " (lib.unique [ cfg.persistRoot cfg.stateRoot ]);
       after = lib.optional (cfg.nebulaService != null) cfg.nebulaService
         ++ lib.optional cfg.preflight.enable "k3s-secret-preflight.service";
       wants = lib.optional (cfg.nebulaService != null) cfg.nebulaService
@@ -540,7 +553,7 @@ in
     # declare the mount unit directly and order it before anything k3s does.
     systemd.mounts = [
       {
-        what = "/persist/var/lib/rancher";
+        what = "${cfg.persistRoot}/var/lib/rancher";
         where = "/var/lib/rancher";
         type = "none";
         options = "bind";
@@ -667,6 +680,9 @@ in
       }
       // lib.optionalAttrs (cfg.tokenFile != null) {
         inherit (cfg) tokenFile;
+      }
+      // lib.optionalAttrs (cfg.role == "agent" && cfg.tokenFile == null && cfg.runtimeSecrets.enable) {
+        tokenFile = cfg.runtimeSecrets.tokenFile;
       }
       // lib.optionalAttrs (cfg.role == "server") {
         autoDeployCharts.longhorn = {

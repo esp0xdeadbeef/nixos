@@ -63,6 +63,17 @@ in the LXD instance config, not in the image:
   with host networking (`iptables`/bridge disabled because the QTS 5.10 kernel
   lacks nftables) and carries the runc `fchmodat2` EFAULT fallback patch for
   the same kernel (`patches/runc-fchmodat2-efault-fallback.patch`).
+- `/dev/net/tun` device for Nebula (utun/tun inside the container), with the
+  container-local device cgroup allowing it:
+
+  ```yaml
+  raw.lxc: |
+    lxc.mount.auto = proc:rw sys:rw
+    lxc.mount.entry = cgroup2 sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0
+    lxc.cgroup2.devices.allow = c 10:200 rwm
+    lxc.mount.entry = /dev/net/tun dev/net/tun none bind,create=file
+  ```
+
 - `limits.cpu = "3"`: the QNAP has 4 cores and one core is always kept back
   for QTS/the NAS itself. Verified inside the container as `nproc=3` and a
   3-core `Cpus_allowed_list`.
@@ -72,13 +83,99 @@ in the LXD instance config, not in the image:
   (QTS exposes ~29 GB of host swap across its md swap partitions and 16 GB
   `qnap_swap` file; that swap is host-managed, not container swap).
 - disk device: host source `/share/CE_CACHEDEV1_DATA/qnap-node` mounted at
-  `/mnt/qnap-node` inside the container.
-- No bind mounts of `homes`, `Public`, `Container`, or the QTS root tree.
+  `/mnt/qnap-node` inside the container. This is the only host path passed in.
+- No bind mounts of `homes`, `Public`, `Container`, or the QTS root tree. No
+  QNAP QTS/admin credentials are injected into the image or the credential
+  directory; the container has no QNAP host root shell or host filesystem
+  access beyond the dedicated share.
 
 QTS Container Station's LXD integration expects LXD containers to be created
 in privileged mode on this NAS; the image still drops host capabilities and
 device access is limited to the container's own rootfs plus the single share
 mount. Do not add host mounts to work around missing files.
+
+## k3s and Nebula join (testing cluster)
+
+The node joins the isolated **testing** k3s cluster as an agent:
+
+- k3s API: `https://100.68.0.21:6443` (testing control plane, over
+  `nebula.testing`), node name `s-qnap-node`, node/flannel IP
+  `100.68.0.23/24`.
+- Nebula: `nebula.testing` overlay, non-lighthouse, UDP listen port `4250`,
+  lighthouse `100.68.0.20:4247`.
+- QTS' 5.10 kernel boots cgroup v1 while the LXD instance's cgroup2 mount has
+  no controllers. The image therefore pins the cgroup-v1 capable k3s 1.34
+  agent and wraps its `k3s agent` start in a private mount namespace that
+  mounts the v1 controllers under `/sys/fs/cgroup`; systemd and QTS keep their
+  own cgroup layout. The Nebula runtime config also makes `/dev/net/tun`
+  accessible to its service user.
+- Credentials are read at runtime only from the container-scoped share
+  directory `/mnt/qnap-node/credentials`:
+
+  ```text
+  /mnt/qnap-node/credentials/k3s/token
+  /mnt/qnap-node/credentials/nebula/testing/ca.crt
+  /mnt/qnap-node/credentials/nebula/testing/host.crt
+  /mnt/qnap-node/credentials/nebula/testing/host.key
+  /mnt/qnap-node/credentials/nebula/testing/lighthouse-endpoint
+  ```
+
+  No SOPS files, SOPS age identities, `/run/secrets` material, QNAP host
+  credentials, or `homes`/`Public`/`Container`/QTS-root mounts are used by the
+  container. The k3s preflight and Nebula config generator fail closed if any
+  share credential is missing or empty, and both wait for the share mount.
+  k3s state (`/var/lib/rancher`, containerd, node credentials, instance id)
+  stays in the container-local `/var/lib/lxd-node` directory, not on the NAS
+  share and not on a hypothetical `/persist`.
+
+Provision or refresh the share credentials from a host with the operator/SOPS
+identity (for example `s-agents`) after the `qnap-node` share is mounted:
+
+```sh
+scripts/qnap-node-credentials.sh /mnt/qnap-node
+```
+
+The script decrypts only the testing-cluster join token, Nebula testing CA,
+and lighthouse endpoint from SOPS, signs `s-qnap-node`'s Nebula host
+certificate (`100.68.0.23/24`) once if the pair is absent, and writes the
+files under `/mnt/qnap-node/credentials` without printing values. It never
+uses QNAP/QTS host credentials. Rotate the Nebula identity by removing both
+`host.crt` and `host.key` from the share and rerunning the script; updating
+`k3s/token` is atomic on the next run.
+
+### Verification
+
+Config/hermetic join and isolation check (also runs the arm64 cross-build
+platform guard):
+
+```sh
+scripts/check-qnap-node-k3s-join.sh
+```
+
+Image/update bundle preservation:
+
+```sh
+nix build .#nixosConfigurations.s-qnap-node-cross-x86_64.config.system.build.images.lxc
+nix build .#nixosConfigurations.s-qnap-node-cross-x86_64.config.system.build.images.lxc-metadata
+system=$(nix build --no-link --print-out-paths .#nixosConfigurations.s-qnap-node-cross-x86_64.config.system.build.lxdNodeUpdateSystem)
+scripts/qnap-node-update-bundle.sh "$system" lxd-node-update.tar.gz
+```
+
+Live verification once the container is running in the testing lane:
+
+```sh
+# inside the container over its operator SSH access
+scripts/qnap-node-join-verify.sh --node
+# on a testing control-plane server (s-k3s-sigma-testing or s-k3s-tau-testing)
+sudo k3s kubectl get nodes -o wide
+scripts/qnap-node-join-verify.sh --cluster
+```
+
+`--cluster` fails unless the node `s-qnap-node` is registered with the
+`Ready` condition true. The node check verifies only the dedicated share is
+mounted (no `homes`/`Public`/`Container`/QTS mounts), every credential is on
+the share, `nebula.testing` is up, and the k3s agent/preflight units are
+active.
 
 ## Cluster-box and caching role
 

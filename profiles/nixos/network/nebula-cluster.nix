@@ -36,9 +36,92 @@ let
         renderedConfig = "nebula-${name}.json";
         serviceName = "nebula-${name}";
         restartUnits = [ "${serviceName}.service" ];
+        runtime = instance.runtimeFiles.enable;
+        caPath = if runtime then "/run/${serviceName}/ca.crt" else config.sops.secrets.${caSecret}.path;
+        certPath = if runtime then "/run/${serviceName}/host.crt" else config.sops.secrets.${certSecret}.path;
+        keyPath = if runtime then "/run/${serviceName}/host.key" else config.sops.secrets.${keySecret}.path;
+        configPath = if runtime then "/run/${serviceName}/config.json" else config.sops.templates.${renderedConfig}.path;
+        endpointPlaceholder = if runtime then "__NEBULA_LIGHTHOUSE_ENDPOINT__" else config.sops.placeholder.${endpointSecret};
+        renderedJson = builtins.toJSON {
+          pki = {
+            ca = caPath;
+            cert = certPath;
+            key = keyPath;
+          };
+          static_host_map = lib.optionalAttrs (!instance.isLighthouse) {
+            ${cluster.lighthouseAddress} = [ endpointPlaceholder ];
+          };
+          lighthouse = {
+            am_lighthouse = instance.isLighthouse;
+            hosts = lib.optional (!instance.isLighthouse) cluster.lighthouseAddress;
+            local_allow_list.interfaces = {
+              "lo" = false;
+              "flannel.*" = false;
+              "cni.*" = false;
+              "veth.*" = false;
+              "docker.*" = false;
+              "br-.*" = false;
+              "podman.*" = false;
+              "virbr.*" = false;
+              "lxcbr.*" = false;
+              "nebula.*" = false;
+            };
+            remote_allow_list = {
+              "10.42.0.0/16" = false;
+            };
+          };
+          relay = {
+            am_relay = instance.isLighthouse;
+            relays = [ cluster.lighthouseAddress ];
+            use_relays = true;
+          };
+          listen = {
+            host = "[::]";
+            port = instance.listenPort;
+          };
+          tun = {
+            disabled = false;
+            dev = cluster.tunDevice;
+          };
+          firewall = {
+            inbound = firewallRules;
+            outbound = firewallRules;
+          };
+        };
+        runtimeConfig = pkgs.writeShellApplication {
+          name = "nebula-${name}-runtime-config";
+          runtimeInputs = [ pkgs.coreutils pkgs.gnused ];
+          text = ''
+            set -euo pipefail
+            for f in ${lib.escapeShellArg instance.runtimeFiles.caFile} ${lib.escapeShellArg instance.runtimeFiles.certFile} ${lib.escapeShellArg instance.runtimeFiles.keyFile} ${lib.escapeShellArg instance.runtimeFiles.endpointFile}; do
+              if [ ! -r "$f" ] || [ ! -s "$f" ]; then
+                echo "nebula-${name}: missing or empty runtime credential: $f" >&2
+                exit 1
+              fi
+            done
+            endpoint=$(tr -d '\r\n' < ${lib.escapeShellArg instance.runtimeFiles.endpointFile})
+            case "$endpoint" in
+              "" | *[!0-9A-Za-z.:_-]*)
+                echo "nebula-${name}: invalid lighthouse endpoint in ${instance.runtimeFiles.endpointFile}" >&2
+                exit 1
+                ;;
+            esac
+            install -d -m 0750 -o root -g ${serviceName} /run/${serviceName}
+            if [ -c /dev/net/tun ]; then chmod 0666 /dev/net/tun; fi
+            install -m 0440 -o root -g ${serviceName} ${lib.escapeShellArg instance.runtimeFiles.caFile} /run/${serviceName}/ca.crt
+            install -m 0440 -o root -g ${serviceName} ${lib.escapeShellArg instance.runtimeFiles.certFile} /run/${serviceName}/host.crt
+            install -m 0440 -o root -g ${serviceName} ${lib.escapeShellArg instance.runtimeFiles.keyFile} /run/${serviceName}/host.key
+            umask 027
+            tmp=/run/${serviceName}/config.json.tmp
+            printf '%s\n' ${lib.escapeShellArg renderedJson} | sed "s|__NEBULA_LIGHTHOUSE_ENDPOINT__|$endpoint|g" > "$tmp"
+            chown root:${serviceName} "$tmp"
+            chmod 0640 "$tmp"
+            mv -f "$tmp" /run/${serviceName}/config.json
+          '';
+        };
       in
       {
-        inherit name instance cluster prefix caSecret certSecret keySecret endpointSecret renderedConfig serviceName restartUnits;
+        inherit name instance cluster prefix caSecret certSecret keySecret endpointSecret renderedConfig serviceName restartUnits runtime configPath renderedJson runtimeConfig;
       })
     enabled;
 
@@ -58,6 +141,18 @@ let
           type = lib.types.port;
           default = clusters.${name}.lighthousePort;
           description = "UDP listen port for this host on the ${name} overlay; distinct per host behind shared NAT.";
+        };
+
+        runtimeFiles = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Read overlay credentials from runtime files on the container share instead of SOPS declarations.";
+          };
+          caFile = lib.mkOption { type = lib.types.str; default = ""; };
+          certFile = lib.mkOption { type = lib.types.str; default = ""; };
+          keyFile = lib.mkOption { type = lib.types.str; default = ""; };
+          endpointFile = lib.mkOption { type = lib.types.str; default = ""; };
         };
       };
     };
@@ -106,67 +201,17 @@ in
             inherit restartUnits;
           })
         ])
-      perInstance));
+      (lib.filter (entry: !entry.runtime) perInstance)));
 
     sops.templates = lib.listToAttrs (map
       (entry:
-        let
-          inherit (entry) name instance cluster caSecret certSecret keySecret endpointSecret renderedConfig serviceName;
-        in
-        lib.nameValuePair renderedConfig {
-          content = builtins.toJSON {
-            pki = {
-              ca = config.sops.secrets.${caSecret}.path;
-              cert = config.sops.secrets.${certSecret}.path;
-              key = config.sops.secrets.${keySecret}.path;
-            };
-            static_host_map = lib.optionalAttrs (!instance.isLighthouse) {
-              ${cluster.lighthouseAddress} = [
-                "${config.sops.placeholder.${endpointSecret}}"
-              ];
-            };
-            lighthouse = {
-              am_lighthouse = instance.isLighthouse;
-              hosts = lib.optional (!instance.isLighthouse) cluster.lighthouseAddress;
-              local_allow_list.interfaces = {
-                "lo" = false;
-                "flannel.*" = false;
-                "cni.*" = false;
-                "veth.*" = false;
-                "docker.*" = false;
-                "br-.*" = false;
-                "podman.*" = false;
-                "virbr.*" = false;
-                "lxcbr.*" = false;
-                "nebula.*" = false;
-              };
-              remote_allow_list = {
-                "10.42.0.0/16" = false;
-              };
-            };
-            relay = {
-              am_relay = instance.isLighthouse;
-              relays = [ cluster.lighthouseAddress ];
-              use_relays = true;
-            };
-            listen = {
-              host = "[::]";
-              port = instance.listenPort;
-            };
-            tun = {
-              disabled = false;
-              dev = cluster.tunDevice;
-            };
-            firewall = {
-              inbound = firewallRules;
-              outbound = firewallRules;
-            };
-          };
-          owner = serviceName;
-          group = serviceName;
+        lib.nameValuePair entry.renderedConfig {
+          content = entry.renderedJson;
+          owner = entry.serviceName;
+          group = entry.serviceName;
           mode = "0440";
         })
-      perInstance);
+      (lib.filter (entry: !entry.runtime) perInstance));
 
     users = {
       groups = lib.listToAttrs (map (entry: lib.nameValuePair entry.serviceName { }) perInstance);
@@ -182,7 +227,7 @@ in
     systemd.services = lib.listToAttrs (map
       (entry:
         let
-          inherit (entry) name instance renderedConfig serviceName;
+          inherit (entry) name instance serviceName runtime configPath runtimeConfig;
         in
         lib.nameValuePair serviceName {
           description = "Dedicated Nebula overlay for the ${name} k3s cluster";
@@ -194,8 +239,10 @@ in
           serviceConfig = {
             Type = "notify";
             Restart = "always";
-            ExecStartPre = "${pkgs.nebula}/bin/nebula -test -config ${config.sops.templates.${renderedConfig}.path}";
-            ExecStart = "${pkgs.nebula}/bin/nebula -config ${config.sops.templates.${renderedConfig}.path}";
+            ExecStartPre =
+              lib.optional runtime "+${lib.getExe runtimeConfig}"
+              ++ [ "${pkgs.nebula}/bin/nebula -test -config ${configPath}" ];
+            ExecStart = "${pkgs.nebula}/bin/nebula -config ${configPath}";
             ExecReload = "${pkgs.coreutils}/bin/kill -s HUP $MAINPID";
             UMask = "0027";
             CapabilityBoundingSet = "CAP_NET_ADMIN";
@@ -231,8 +278,12 @@ in
           message = "local.network.nebula-clusters.${entry.name}: unknown environment; expected one of ${builtins.concatStringsSep ", " (builtins.attrNames clusters)}.";
         }
         {
-          assertion = entry.instance.sopsFile != null;
-          message = "local.network.nebula-clusters.${entry.name}: enable requires sopsFile.";
+          assertion = entry.instance.runtimeFiles.enable || entry.instance.sopsFile != null;
+          message = "local.network.nebula-clusters.${entry.name}: enable requires sopsFile or runtimeFiles.enable.";
+        }
+        {
+          assertion = !entry.instance.runtimeFiles.enable || (entry.instance.runtimeFiles.caFile != "" && entry.instance.runtimeFiles.certFile != "" && entry.instance.runtimeFiles.keyFile != "" && entry.instance.runtimeFiles.endpointFile != "");
+          message = "local.network.nebula-clusters.${entry.name}: runtimeFiles.enable requires caFile, certFile, keyFile and endpointFile.";
         }
       ])
       perInstance);
