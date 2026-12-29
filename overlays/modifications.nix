@@ -185,6 +185,15 @@ in
         '';
     });
 
+  # spandsp builds a build-platform code generator from ../src/spandsp.h,
+  # which includes tiff/jpeg/libxml2 headers; under cross those target dev
+  # include paths are not on the build compiler's standard include list.
+  spandsp = prev.spandsp.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+    makeFlags = (old.makeFlags or [ ]) ++ [
+      "CPPFLAGS=-I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2"
+    ];
+  });
+
   # yascreen's Makefile.main invokes bare `gcc-ar`/`gcc-ranlib`; the cross
   # stdenv only provides the target-prefixed names.
   yascreen = prev.yascreen.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {

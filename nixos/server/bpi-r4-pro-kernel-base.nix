@@ -53,6 +53,12 @@ in
         gtkSupport = false;
       };
 
+      spandsp = prev.spandsp.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+        makeFlags = (old.makeFlags or [ ]) ++ [
+          "CPPFLAGS=-I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2"
+        ];
+      });
+
       # Container packages under cross include yascreen, whose Makefile.main
       # calls bare gcc-ar/gcc-ranlib; the cross stdenv only provides the
       # target-prefixed names. s-nodus does not import local-overlays, so keep
