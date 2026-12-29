@@ -20,6 +20,7 @@ in
     alacritty
     autotiling
     brightnessctl
+    foot
     grim
     mako
     pamixer
