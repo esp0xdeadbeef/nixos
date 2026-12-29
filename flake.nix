@@ -198,12 +198,18 @@
     network-realization-schema-prod = {
       url = "github:esp0xdeadbeef/network-realization-schema/12dc82b80614fc1d3f7ef7f17cf8958e1291f304";
       inputs.nixpkgs.follows = "nixpkgs-prod";
+      # Producer inputs exist for the schema's audit tests; pin them to the
+      # prod nodes so `nix flake update` cannot drag mutable revisions in.
+      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
+      inputs.network-labs.follows = "network-labs-prod";
     };
 
     network-realization-model-prod = {
       url = "github:esp0xdeadbeef/network-realization-model/d601823e742ddc25a2c2753de3ce7268988e65f0";
       inputs.nixpkgs.follows = "nixpkgs-prod";
       inputs.network-realization-schema.follows = "network-realization-schema-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
+      inputs.network-labs.follows = "network-labs-prod";
     };
 
     nixos-network-compiler-prod = {
