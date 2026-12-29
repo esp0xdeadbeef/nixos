@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-formatter-gate",
-      "repo": "nixos",
-      "priority": "P200",
-      "branch": "testing",
-      "task": "Make the formatting gate real: decide with the owner whether flake.nix may gain a checks.<system>.formatting output, then make `nix flake check` / `nix fmt --check` fail on nixpkgs-fmt drift without reformatting unrelated files. Do not touch protected prod-network paths.",
-      "acceptance": "Owner decision recorded in docs; a deliberately misformatted test file fails the check and a formatted tree passes; checks use nix flake check / existing formatter wrapper (no hand-written CI system); show command output and diff.",
-      "acceptance_checks": [
-        "nix flake check --no-build",
-        "nix fmt <touched.nix> is a no-op on formatted files",
-        "negative test: misformatted file makes the formatting check fail",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-per-host-duplication-sweep",
       "repo": "nixos",
       "priority": "P201",
