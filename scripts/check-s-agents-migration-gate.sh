@@ -10,6 +10,9 @@ echo "[gate] queue worker/priority pytest"
 python3 -m py_compile nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py
 python3 scripts/test-priority-bands.py
 
+echo "[gate] deterministic operator-context P000-P099 tests"
+python3 agent-queue/incluster-p000-tests.py
+
 echo "[gate] context-scoped parallel lanes"
 python3 agent-queue/context-lanes.py --selftest
 

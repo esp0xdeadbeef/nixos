@@ -413,6 +413,69 @@ let
           ];
         };
       })
+      (man "platform/operator-p000-tests-configmap.yaml" {
+        apiVersion = "v1";
+        kind = "ConfigMap";
+        metadata = {
+          name = "operator-p000-tests";
+          namespace = "ctx-operator";
+          labels."autopersist.io/context" = "operator";
+          labels."autopersist.io/site" = site;
+        };
+        data."run.py" = builtins.readFile ../../../agent-queue/incluster-p000-tests.py;
+      })
+      (man "platform/operator-p000-tests-job.yaml" {
+        apiVersion = "batch/v1";
+        kind = "Job";
+        metadata = {
+          name = "operator-p000-tests";
+          namespace = "ctx-operator";
+          labels = {
+            "autopersist.io/context" = "operator";
+            "autopersist.io/site" = site;
+            "autopersist.io/environment" = env;
+          };
+        };
+        spec = {
+          backoffLimit = 0;
+          template.metadata.labels = {
+            "autopersist.io/context" = "operator";
+            "autopersist.io/site" = site;
+          };
+          template.spec = {
+            restartPolicy = "Never";
+            serviceAccountName = "ctx-ctx-operator-runner";
+            automountServiceAccountToken = false;
+            securityContext.runAsNonRoot = true;
+            nodeSelector = { "autopersist.io/site" = site; };
+            containers = [
+              {
+                name = "p000-tests";
+                image = "registry.internal/autopersist/operator-tests@pinned-by-supply-layer";
+                imagePullPolicy = "IfNotPresent";
+                command = [ "python3" "/tests/run.py" ];
+                env = [
+                  { name = "AUTOPERSIST_ENVIRONMENT"; value = env; }
+                  { name = "AUTOPERSIST_SITE"; value = site; }
+                ];
+                securityContext = {
+                  allowPrivilegeEscalation = false;
+                  readOnlyRootFilesystem = true;
+                  capabilities.drop = [ "ALL" ];
+                };
+                volumeMounts = [
+                  { name = "tests"; mountPath = "/tests"; readOnly = true; }
+                  { name = "tmp"; mountPath = "/tmp"; }
+                ];
+              }
+            ];
+            volumes = [
+              { name = "tests"; configMap.name = "operator-p000-tests"; }
+              { name = "tmp"; emptyDir.medium = "Memory"; }
+            ];
+          };
+        };
+      })
     ];
 
   egressManifests = { realization, env, site }:

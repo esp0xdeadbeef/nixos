@@ -98,7 +98,10 @@ hostnames or secret values.
   per-context lanes and shared consume/push gates (`--selftest` proves
   same-context serialization, cross-context concurrency, global push
   serialization and bounded scheduler concurrency).
-- The deterministic in-cluster/operator-context P000-P099 gate runs the
+- The operator context renders a ConfigMap+Job (`operator-p000-tests` in
+  `ctx-operator`, no hostPath/token mount) running
+  `agent-queue/incluster-p000-tests.py`; the deterministic
+  in-cluster/operator-context P000-P099 gate runs the
   queue/priority, context-platform, join-key/fencing, cross-context negative
   and SOPS/secret-leak tests (`scripts/check-s-agents-migration-gate.sh`).
   `s-agents` remains active until this gate is green in the operator context;

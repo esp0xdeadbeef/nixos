@@ -60,6 +60,8 @@ for site, (ipath, invpath, host) in intents.items():
           ns = builtins.fromJSON out.manifests."contexts/ctx-private/00-namespace.yaml";
           quota = builtins.fromJSON out.manifests."contexts/ctx-private/20-resourcequota.yaml";
           egress = builtins.fromJSON out.manifests."platform/egress-proxy-deploy.yaml";
+          operatorJob = builtins.fromJSON out.manifests."platform/operator-p000-tests-job.yaml";
+          manifests = out.manifests;
       in {{
         realization = r;
         summary = out.summary;
@@ -75,6 +77,8 @@ for site, (ipath, invpath, host) in intents.items():
         ns = ns;
         quota = quota;
         egress = egress;
+        operatorJob = operatorJob;
+        manifests = manifests;
       }}
     """
     data = run_nix(expr)
@@ -146,6 +150,21 @@ for site, (ipath, invpath, host) in intents.items():
         fail(f"{site}: egress proxy has API token mounted")
     if data["quota"]["kind"] != "ResourceQuota":
         fail(f"{site}: quota missing")
+    # Every context namespace receives a complete isolated manifest set.
+    for ns in namespaces:
+        for suffix in ("00-namespace.yaml","10-serviceaccount.yaml","11-role.yaml","12-rolebinding.yaml",
+                       "20-resourcequota.yaml","21-limitrange.yaml","30-pvc.yaml","31-backup-policy.yaml",
+                       "40-default-deny.yaml","41-cilium-networkpolicy.yaml","42-multus-nad.yaml",
+                       "43-capsule-tenant.yaml","50-ingress.yaml"):
+            key = f"contexts/{ns}/{suffix}"
+            if key not in data["manifests"]:
+                fail(f"{site}: missing manifest {key}")
+    job = data["operatorJob"]
+    if job["metadata"]["namespace"] != "ctx-operator" or job["spec"]["template"]["spec"]["automountServiceAccountToken"] is not False:
+        fail(f"{site}: operator P000-P099 test job isolation wrong")
+    job_text = json.dumps(job)
+    if "hostPath" in job_text or "privileged" in job_text or "authorized_keys" in job_text:
+        fail(f"{site}: operator test job has host/privileged access")
     realizations[site] = r
 
 # Raw intent/inventory input to the renderer fails closed.
@@ -161,13 +180,17 @@ negatives = [
     ("overlap", "intent = intent0 // { contextSegmentation = intent0.contextSegmentation // { contexts = map (c: if c.name == \"business\" then c // { tenant = \"neon-clients\"; } else c) intent0.contextSegmentation.contexts; }; }; inv = inv0;"),
     ("unknown-overlay", "intent = intent0; inv = inv0 // { contextProfiles = inv0.contextProfiles // { contexts = inv0.contextProfiles.contexts // { private = inv0.contextProfiles.contexts.private // { overlay = \"not-a-real-overlay\"; }; }; }; };"),
     ("widen-allow", "intent = intent0 // { contextSegmentation = intent0.contextSegmentation // { siteRelations = intent0.contextSegmentation.siteRelations ++ [ { id = \"bad-widen\"; fromSite = \"neon\"; fromContext = \"private\"; toSite = \"cobalt\"; toContext = \"business\"; trafficClass = \"any\"; action = \"allow\"; reason = \"bad\"; } ]; }; }; inv = inv0;"),
+    ("client-flat-name", "intent = intent0; inv = inv0; clientContexts = [ { id = \"deadbeefcafe\"; clientName = \"flat-invented\"; } ];"),
+    ("client-bad-id", "intent = intent0; inv = inv0; clientContexts = [ { id = \"not-hex\"; projectId = 1; } ];"),
 ]
 for label, mutation in negatives:
+    client_line = "" if "clientContexts" in mutation else "clientContexts = [ ];"
     expr = base + f"""
       let intent0 = (import ./prod-network/testing/intent-neon.nix).esp0xdeadbeef.neon;
           inv0 = import ./prod-network/testing/inventory-neon.nix {{ hostName = "s-router-neon-new"; }};
+          {client_line}
           {mutation}
-      in producer.produce {{ site = "neon"; intent = intent; inventory = inv; environment = "testing"; }}
+      in producer.produce {{ site = "neon"; intent = intent; inventory = inv; clientContexts = clientContexts; environment = "testing"; }}
     """
     try:
         err = run_nix(expr, expect_fail=True)
@@ -208,6 +231,7 @@ assert "k3s-secret-preflight" in d["services"], host
 assert "k3s-identity-fence" in d["services"], host
 assert "k3s-secret-preflight.service" in d["k3sRequires"], host
 assert len(d["preflight"]) > 50, host
+assert "! -r" in d["preflight"] and "! -s" in d["preflight"] and "exit 1" in d["preflight"], host
 if host.endswith("-prod"):
     assert d["supplyOffline"] is True, host
     assert "AUTOPERSIST_OFFLINE_EGRESS" in d["extraCommands"], host
