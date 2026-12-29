@@ -134,7 +134,7 @@ class Target:
         if self.local_root is not None:
             return
         image = run(self._kubectl(
-            f"get deploy {q(self.args.deployment)} -o jsonpath={{.spec.template.spec.containers[0].image}}"
+            f"get deploy {q(self.args.deployment)} -o {q('jsonpath={.spec.template.spec.containers[0].image}')}"
         )).strip()
         if not image:
             raise SystemExit("target mail Deployment has no image")
@@ -273,7 +273,7 @@ spec:
         if self.local_root is not None:
             return os.environ.get("FAKE_TARGET_ACTIVE", "0") == "1"
         replicas = run(self._kubectl(
-            f"get deploy {q(self.args.deployment)} -o jsonpath={{.spec.replicas}}"
+            f"get deploy {q(self.args.deployment)} -o {q('jsonpath={.spec.replicas}')}"
         )).strip()
         if replicas not in ("0", ""):
             return True
