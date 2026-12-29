@@ -64,7 +64,7 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
     {
       "id": "2026-12-27-task",
       "repo": "nixos",
-      "priority": "P0",
+      "priority": "P000",
       "task": "Do the thing in this repository.",
       "acceptance": "Run the relevant check and show the command/output."
     }
@@ -78,8 +78,12 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
   `/persist/agent-queue/state.json`.
 - Optional `timeout_seconds` overrides the worker timeout for one task.
 - `repo` is a repository name under the configured owner.
-- Optional: `branch` (default: `main` for P0, required non-main for P1,
-  `testing` for P2+), `push` (default `true`).
+- `priority` must be three-digit `PXXX` in `P000`-`P299`: `P0xx` (000-099) =
+  prod/urgent/direct-main, `P1xx` (100-199) = preprod urgent/non-main explicit
+  task branch/PR, `P2xx` (200-299) = testing/wishlist (default branch
+  `testing`). Legacy `P0`/`P1`/`P2`/`P3` forms are rejected fail-closed.
+- Optional: `branch` (default `main` for P0xx, explicit non-main required for
+  P1xx, `testing` for P2xx), `push` (default `true`).
 - The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
   result to the target branch.
 - **P0 issues and fixes are pushed directly to `main`**: commit and push every
@@ -126,13 +130,12 @@ This protection contract is documented as a P0 change
 
 Exact rule:
 
-- Direct push to `main` is allowed only for an explicit P0 priority (including
-  its zero-padded `P000` form, normalized to `P0`) from the trusted `s-agents`
+- Direct push to `main` is allowed only for a P0xx priority (`P000`-`P099`) from the trusted `s-agents`
   break-glass worker/operator path. P0 issues/fixes still commit and push to
   `main` immediately (push-first), validate afterwards and fix forward.
-- Any non-P0 priority (`pX != P0`) must not push directly to `main`. P1 work is
+- Any non-P0xx priority must not push directly to `main`. P1xx work (`P100`-`P199`) is
   routed to a separate non-main task branch and merged through a reviewed PR
-  path; P2+ work goes to the testing push street (`testing` branch, queue
+  path; P2xx work (`P200`-`P299`) goes to the testing push street (`testing` branch, queue
   `agent-queue/testing-queue.json`). The queue worker enforces this
   fail-closed: missing, empty or malformed priority is rejected; a non-P0 task
   whose target is `main` (or `refs/heads/main`) is rejected before pi is

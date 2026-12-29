@@ -185,28 +185,26 @@ This protection contract is documented as a P0 change
 
 Exact rule:
 
-- Only explicit P0 priority (including zero-padded `P000`, normalized to `P0`)
-  may push directly to `main`, and only through the trusted `s-agents`
+- Only P0xx priority (`P000`-`P099`) may push directly to `main`, and only through the trusted `s-agents`
   break-glass worker/operator path. P0 issues/fixes still push directly to
   `main` immediately (push-first), validate afterwards and fix forward.
-- Any non-P0 priority (`pX != P0`, such as `P1`, `P2`, `P099`) must never
-  push directly to `main`. Non-P0 tasks go to a separate non-main task branch
-  and a reviewed PR/merge path until allowed. The queue worker enforces this
+- Any non-P0xx priority (such as `P100`, `P200`, `P299`) must never push directly to
+  `main`. P1xx (`P100`-`P199`) goes to an explicit non-main task branch/PR;
+  P2xx (`P200`-`P299`) goes to the testing branch/testing queue. The queue worker enforces this
   fail-closed: missing/empty/malformed priority is rejected; non-P0 with target
   `main`/`refs/heads/main` is rejected before pi launch and before any queue or
   goal push; non-P0 with an explicit non-main `branch` is routed and pushed
   only to that branch; `push_branch` also rejects a main push unless priority is
-  normalized P0.
+  in P0xx (`P000`-`P099`).
 - The priority rule lives in the worker because branch protection only knows
   the pushing identity, not the task priority. Both layers are required.
 
 Priority/worker classes:
 
-- Privileged P0/P1 tasks (the privileged low-number class, also referenced as
-  zero-padded `P000`-`P099` identifiers) are executed only by the `s-agents`
-  break-glass worker; only explicit P0 (`P000`) has the trusted-worker
-  direct-main exception. P1 is non-P0 and uses an explicit task branch/PR; P2+
-  tasks use the testing push street (`testing` branch,
+- P0xx/P1xx tasks (`P000`-`P199`) are executed only by the `s-agents` break-glass
+  worker; only P0xx (`P000`-`P099`) has the trusted-worker direct-main
+  exception. P1xx (`P100`-`P199`) uses an explicit task branch/PR; P2xx (`P200`-`P299`)
+  uses the testing push street (`testing` branch,
   `agent-queue/testing-queue.json`) and never push to `main`. P0/P1 agents
   first check the testing branch/queue and the dedicated low-priority testing
   VM `s-testing-lowprio` for an existing fix before duplicate work; see
@@ -243,8 +241,8 @@ Migration/configuration notes:
 - The break-glass worker is good-faith automation, not a security boundary
   between operator and bot; full host access is deliberate for break-glass
   work.
-- Push-first direct-main applies only to P0 tasks (P0/P000 trusted-worker
-  exception); non-P0 tasks are rejected/routed to task branches and PRs. All
+- Push-first direct-main applies only to P0xx tasks (P000-P099 trusted-worker
+  exception); P1xx/P2xx tasks are rejected/routed to task branches and PRs. All
   workers must still respect protected-path approval, SOPS
   encryption/recipient checks and the pre-push privacy scan.
 - Do not use the break-glass access to perform SAT or to add other agent

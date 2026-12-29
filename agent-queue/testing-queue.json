@@ -3,7 +3,7 @@
     {
       "id": "p2-formatter-gate",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P200",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-3",
       "task": "Make the formatting gate real: decide with the owner whether flake.nix may gain a checks.<system>.formatting output, then make `nix flake check` / `nix fmt --check` fail on nixpkgs-fmt drift without reformatting unrelated files. Do not touch protected prod-network paths.",
@@ -18,7 +18,7 @@
     {
       "id": "p2-per-host-duplication-sweep",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P201",
       "branch": "testing",
       "source": "improvement.md#per-host-duplication-instead-of-profiles-full-fleet-migration",
       "task": "Continue the category-by-category sweep of host hardware/*.nix files for duplicated settings that belong in a shared profile. Migrate only genuine sibling duplicates, one host per commit, leaving machine-specific disk/key/hardware facts in the host.",
@@ -33,7 +33,7 @@
     {
       "id": "p2-build-distribution-activation",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P202",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-6",
       "task": "Finish activation of the already-configured fleet binary cache and prebuild authority: verify the cache server, signing-key secret wiring and single prebuild authority, then enable the client cache profile on hosts one at a time with a rollback path. Keep activation operator-approved; do not deploy from this issue unless explicitly authorized.",
@@ -48,7 +48,7 @@
     {
       "id": "p2-s-nodus-reactivation",
       "repo": "nixos",
-      "priority": "P2",
+      "priority": "P203",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-7",
       "task": "Close the s-nodus generation drift by validating the mtk-eth-tso-off unit and current network generation on the board after an approved aarch64 build/deploy window; do not run an unapproved switch on the live board and do not touch protected prod-network surfaces.",
@@ -63,7 +63,7 @@
     {
       "id": "p2-router-host-naming",
       "repo": "nixos",
-      "priority": "P3",
+      "priority": "P204",
       "branch": "testing",
       "source": "improvement.md#host-naming-routers",
       "task": "Prepare the router host naming migration plan (s-router-prod -> s-router-neon-prod, s-router-neon -> s-router-neon-new, etc.) without touching protected prod-network/prod, prod-network/current, protected host configs or prod secrets. The plan must wait for explicit per-session operator permission naming exact protected files and a rebuild window.",
@@ -78,7 +78,7 @@
     {
       "id": "p2-renderer-fleet-upstream-contract",
       "repo": "nixos",
-      "priority": "P3",
+      "priority": "P205",
       "branch": "testing",
       "source": "improvement.md#staged-cleanup-plan/item-8",
       "task": "Track the upstream renderer contract blocker (canonical realization content and equal-cost-multipath member set) and the staged proof that removes the blocked status once the producer emits them; avoid inventing network semantics in renderers and do not touch legacy spec documents or protected prod paths.",

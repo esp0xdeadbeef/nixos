@@ -97,7 +97,7 @@ CURRENT_PID_FILE = STATE_DIR / "current.pid"
 LOCK_FILE = STATE_DIR / ".lock"
 GOALS_DIR = Path(os.environ.get("AGENT_QUEUE_GOALS_DIR", str(STATE_DIR / "goals")))
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
-PRIORITY_RE = re.compile(r"^[Pp](\d{1,3})$")
+PRIORITY_RE = re.compile(r"^[Pp]([0-2]\d{2})$")
 MAIN_BRANCH = "main"
 MIN_GOAL_COMPACT_CHARS = 20
 GOAL_PROMPT_ID = "goal-prompt-1"
@@ -447,7 +447,7 @@ def task_is_valid(task: dict) -> bool:
 
 
 def parse_task_priority(task: dict) -> tuple[str, int]:
-    """Parse and normalize P<n> priorities; missing or malformed is fail-closed."""
+    """Parse zero-padded PXXX priorities; legacy P0/P1/P2 forms are rejected."""
     raw = task.get("priority")
     if not isinstance(raw, str) or not raw.strip():
         raise PushPolicyError(
@@ -456,10 +456,10 @@ def parse_task_priority(task: dict) -> tuple[str, int]:
     match = PRIORITY_RE.fullmatch(raw.strip())
     if not match:
         raise PushPolicyError(
-            f"task priority {raw!r} is malformed; expected P<n> such as P0, P1, P2 or P000-P099"
+            f"task priority {raw!r} is malformed; expected P000-P299 (P0xx prod, P1xx preprod, P2xx testing)"
         )
     number = int(match.group(1))
-    return f"P{number}", number
+    return f"P{number:03d}", number
 
 
 def is_protected_main_branch(branch: str) -> bool:
@@ -467,25 +467,25 @@ def is_protected_main_branch(branch: str) -> bool:
 
 
 def validate_task_push_policy(task: dict) -> tuple[str, str]:
-    """Only explicit P0 may target main; non-P0 uses its task/testing branch."""
+    """P0xx may target main; P1xx needs a task branch/PR; P2xx+ defaults testing."""
     priority, number = parse_task_priority(task)
     raw_branch = task.get("branch")
     branch = str(raw_branch).strip() if raw_branch is not None else ""
-    if number == 0:
+    if number < 100:
         branch = branch or BRANCH
-    elif number >= 2:
-        # P2+ work takes the testing push street by default and never main.
+    elif number >= 200:
+        # P2xx+ work takes the testing push street by default and never main.
         branch = branch or TESTING_BRANCH
     else:
-        # P1 is privileged but still non-P0: it needs an explicit task branch/PR.
+        # P1xx is pre-prod urgent but non-main: it needs an explicit task branch/PR.
         branch = branch or BRANCH
     if not branch:
         raise PushPolicyError("task target branch is empty")
-    if is_protected_main_branch(branch) and number != 0:
+    if is_protected_main_branch(branch) and number >= 100:
         raise PushPolicyError(
             f"non-P0 priority {priority} may not push directly to main; "
             "route the task to a separate non-main task branch/PR "
-            f"(P2+ defaults to the testing branch '{TESTING_BRANCH}')"
+            f"(P2xx+ defaults to the testing branch '{TESTING_BRANCH}')"
         )
     return priority, branch
 
@@ -736,7 +736,7 @@ def run_goal_rpc(
     task_env.update(
         {
             "AGENT_QUEUE_TASK_ID": task_id,
-            "AGENT_QUEUE_TASK_PRIORITY": str(task.get("priority") or "P0"),
+            "AGENT_QUEUE_TASK_PRIORITY": str(task.get("priority") or "P000"),
             "AGENT_QUEUE_TASK_REPO": task_repo,
         }
     )
@@ -994,7 +994,7 @@ def push_branch(
     priority: str,
 ) -> None:
     normalized_priority, number = parse_task_priority({"priority": priority})
-    if is_protected_main_branch(branch) and number != 0:
+    if is_protected_main_branch(branch) and number >= 100:
         raise PushPolicyError(
             f"non-P0 priority {normalized_priority} may not push directly to main; "
             "route the task to a separate non-main task branch/PR"
@@ -1446,7 +1446,7 @@ def run_task(
             priority, branch = validate_task_push_policy(task)
             priority_number = int(priority[1:])
             queue_path = (
-                TESTING_QUEUE_PATH if priority_number >= 2 else QUEUE_PATH
+                TESTING_QUEUE_PATH if priority_number >= 200 else QUEUE_PATH
             )
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
@@ -1741,7 +1741,7 @@ def selftest() -> int:
             check=True,
         )
         selftest_commit = rev_parse(clone, "HEAD", cfg, askpass, cfg.psk_file)
-        push_branch(clone, "main", cfg, askpass, priority="P0")
+        push_branch(clone, "main", cfg, askpass, priority="P000")
         verify_remote_branch_contains(clone, "main", selftest_commit, cfg, askpass)
         subject = subprocess.run(
             ["git", "--git-dir", str(bare), "log", "-1", "--pretty=%s"],
@@ -1942,14 +1942,14 @@ if mode in ("success", "blocked"):
         goal_task_base = {
             "id": "goal-selftest-task",
             "repo": "nixos",
-            "priority": "P0",
+            "priority": "P000",
             "task": "Implement the deterministic goal runner with verified push enforcement and tests.",
             "acceptance": "Show the diff, run py_compile and hermetic tests, then push to main.",
         }
         keep_task = {
             "id": "operator-owned-keep-task",
             "repo": "nixos",
-            "priority": "P0",
+            "priority": "P000",
             "task": "Operator-owned task that must remain in the queue verbatim.",
             "acceptance": "Do not remove or rewrite this task entry when consuming another task.",
         }
@@ -2096,33 +2096,44 @@ if mode in ("success", "blocked"):
             return bare_path, task, state, record, job_dir
 
         # Priority parsing and main-branch push-policy validation (fail-closed).
-        assert parse_task_priority({"priority": "P0"}) == ("P0", 0)
-        assert parse_task_priority({"priority": "P000"}) == ("P0", 0)
-        assert parse_task_priority({"priority": "P001"}) == ("P1", 1)
-        assert parse_task_priority({"priority": "p099"}) == ("P99", 99)
-        assert validate_task_push_policy(
-            {"priority": "P0", "branch": "main"}
-        ) == ("P0", "main")
+        assert parse_task_priority({"priority": "P000"}) == ("P000", 0)
+        assert parse_task_priority({"priority": "P001"}) == ("P001", 1)
+        assert parse_task_priority({"priority": "P099"}) == ("P099", 99)
+        assert parse_task_priority({"priority": "p099"}) == ("P099", 99)
+        assert parse_task_priority({"priority": "P100"}) == ("P100", 100)
         assert validate_task_push_policy(
             {"priority": "P000", "branch": "main"}
-        ) == ("P0", "main")
+        ) == ("P000", "main")
         assert validate_task_push_policy(
-            {"priority": "P1", "branch": "agent/p1-task"}
-        ) == ("P1", "agent/p1-task")
-        assert validate_task_push_policy({"priority": "P2"}) == ("P2", "testing")
+            {"priority": "P099", "branch": "main"}
+        ) == ("P099", "main")
         assert validate_task_push_policy(
-            {"priority": "P2", "branch": "testing"}
-        ) == ("P2", "testing")
+            {"priority": "P100", "branch": "agent/p1-task"}
+        ) == ("P100", "agent/p1-task")
+        assert validate_task_push_policy({"priority": "P200"}) == ("P200", "testing")
         assert validate_task_push_policy(
-            {"priority": "P3", "branch": "agent/p3-task"}
-        ) == ("P3", "agent/p3-task")
-        for priority in ("P1", "P2", "P099", "P100"):
+            {"priority": "P200", "branch": "testing"}
+        ) == ("P200", "testing")
+        assert validate_task_push_policy(
+            {"priority": "P299", "branch": "agent/p2-task"}
+        ) == ("P299", "agent/p2-task")
+        for priority in ("P100", "P199", "P200", "P299"):
             try:
                 validate_task_push_policy({"priority": priority, "branch": "main"})
                 raise AssertionError(f"non-P0 priority {priority} direct main allowed")
             except PushPolicyError:
                 pass
-        for bad_task in ({}, {"priority": ""}, {"priority": "high"}, {"priority": "P1000"}):
+        for bad_task in (
+            {},
+            {"priority": ""},
+            {"priority": "high"},
+            {"priority": "P0"},
+            {"priority": "P1"},
+            {"priority": "P99"},
+            {"priority": "P300"},
+            {"priority": "P999"},
+            {"priority": "P1000"},
+        ):
             try:
                 validate_task_push_policy(dict(bad_task, branch="main"))
                 raise AssertionError(f"malformed priority allowed: {bad_task}")
@@ -2212,12 +2223,12 @@ if mode in ("success", "blocked"):
 
         # Non-P0 direct-main is rejected fail-closed before pi launch or any push.
         bare_p1, task_p1, state_p1, record_p1, job_p1 = run_case(
-            "nonp0-direct-main", "success", task_patch={"priority": "P1"}
+            "nonp0-direct-main", "success", task_patch={"priority": "P100"}
         )
         entry_p1 = state_p1["tasks"][task_p1["id"]]
         assert entry_p1["status"] == "failed", f"P1 direct main was not rejected: {entry_p1}"
         assert "push policy rejected" in entry_p1.get("error", "")
-        assert "non-P0 priority P1 may not push directly to main" in entry_p1.get("error", "")
+        assert "non-P0 priority P100 may not push directly to main" in entry_p1.get("error", "")
         assert record_count(record_p1) == 0, "non-P0 direct-main launched pi"
         assert not (job_p1 / "goal.md").exists()
         remote_queue_p1 = json.loads(read_bare_text(bare_p1, "agent-queue/queue.json"))
@@ -2238,7 +2249,7 @@ if mode in ("success", "blocked"):
         bare_p2m, task_p2m, state_p2m, record_p2m, job_p2m = run_case(
             "p2-direct-main",
             "success",
-            task_patch={"priority": "P2", "branch": "main"},
+            task_patch={"priority": "P200", "branch": "main"},
         )
         entry_p2m = state_p2m["tasks"][task_p2m["id"]]
         assert entry_p2m["status"] == "failed", f"P2 direct main was not rejected: {entry_p2m}"
@@ -2268,7 +2279,7 @@ if mode in ("success", "blocked"):
         bare_p1r, task_p1r, state_p1r, record_p1r, job_p1r = run_case(
             "nonp0-task-branch",
             "success",
-            task_patch={"priority": "P1", "branch": routed_branch},
+            task_patch={"priority": "P100", "branch": routed_branch},
             setup=add_task_branch(routed_branch),
         )
         entry_p1r = state_p1r["tasks"][task_p1r["id"]]
@@ -2354,8 +2365,8 @@ if mode in ("success", "blocked"):
         bare_p2r, task_p2r, state_p2r, record_p2r, job_p2r = run_case(
             "p2-testing-branch",
             "success",
-            task_patch={"priority": "P2"},
-            setup=add_testing_queue_branch("goal-p2-testing-branch", {"priority": "P2"}),
+            task_patch={"priority": "P200"},
+            setup=add_testing_queue_branch("goal-p2-testing-branch", {"priority": "P200"}),
         )
         entry_p2r = state_p2r["tasks"][task_p2r["id"]]
         assert entry_p2r["status"] == "done", f"P2 testing branch failed: {entry_p2r}"
@@ -2618,8 +2629,8 @@ if mode in ("success", "blocked"):
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
             "local bare git, unreachable retry/no-pause, GitHub fallback, mandatory P0 doc context "
             "snapshot with missing-doc fail-closed, main/testing push policy "
-            "(P0/P000 direct-main allow, non-P0/P2+ direct-main reject, "
-            "non-P0 task-branch route, P2+ testing-branch route), "
+            "(P0xx direct-main allow, P1xx/P2xx direct-main reject, P1xx task-branch route, "
+            "P2xx testing-branch route, legacy P0/P1/P2/P3 rejected), "
             "testing-branch/VM precheck, goal RPC dispatch, "
             "verified push, missing-push, remote-mismatch, timeout, "
             "trivial-goal rejection, single-consumption and atomic cleanup"
