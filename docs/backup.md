@@ -121,9 +121,22 @@ etcdutl snapshot restore etcd-s-k3s-sigma-prod-<timestamp>.db \
   --initial-advertise-peer-urls https://100.67.0.23:2380
 ```
 
+For the shared/preprod-testing cluster the same procedure uses
+`secrets/etcd-cluster.yaml` member names `s-delta`, `s-k3s-tau`,
+`s-k3s-sigma`, ports `2379/2380` and token `autopersist-etcd`:
+
+```bash
+etcdutl snapshot restore etcd-s-k3s-tau-<timestamp>.db \
+  --data-dir /persist-state/etcd-restore \
+  --name s-k3s-tau \
+  --initial-cluster s-delta=https://100.66.0.20:2380,s-k3s-tau=https://100.66.0.21:2380,s-k3s-sigma=https://100.66.0.22:2380 \
+  --initial-cluster-token autopersist-etcd \
+  --initial-advertise-peer-urls https://100.66.0.21:2380
+```
+
 Then replace the external member's data dir with the restored directory on
-every prod member before starting the servers. The daily PostgreSQL dump
-remains a logical restore path for Authentik's schema.
+every member before starting the servers. The daily PostgreSQL dump remains a
+logical restore path for Authentik's schema.
 
 ### Prod restore verification
 
@@ -170,6 +183,18 @@ To restore the Authentik database after restoring the volume tree:
    `gunzip -c <dump> | kubectl -n authentik exec -i deploy/authentik-postgresql -- psql -U authentik -d authentik`,
    then scale the pods back up. Restore the database before accepting logins so
    OIDC clients and blueprints match what users expect.
+
+## Current deployment and verification status
+
+Checked in this change: `scripts/check-k3s-clusters.sh` evaluates the prod and
+shared/preprod-testing k3s/etcd configs and verifies roles, three-member etcd
+topologies, separate prod s-delta ports/secrets/data dir, snapshot timers and
+NAS source wiring; `scripts/test-etcd-restore.sh` runs the hermetic
+snapshot-save/restore/read-back test. Not yet executed live from this change:
+activating the new prod server/etcd units, waiting for the first prod snapshot
+to land on the NAS, and performing a live restore drill against a copy of the
+NAS snapshot. Those remain operator deployment/verification steps; the offsite
+second copy is also still unconfigured.
 
 ## What this does not cover
 

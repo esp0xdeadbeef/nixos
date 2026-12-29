@@ -169,7 +169,7 @@ for host in prod:
     if "datastore = \"embedded\"" in Path(f"nixos/virtual-machine/nixos-shell-vm/{host}/default.nix").read_text():
         fail(f"{host}: still configures embedded datastore")
 
-print("check-k3s-clusters: PASS (prod/shared external-etcd, s-delta dual members, snapshots, NAS backup, restore docs)")
+print("check-k3s-clusters: PASS (prod + shared/preprod-testing external-etcd, s-delta dual members, snapshots, NAS backup, restore docs)")
 PY
 
 ./scripts/test-etcd-restore.sh
