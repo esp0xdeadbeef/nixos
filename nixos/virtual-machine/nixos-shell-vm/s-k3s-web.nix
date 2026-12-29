@@ -191,10 +191,9 @@ let
                   runAsGroup: 1000
                   allowPrivilegeEscalation: false
                 readinessProbe:
-                  httpGet:
-                    path: /.well-known/security.txt
+                  tcpSocket:
                     port: 8080
-                  initialDelaySeconds: 3
+                  initialDelaySeconds: 2
                   periodSeconds: 5
                   failureThreshold: 12
                 livenessProbe:
