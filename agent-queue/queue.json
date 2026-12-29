@@ -64,11 +64,35 @@
       "acceptance": "Show authenticated private-WebUI rule CRUD/versioning/rollback and analyzer integration, precedence/conflict tests, per-domain/sender rule application, auth/cross-context denial, audit without secrets/payloads, and no plaintext rules/secrets in repo."
     },
     {
-      "id": "p0-tax-document-portal",
+      "id": "p0-tax-portal-foundation",
       "repo": "nixos",
-      "priority": "P000",
-      "task": "Implement a business-context document upload/portal for Dutch tax letters and similar documents that can be securely shared with the accountant. This is urgent but is NOT a breakglass/s-agents workload: it must be a normal least-privilege workload in the business context of the k3s platform, with no operator/s-agents god-mode credentials or host access. Features: authenticated private/accountant roles (owner/operator and scoped accountant collaborator), upload/download/archive/organize documents (PDFs/images/etc) with retention/delete controls, separate business data/storage and backups/restore, safe file type/size handling, and audit of access/downloads without document contents or secrets in logs. Sharing model: generate/rotate a PSK/share code stored only in SOPS and resolve it at runtime; the operator shares it via SMS/one-time message; support expiry/one-time/scoped share to the accountant, and never expose an unauthenticated public portal, directory listing, open upload endpoint, or hardcoded domain/PSK. Keep Authentik/owner auth separate from the scoped share path; CSRF/rate-limits and audit all access. Integrate with the existing portal/k3s context/auth/SOPS/backup foundations and Open-the-solution docs; tests with mock upload/accountant/SMS-share roles for upload/download, PSK expiry/wrong-code/cross-user denial, no breakglass dependency, no secret/content leaks, and backup/restore. Do not touch protected prod-network surfaces.",
-      "acceptance": "Show the business-context portal workload/config, Authentik owner/accountant role checks, scoped SOPS PSK/share-code expiry/one-time/SMS-share flow, upload/download/archive/retention behavior, backup/restore test, audit without content/secrets, tests for wrong/expired PSK, cross-user denial, no public unauthenticated access, no s-agents/breakglass dependency, and no protected prod-network changes."
+      "priority": "P004",
+      "depends_on": [
+        "p0-s-k3s-context-platform"
+      ],
+      "task": "Deploy the document-sharing portal foundation for Dutch tax letters and similar documents in the business context of the k3s platform. Choose a proven open-source product rather than inventing storage: compare Nextcloud and Seafile (and Paperless-ngx only if OCR/document management is primary) on password-protected expiring share/upload links, OIDC via Authentik, web/mobile clients, audit logging, file-type/size limits, antivirus/scanning, encryption/backup/restore, and operational weight; record the decision. Deploy the chosen service in the business context with own namespace/SOPS/domain/TLS ingress, PVC/storage, backups/restore, NetworkPolicy/Cilium, resource limits and no public unauthenticated access or directory listing. Owner/operator uses Authentik OIDC; accountant access is a scoped collaborator/share path. The workload has no s-agents/breakglass/host credentials or god-mode. Add hermetic/config tests for auth/role isolation, upload/download/archive/retention controls, backup/restore, disabled anonymous access, and no secret/document-content leakage in logs; coordinate with p0-tax-portal-psk-share and p0-tax-portal-rollout.",
+      "acceptance": "Decision record and deployment manifests/profile in repo; business-context workload renders with SOPS/domain/TLS/PVC/backup/NetworkPolicy; Authentik owner vs accountant scoping tested; upload/download/archive/retention and backup/restore tests pass; no public unauth/list endpoint and no breakglass credentials; no protected prod-network changes."
+    },
+    {
+      "id": "p0-tax-portal-psk-share",
+      "repo": "nixos",
+      "priority": "P005",
+      "depends_on": [
+        "p0-s-k3s-context-platform"
+      ],
+      "task": "Implement the secure share/PSK workflow for tax-document sharing with the accountant. Define SOPS-only secret schema and rotation/generation flow for the share PSK/share code (runtime-only resolution; never hardcoded or logged), and create scoped share links on the chosen portal product with password/PSK, expiry, one-time or bounded download/use, and upload-only/folder scope as required. The operator shares the link/PSK via SMS or one-time message; do not require or hardcode an SMS provider unless separately configured, but document the SMS-share handoff and optional provider integration. Include tests for PSK rotation, wrong/expired/one-time codes, cross-user/cross-scope denial, rate limiting/CSRF, audit without secrets/document contents, and leak prevention. This work can proceed in parallel with the portal foundation; live share tests run after the foundation is deployed. No s-agents breakglass or host access.",
+      "acceptance": "SOPS schema and rotation script/tests committed; share-link creation honors password/expiry/scope/one-time/bounded-use semantics; SMS-share handoff documented; negative tests for wrong/expired/reused PSK, cross-user denial, rate-limit/audit/no-secret-leak; integration test against the portal foundation; no protected prod-network changes."
+    },
+    {
+      "id": "p0-tax-portal-rollout-verification",
+      "repo": "nixos",
+      "priority": "P006",
+      "depends_on": [
+        "p0-tax-portal-foundation",
+        "p0-tax-portal-psk-share"
+      ],
+      "task": "Rehearse and roll out the tax-document portal to the business context only after the foundation and PSK/share work are green: deploy to preprod first, prove owner login via Authentik, document upload/download/archive/retention, accountant share via SMS-delivered PSK with expiry, negative access tests, malware/type/size handling, backup and restore test, and monitoring/audit without document contents or secrets. After preprod evidence, perform the operator-visible production rollout with rollback ready; keep the workload least-privilege and outside s-agents/breakglass god-mode. Verify no public unauthenticated listing/upload and no sensitive data in logs/queue/tests; clean up temporary test documents and record evidence.",
+      "acceptance": "Preprod end-to-end rehearsal with owner/accountant/PSK/expiry/restore/negative tests; prod rollout evidence and rollback/restore status; monitoring/audit configured; no breakglass/host credentials in workload; no secrets/document contents in logs/repo; protected prod-network paths untouched."
     }
   ]
 }
