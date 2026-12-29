@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-router-host-naming",
-      "repo": "nixos",
-      "priority": "P204",
-      "branch": "testing",
-      "task": "Prepare the router host naming migration plan (s-router-prod -> s-router-neon-prod, s-router-neon -> s-router-neon-new, etc.) without touching protected prod-network/prod, prod-network/current, protected host configs or prod secrets. The plan must wait for explicit per-session operator permission naming exact protected files and a rebuild window.",
-      "acceptance": "Publish the migration checklist covering host discovery, SOPS path rules/anchors, SSH keys/manifest, VM inventory and rollback, with explicit confirmation that no protected path was changed in this issue; if permission is absent, stop with a blocker record rather than editing protected files.",
-      "acceptance_checks": [
-        "git diff -- prod-network/prod prod-network/current is empty",
-        "no protected host config/secrets changed",
-        "checklist references all consumers from the current tree",
-        "explicit operator approval recorded before any rename"
-      ]
-    },
-    {
       "id": "p2-renderer-fleet-upstream-contract",
       "repo": "nixos",
       "priority": "P205",
