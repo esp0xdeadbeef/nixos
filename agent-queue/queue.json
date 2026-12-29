@@ -1,12 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-stale-queue-remediation-agent",
-      "repo": "nixos",
-      "priority": "P0",
-      "task": "Extend the P0 queue cleanup verification path so stale state (e.g. a consumed task left in queue.json after another task/worker race, a terminal state entry still present in queue, a consumed trigger left in goals, or crash leftovers) triggers both an operator email and a bounded best-effort remediation agent/action. Requirements: (1) detect the stale condition safely (read state/queue under the worker lock or a consistent snapshot; never touch an actively running task, valid pending task, or operator-owned protected entry); (2) write one deduplicated redacted alert email immediately with the stale finding, context/task ids and what remediation will be attempted; (3) perform best-effort deterministic cleanup under the same locking/idempotency rules as agent-queue (prune only entries whose state is terminal and safely reconcilable, archive/quarantine stale triggers, preserve all other entries verbatim, never discard uncommitted job artifacts or protected paths); (4) if automatic reconciliation is unsafe or fails, dispatch a bounded remediation/fixer agent with the sanitized stale-state context and clear allowlist/denylist (no secrets/private values in prompt/logs/email), with loop/dedup guards so it cannot recursively retrigger itself; (5) send a follow-up email with the remediation result/evidence (fixed/escalated/skipped) and audit every action; never mutate while the queue worker holds active work unless locking permits. Add hermetic tests covering stale-queue and stale-trigger cases, concurrent-worker/Px race, successful best-effort cleanup, refusal when an active task exists, failed-remediation escalate/agent dispatch, email dedup/content redaction, idempotent rerun, and protected/operator entries preserved. Use existing mail/queue/audit primitives rather than a new stack; keep s-agents active and do not touch protected prod-network surfaces."
-    },
-    {
       "id": "p0-infra-mail-issue-lane",
       "repo": "nixos",
       "priority": "P0",
