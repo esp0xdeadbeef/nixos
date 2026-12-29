@@ -31,6 +31,8 @@
     };
     backup = {
       nas-mirror = import ./nixos/backup/nas-mirror.nix;
+      offsite-push = import ./nixos/backup/offsite-push.nix;
+      offsite-target = import ./nixos/backup/offsite-target.nix;
     };
     containers = {
       etcd = import ./nixos/containers/etcd.nix;

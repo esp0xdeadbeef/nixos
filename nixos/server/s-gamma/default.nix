@@ -30,6 +30,7 @@ in
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.nix.remote-builder-client
     inputs.sops-nix.nixosModules.sops
+    profiles.nixos.backup.offsite-target
 
     ./base.nix
     ./github-token.nix
@@ -54,6 +55,13 @@ in
       inherit installDisk;
     })
   ];
+
+  # Offsite encrypted etcd snapshot receiver on the private Nebula mesh address.
+  local.backup.offsiteTarget = {
+    enable = true;
+    bindAddress = "100.64.0.15";
+    port = 48730;
+  };
 
   local.mail.mailboxSets = {
     enable = true;

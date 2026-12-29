@@ -27,6 +27,7 @@ in
     profiles.nixos.virtualization.pci-passthrough
     profiles.nixos.nix.remote-builder-server
     profiles.nixos.backup.nas-mirror
+    profiles.nixos.backup.offsite-push
 
     ./libvirt.nix
     ./k3s-guest-identity.nix
@@ -127,6 +128,22 @@ in
   # The guests' /persist is a subdirectory of this host's /persist, so the
   # snapshot reads it directly. The mail spool and the k3s control-plane state
   # are the two things here that cannot be rebuilt from the repository.
+  local.backup.offsite = {
+    enable = true;
+    target = "100.64.0.15";
+    port = 48730;
+    sources = [
+      {
+        name = "s-k3s-tau-snapshots";
+        path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/server/db/snapshots";
+      }
+      {
+        name = "s-k3s-tau-prod-snapshots";
+        path = "/persist/vm-persists/s-k3s-tau-prod/var/lib/rancher/k3s/server/db/snapshots";
+      }
+    ];
+  };
+
   local.backup.nasMirror = {
     enable = true;
     sources = [

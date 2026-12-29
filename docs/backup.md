@@ -65,6 +65,26 @@ at 03:20 (plus a random delay, `Persistent=true`):
 /mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage     <- accounting NAS spool (autopersist/accounting)
 ```
 
+### Offsite encrypted etcd snapshot copy
+
+In addition to the NAS mirror, `s-sigma` and `s-tau` push encrypted copies of
+their etcd snapshots to the offsite VPS `s-gamma` (`100.64.0.15`, Hetzner/
+TransIP-side VPS outside the home rack):
+
+```
+/persist/offsite-backups/k3s/s-k3s-sigma-snapshots/      <- shared cluster snapshots (age .age files)
+/persist/offsite-backups/k3s/s-k3s-sigma-prod-snapshots/ <- prod cluster snapshots
+/persist/offsite-backups/k3s/s-k3s-tau-snapshots/        <- shared cluster snapshots
+/persist/offsite-backups/k3s/s-k3s-tau-prod-snapshots/   <- prod cluster snapshots
+```
+
+- `offsite-backup.timer` on `s-sigma`/`s-tau` runs at 03:45 after the daily
+  etcd snapshot and NAS mirror. Each `etcd-*.db` is encrypted with `age` to the
+  operator recipients in `secrets/offsite-backup.yaml` before pushing.
+- `offsite-rsyncd.service` on `s-gamma` binds only to the Nebula mesh address
+  `100.64.0.15:48730` and requires the dedicated SOPS rsync password. It only
+  receives ciphertext; restoring requires an operator age identity.
+
 Behaviour worth knowing:
 
 - `RequiresMountsFor` pulls the CIFS automount in; if the NAS is down the unit
@@ -150,12 +170,16 @@ snapshot):
    the NAS mirror (`/mnt/nas/private/backups/k3s/s-k3s-sigma-prod/k3s-server/db/snapshots/`
    or `s-k3s-tau-prod`), has mtime today, and `etcdctl snapshot status` reports
    a non-zero revision/hash.
-3. Restore a copy into a scratch dir with `etcdutl snapshot restore` using the
+3. If the NAS copy is unavailable, fetch the encrypted offsite copy from
+   `s-gamma:/persist/offsite-backups/k3s/s-k3s-sigma-prod-snapshots/` (or the
+   `s-k3s-tau-prod-snapshots` directory) and decrypt with an operator age key:
+   `age -d -i ~/.config/sops/age/keys.txt -o snapshot.db <file>.db.age`.
+4. Restore a copy into a scratch dir with `etcdutl snapshot restore` using the
    prod cluster config above, start a throwaway etcd bound to loopback on
    alternate ports (`22379/22380`) with `--force-new-cluster`, and verify
    `etcdctl endpoint health` plus `get / --prefix --keys-only` returns the
    expected cluster keys before deleting the scratch dir.
-4. Record the snapshot filename, timestamp, and verification result in the
+5. Record the snapshot filename, timestamp, and verification result in the
    change/audit record without printing secret values.
 
 ## First deployment of the mail move
@@ -188,24 +212,23 @@ To restore the Authentik database after restoring the volume tree:
 
 Checked in this change: `scripts/check-k3s-clusters.sh` evaluates the prod and
 shared/preprod-testing k3s/etcd configs and verifies roles, three-member etcd
-topologies, separate prod s-delta ports/secrets/data dir, snapshot timers and
-NAS source wiring; `scripts/test-etcd-restore.sh` runs the hermetic
-snapshot-save/restore/read-back test. Not yet executed live from this change:
-activating the new prod server/etcd units, waiting for the first prod snapshot
-to land on the NAS, and performing a live restore drill against a copy of the
-NAS snapshot. Those remain operator deployment/verification steps; the offsite
-second copy is also still unconfigured.
+topologies, separate prod s-delta ports/secrets/data dir, snapshot timers, NAS
+source wiring and the offsite target/push wiring; `scripts/test-etcd-restore.sh`
+runs the hermetic snapshot-save/restore/read-back test; and
+`scripts/test-offsite-backup.sh` runs the hermetic age-encrypt + authenticated
+rsync push + decrypt read-back test. Live activation of the new prod
+server/etcd and offsite units, the first live NAS/offsite snapshot landing, and
+a live restore drill against a copy of the NAS/offsite snapshot are operator
+deployment steps recorded here rather than executed by this change.
 
 ## What this does not cover
 
 - **Container images and the k3s binary tree** (`agent/`, `data/`): reproducible;
   a restored node re-pulls them.
-- **The NAS itself / offsite**: this is a single NAS copy. The NAS is a
-  different machine with its own redundancy, but no second, offline/offsite copy
-  is configured yet (no offsite target/credentials in this change). Prod and
-  preprod server snapshots are in the NAS mirror; add an external/offsite copy
-  of `/mnt/nas/private/backups/k3s` (or restic to object storage) before
-  claiming 3-2-1 coverage.
+- **The NAS itself**: mail and Longhorn volume data still have only the single
+  NAS copy; the offsite receiver covers encrypted etcd snapshots (shared and
+  prod), not the full NAS tree or mail spool. Extend the offsite push sources
+  if those need a second offsite copy.
 - **Live filesystem copies of PostgreSQL**: the daily pg_dump is the recovery
   point for Authentik's database; the raw PVC copy alone is crash-consistent
   filesystem state, not a logical database backup.

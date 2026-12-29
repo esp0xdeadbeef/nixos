@@ -154,22 +154,68 @@ for host, expected in {
     if missing:
         fail(f"{host}: nasMirror missing sources {sorted(missing)}")
 
-# Docs + restore verification test are wired.
+# Offsite target on s-gamma and encrypted snapshot push on both hypervisors.
+target = nix_eval(
+    ".#nixosConfigurations.s-gamma.config",
+    """c: {
+      enable = c.local.backup.offsiteTarget.enable;
+      bindAddress = c.local.backup.offsiteTarget.bindAddress;
+      port = c.local.backup.offsiteTarget.port;
+      root = c.local.backup.offsiteTarget.root;
+      units = builtins.attrNames c.systemd.services;
+      secrets = builtins.attrNames c.sops.secrets;
+    }""",
+)
+if not target["enable"] or target["bindAddress"] != "100.64.0.15" or target["port"] != 48730:
+    fail(f"s-gamma offsite target misconfigured: {target}")
+if "offsite-rsyncd" not in target["units"] or "offsite_rsync_password" not in target["secrets"]:
+    fail("s-gamma offsite rsyncd service or secret missing")
+
+for host, names in {
+    "s-sigma": ["s-k3s-sigma-snapshots", "s-k3s-sigma-prod-snapshots"],
+    "s-tau": ["s-k3s-tau-snapshots", "s-k3s-tau-prod-snapshots"],
+}.items():
+    off = nix_eval(
+        f".#nixosConfigurations.{host}.config",
+        """c: {
+          enable = c.local.backup.offsite.enable;
+          target = c.local.backup.offsite.target;
+          port = c.local.backup.offsite.port;
+          sources = map (s: { inherit (s) name path; }) c.local.backup.offsite.sources;
+          units = builtins.attrNames c.systemd.services;
+          timers = builtins.attrNames c.systemd.timers;
+          secrets = builtins.attrNames c.sops.secrets;
+        }""",
+    )
+    if not off["enable"] or off["target"] != "100.64.0.15" or off["port"] != 48730:
+        fail(f"{host}: offsite push target misconfigured")
+    got = {s["name"] for s in off["sources"]}
+    if set(names) - got:
+        fail(f"{host}: offsite sources missing {sorted(set(names) - got)}")
+    if "offsite-backup" not in off["units"] or "offsite-backup" not in off["timers"]:
+        fail(f"{host}: offsite backup service/timer missing")
+    if not {"offsite_rsync_password", "offsite_age_recipients"}.issubset(off["secrets"]):
+        fail(f"{host}: offsite secrets missing")
+
+# Docs + restore/offsite verification tests are wired.
 backup_doc = Path("docs/backup.md").read_text()
 for needle in ["s-k3s-sigma-prod/k3s-server", "s-k3s-tau-prod/k3s-server",
                "etcdutl snapshot restore", "Prod restore verification",
-               "scripts/test-etcd-restore.sh"]:
+               "scripts/test-etcd-restore.sh", "scripts/test-offsite-backup.sh",
+               "offsite-backups/k3s", "offsite-rsyncd.service"]:
     if needle not in backup_doc:
         fail(f"docs/backup.md missing {needle!r}")
-if not os.access("scripts/test-etcd-restore.sh", os.X_OK):
-    fail("scripts/test-etcd-restore.sh is not executable")
+for test_script in ["scripts/test-etcd-restore.sh", "scripts/test-offsite-backup.sh"]:
+    if not os.access(test_script, os.X_OK):
+        fail(f"{test_script} is not executable")
 
 # No prod k3s server config asks for embedded SQLite.
 for host in prod:
     if "datastore = \"embedded\"" in Path(f"nixos/virtual-machine/nixos-shell-vm/{host}/default.nix").read_text():
         fail(f"{host}: still configures embedded datastore")
 
-print("check-k3s-clusters: PASS (prod + shared/preprod-testing external-etcd, s-delta dual members, snapshots, NAS backup, restore docs)")
+print("check-k3s-clusters: PASS (prod + shared/preprod-testing external-etcd, s-delta dual members, snapshots, NAS/offsite backup, restore docs)")
 PY
 
 ./scripts/test-etcd-restore.sh
+./scripts/test-offsite-backup.sh

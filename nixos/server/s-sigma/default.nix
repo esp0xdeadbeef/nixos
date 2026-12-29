@@ -27,6 +27,7 @@ in
     profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
     profiles.nixos.backup.nas-mirror
+    profiles.nixos.backup.offsite-push
 
     ./libvirt.nix
     ../../pentest-lab/ludus-lab.nix
@@ -185,6 +186,22 @@ in
   # This host runs the s-k3s-sigma control-plane VM. Its Longhorn replica
   # image and etcd member data live on the VM state disk; the persisted k3s
   # server tree (TLS material, manifests, snapshots) is backed up here.
+  local.backup.offsite = {
+    enable = true;
+    target = "100.64.0.15";
+    port = 48730;
+    sources = [
+      {
+        name = "s-k3s-sigma-snapshots";
+        path = "/persist/vm-persists/s-k3s-sigma/var/lib/rancher/k3s/server/db/snapshots";
+      }
+      {
+        name = "s-k3s-sigma-prod-snapshots";
+        path = "/persist/vm-persists/s-k3s-sigma-prod/var/lib/rancher/k3s/server/db/snapshots";
+      }
+    ];
+  };
+
   local.backup.nasMirror = {
     enable = true;
     sources = [
