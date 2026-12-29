@@ -41,15 +41,15 @@ let
   permitRootLogin = config.services.openssh.settings.PermitRootLogin or "no";
   rootLoginAllowed = opensshEnabled && permitRootLogin != "no";
 
-  deadbeefStoreKey = generatedEntries ? "ssh/authorized_keys.d/deadbeef" && deadbeefKeys != [ ];
-  rootStoreKey = generatedEntries ? "ssh/authorized_keys.d/root" && rootKeys != [ ];
+  hasStoreKey = user: generatedEntries ? "ssh/authorized_keys.d/${user}" && keysFor user != [ ];
+
+  deadbeefStoreKey = hasStoreKey "deadbeef";
+  rootStoreKey = hasStoreKey "root";
 
   declarativePrimary = deadbeefStoreKey || (rootLoginAllowed && rootStoreKey);
-  usersWithDeclarativeKeys = lib.filter
-    (
-      user: generatedEntries ? "ssh/authorized_keys.d/${user}"
-    )
-    (normalUsers ++ lib.optional (rootStoreKey || !rootLoginAllowed) "root");
+  usersWithDeclarativeKeys =
+    lib.filter hasStoreKey normalUsers
+    ++ lib.optional (rootStoreKey || !rootLoginAllowed) "root";
 
   cleanupScript = pkgs.writeShellScript "ssh-authorized-keys-cleanup" ''
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep ]}:"$PATH"
