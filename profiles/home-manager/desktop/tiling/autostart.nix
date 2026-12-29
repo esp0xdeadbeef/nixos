@@ -95,7 +95,7 @@ in
     # i3's dex --autostart is not available to sway; import the Wayland session
     # environment and start graphical-session.target so Home Manager services
     # (copyq, maestral, geary sync, ...) and XDG autostart daemons start too.
-    exec_always ${pkgs.bash}/bin/bash -c '${pkgs.systemd}/bin/systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_RUNTIME_DIR; ${pkgs.systemd}/bin/systemctl --user set-environment XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland; ${pkgs.dbus}/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE=wayland; ${pkgs.systemd}/bin/systemctl --user start graphical-session.target'
+    exec_always ${pkgs.bash}/bin/bash -c '${pkgs.systemd}/bin/systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_RUNTIME_DIR; ${pkgs.systemd}/bin/systemctl --user set-environment XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland; ${pkgs.dbus}/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE=wayland; ${pkgs.systemd}/bin/systemctl --user start sway-session.target'
     exec_always ${pkgs.bash}/bin/bash -c 'if command -v blueman-applet >/dev/null 2>&1 && ! ${pkgs.procps}/bin/pgrep -u "$USER" -x blueman-applet >/dev/null; then exec blueman-applet; fi'
     exec_always ${pkgs.bash}/bin/bash -c 'if command -v kdeconnectd >/dev/null 2>&1 && ! ${pkgs.procps}/bin/pgrep -u "$USER" -x kdeconnectd >/dev/null; then exec kdeconnectd; fi'
     exec ${pkgs.bash}/bin/bash -c 'command -v xdg-user-dirs-update >/dev/null 2>&1 && exec xdg-user-dirs-update || true'
