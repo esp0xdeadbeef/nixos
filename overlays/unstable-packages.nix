@@ -144,7 +144,12 @@ in
     # `<host>-cross-x86_64` evaluation, injecting thousands of foreign-system
     # derivations into the cross graph.
     localSystem = final.stdenv.buildPlatform;
-    crossSystem = final.stdenv.hostPlatform;
+    # Only pass crossSystem for a real cross build. Passing it natively makes
+    # nixpkgs' pkgsi686Linux inherit the outer crossSystem and invert it
+    # (build i686 -> host x86_64), whose glib then evaluates qemu-user for
+    # i686 and fails (qemu 11 is 64-bit only).
+    crossSystem =
+      if final.stdenv.buildPlatform == final.stdenv.hostPlatform then null else final.stdenv.hostPlatform;
     config = {
       allowUnfree = true;
       android_sdk.accept_license = true;
