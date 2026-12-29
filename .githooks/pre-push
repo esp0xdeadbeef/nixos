@@ -158,6 +158,19 @@ def is_expected_sops_file(path: str) -> bool:
     )
 
 
+def is_sops_encrypted_blob(path: str) -> bool:
+    """Recognise tracked SOPS documents outside the flat secrets/ directory.
+
+    prod-network/*/secrets/*.sops.yaml are legitimate encrypted SOPS files.
+    Scanning their ciphertext as plaintext produces random denylist hits from
+    base64, so verify encryption and skip the identity-pattern scan instead.
+    """
+    candidate = Path(path)
+    if candidate.name in {".sops.yaml", ".sops.yml"}:
+        return False
+    return is_expected_sops_file(path) or ".sops." in candidate.name
+
+
 def is_secret_bearing_path(path: str) -> bool:
     """Every tracked file under secrets/ is secret-bearing unless it is
     explicitly one of the known non-secret helper paths.
@@ -557,6 +570,12 @@ def scan_blob(
             findings.add((location, 1, "unencrypted SOPS data"))
         return findings
 
+    # Vendored public Wi-Fi SSID corpus: broadcast names, not credentials or
+    # secrets, so it is explicitly exempt from the privacy-pattern scan.
+    scan_path = location.rsplit(":", 1)[-1]
+    if scan_path == "profiles/nixos/network/ssids.txt":
+        return findings
+
     text = data.decode("utf-8", errors="ignore")
     # Public literals are checked per blob as well as per commit message. The
     # lease-derived denylist only knows today's address, so a site address
@@ -572,8 +591,20 @@ def scan_blob(
             offset = folded.find(pattern, start)
             if offset < 0:
                 break
-            findings.add((location, line_number(text, offset), "private value"))
+            # Avoid matching a short personal name inside an unrelated longer
+            # word (e.g. a 5-letter username inside an upstream author's full
+            # name), while still matching usernames/domains in emails, paths
+            # and hyphenated tokens.
+            before = folded[offset - 1] if offset > 0 else ""
+            end = offset + len(pattern)
+            after = folded[end] if end < len(folded) else ""
+            embedded = (before.isalnum() or before == "_") or (
+                after.isalnum() or after == "_"
+            )
             start = offset + max(1, len(pattern))
+            if embedded:
+                continue
+            findings.add((location, line_number(text, offset), "private value"))
 
     for match in IPV6_CANDIDATE_RE.finditer(text):
         try:
@@ -734,10 +765,10 @@ PUBLIC_LITERAL_ALLOWLIST = {
     "8.26.56.26", "64.6.64.6", "208.67.222.222", "208.67.220.220",
     "::1",
     # Dell DSU payload versions that are shaped exactly like an address and are
-    # quoted in dell-system-update commit messages. These are package versions
-    # (2.2.0.1 -> 2.3.0.0), not routable hosts; listed explicitly so the rule
-    # stays auditable instead of guessing from octet magnitude.
-    "2.2.0.1",
+    # quoted in dell-system-update commit messages/files. These are package
+    # versions (2.2.0.1 -> 2.3.0.0), not routable hosts; listed explicitly so
+    # the rule stays auditable instead of guessing from octet magnitude.
+    "2.2.0.1", "2.3.0.1",
 }
 
 # A dotted quad only counts as an address when it stands alone. Version and
@@ -905,7 +936,7 @@ def main() -> int:
                         forbidden_ipv4=public_ipv4,
                         forbidden_ipv6_network=public_ipv6_network,
                         secret_ips=secret_ips,
-                        expected_sops=is_expected_sops_file(path),
+                        expected_sops=is_sops_encrypted_blob(path),
                     )
                 )
 
@@ -923,7 +954,7 @@ def main() -> int:
                     forbidden_ipv4=public_ipv4,
                     forbidden_ipv6_network=public_ipv6_network,
                     secret_ips=secret_ips,
-                    expected_sops=is_expected_sops_file(path),
+                    expected_sops=is_sops_encrypted_blob(path),
                 )
             )
 
