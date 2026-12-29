@@ -26,6 +26,9 @@
 
   programs.sway = {
     enable = true;
+    # Suppress the proprietary-NVIDIA-driver swaynag banner; the hybrid setup
+    # works fine (PRIME offload is configured for the external displays).
+    extraOptions = [ "--unsupported-gpu" ];
     wrapperFeatures.gtk = true;
     xwayland.enable = true;
   };
