@@ -1,6 +1,12 @@
 {
   "tasks": [
     {
+      "id": "p0-pxxx-priority-bands-notifications",
+      "repo": "nixos",
+      "priority": "P000",
+      "task": "Make the PXXX priority bands self-explanatory and enforce them end-to-end in the agent queue, docs, notification/status event bus and tests. Canonical bands: P000-P099 = prod/urgent/direct fix (main push allowed, serial P0 worker; direct main push-first); P100-P199 = pre-prod urgent but no fire (non-main preprod/task branch + PR; on creation/activation notify the P0 queue/operator that it exists; when a P100-P199 change is included in a P0/main merge, notify the operator/requester who made the original future request); P200-P999 = testing/wishlist (must be implemented someday, nice-to-have; testing branch/testing-queue and low-priority testing VM; on creation/update notify the related P100-P199 task/operator that a testing feature request exists). Migrate existing queue priorities/P0/P1/P2/P3 tasks and both main/testing queues fully to this scheme (no legacy dual naming left behind; update docs so a reader immediately sees what P000/P100/P200 means without extra explanation). Extend worker parsing/push policy/queue selection: P000-P099 may push main; P100-P199 route only to preprod/task branch/PR and never main; P200-P999 only testing branch/testing-queue; order execution by band (P0 before P1 before P2+, FIFO within band) subject to safety/locks. Add optional task metadata for requester, origin, linked_issue, promoted_from and notify targets so cross-band notifications work. Emit deduplicated cross-band events through the existing audit/mail/status foundation (and future management interface): p1_created_notify_p0, p2_feature_request_notify_p1, p1_included_in_p0_merge_notify_requester; no secrets/private values in notifications/logs, notification failures must not roll back tasks, events are logged outside the agent context. Add hermetic tests for all band classifications, push-policy boundaries (P099/P100/P199/P200), priority ordering, queue routing, metadata/notification triggers/dedup/failure isolation, and docs examples. Do not touch protected prod-network surfaces."
+    },
+    {
       "id": "p0-s-k3s-context-platform",
       "repo": "nixos",
       "priority": "P0",
