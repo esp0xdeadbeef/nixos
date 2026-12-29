@@ -38,6 +38,13 @@ in
     pkgs.networkmanagerapplet
   ];
 
+  # mako defaults to default-timeout=0, which keeps every notification on
+  # screen until dismissed.
+  home.file.".config/mako/config".text = ''
+    default-timeout=5000
+    max-visible=5
+  '';
+
   home.file.".config/sway/config".text = ''
     set $mod ${modifier}
 
