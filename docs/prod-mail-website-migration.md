@@ -53,8 +53,11 @@ this document or the scripts prints them.
 - `scripts/mail-state-migration.py` — encrypted file-level state copy with
   manifest verification and quiesce/restore controls.
   - state paths: `var/vmail`, `var/dkim`, `var/lib/postfix`,
-    `var/lib/dovecot`, `var/lib/mail` (preserve ownership, ACLs, xattrs;
-    `tar --numeric-owner --xattrs --acls`);
+    `var/lib/dovecot` (preserve ownership, ACLs, xattrs;
+    `tar --numeric-owner --xattrs --acls`; Postfix queue
+    `private/pid/public` runtime files are excluded from both tar and
+    manifest); `--pod-node <node>` pins the short-lived migration pod to a
+    chosen node when a cluster node has local disk trouble;
   - `seed` copies while the source serves, with the target writer stopped;
   - `final-sync` refuses unless source `postfix/dovecot/rspamd` are inactive
     and the target writer is scaled to zero, wipes the target state, streams

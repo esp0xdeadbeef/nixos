@@ -43,6 +43,11 @@ h = hashlib.sha256()
 count = 0
 files = 0
 size = 0
+excluded = (
+    "var/lib/postfix/queue/private",
+    "var/lib/postfix/queue/pid",
+    "var/lib/postfix/queue/public",
+)
 for rel in paths:
     base = os.path.join(root, rel)
     if not os.path.exists(base) and not os.path.islink(base):
@@ -52,6 +57,8 @@ for rel in paths:
         entries = [dirpath] + [os.path.join(dirpath, n) for n in sorted(dirnames + filenames)]
         for p in entries:
             relp = os.path.relpath(p, root)
+            if any(relp == ex or relp.startswith(ex + "/") for ex in excluded):
+                continue
             st = os.lstat(p)
             if stat.S_ISLNK(st.st_mode):
                 kind = 'l'
@@ -116,6 +123,7 @@ class Target:
         self.local_root = str(Path(args.local_target_root).resolve()) if args.local_target_root else None
         self.source_root = str(Path(args.local_source_root).resolve()) if args.local_source_root else "/"
         self.pod = args.pod_name
+        self.pod_node = getattr(args, "pod_node", None)
         self.created_pod = False
 
     def _kubectl(self, subcmd: str, *, stream: bool = False) -> list[str]:
@@ -149,6 +157,10 @@ class Target:
             f"      - name: mail-data\n        mountPath: {path}\n        subPath: {sub}"
             for path, sub in mounts
         )
+        node_selector = (
+            f"  nodeSelector:\n    kubernetes.io/hostname: {self.pod_node}\n"
+            if self.pod_node else ""
+        )
         manifest = f"""apiVersion: v1
 kind: Pod
 metadata:
@@ -169,7 +181,7 @@ spec:
         allowPrivilegeEscalation: true
       volumeMounts:
 {volumes}
-  volumes:
+{node_selector}  volumes:
     - name: mail-data
       persistentVolumeClaim:
         claimName: mail-data
@@ -472,6 +484,9 @@ def selftest() -> int:
         dkim = src_root / "var/dkim/mail.key"
         dkim.write_bytes(b"fake-key-material\n")
         os.chmod(dkim, 0o400)
+        runtime = src_root / "var/lib/postfix/queue/private/rt"
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        runtime.write_bytes(b"runtime-only\n")
         try:
             os.setxattr(f, "user.test", b"v")
             xattr_ok = True
@@ -532,6 +547,7 @@ def main() -> int:
     parser.add_argument("--namespace", default=os.environ.get("MAIL_TARGET_NAMESPACE", "mail"))
     parser.add_argument("--deployment", default=os.environ.get("MAIL_TARGET_DEPLOYMENT", "mail"))
     parser.add_argument("--pod-name", default="mail-state-migration")
+    parser.add_argument("--pod-node", default="")
     parser.add_argument("--local-source-root", default=None)
     parser.add_argument("--local-target-root", default=None)
     sub = parser.add_subparsers(dest="command", required=True)
