@@ -1,5 +1,9 @@
-{ relativeRepo, ... }:
+{ lib, relativeRepo, ... }:
 {
+  # Match desktop-i3: Spotify autostart and $mod+F3 binding are opt-out on
+  # desktop hosts, not silently absent in sway sessions.
+  local.sway.spotify.enable = lib.mkDefault true;
+
   imports = [
     (relativeRepo.module "profiles/home-manager/desktop/window-manager.nix")
     (relativeRepo.module "profiles/home-manager/desktop/pentest-windows.nix")
