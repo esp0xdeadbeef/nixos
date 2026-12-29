@@ -146,8 +146,8 @@ class Target:
             ("/var/lib/mail", "mail"),
         ]
         volumes = "\n".join(
-            f"      - name: m{i}\n        mountPath: {path}\n        subPath: {sub}"
-            for i, (path, sub) in enumerate(mounts)
+            f"      - name: mail-data\n        mountPath: {path}\n        subPath: {sub}"
+            for path, sub in mounts
         )
         manifest = f"""apiVersion: v1
 kind: Pod
