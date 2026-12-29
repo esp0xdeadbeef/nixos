@@ -217,6 +217,7 @@
     claude-code = import ./home-manager/claude-code.nix;
     deepseek = import ./home-manager/deepseek.nix;
     pi = import ./home-manager/pi.nix;
+    piModels = import ./home-manager/pi-models.nix;
     sops-install = import ./home-manager/sops-install.nix;
   };
 }

@@ -19,13 +19,15 @@ its own platform key name, its own SOPS file and its own secret key:
 | `l-envil` | `l-envil` | `secrets/deepseek-l-envil.yaml` | `deepseek-api` | NixOS + HM on l-envil |
 | `s-agents` | `s-agents` | `secrets/deepseek-s-agents.yaml` | `deepseek-api` | NixOS + HM on s-agents (pi, claude wrapper, router) |
 
-There is one key per box, not per consumer. The hosts that get a key are derived
-from the Nix config: any host where `pi` is in
-`local.llmClients.agents.packageNames` (currently l-esp, l-envil, s-agents)
-automatically installs `sops.secrets."deepseek-api"` from
-`secrets/deepseek-${hostname}.yaml` (NixOS `agents.nix` profile and the HM
-`deepseek`/`claude-code` profiles); no per-host sopsFile pins are needed.
-`l-portal` has no pi install and therefore no DeepSeek key.
+There is one key per box, not per consumer. Installing `pi` itself is generic
+and does not require a DeepSeek key: the machine loader renders `models.json`
+from whatever provider contributions exist. A host gets a DeepSeek key only
+when it imports the optional provider profiles (NixOS `claude-deepseek` and/or
+HM `deepseek`/`claude-code`, currently l-esp, l-envil, s-agents); those
+profiles install `sops.secrets."deepseek-api"` from
+`secrets/deepseek-${hostname}.yaml` and contribute the DeepSeek/XField model
+provider setup. `l-portal` has no DeepSeek provider profile and no DeepSeek
+key.
 
 Every `secrets/deepseek-*.yaml` is its own SOPS file with its own creation rule
 in `.sops.yaml`: the box that consumes the key plus the operator l-esp keys (so
@@ -41,8 +43,8 @@ scripts/deepseek-keys.mjs add-context s-nodus \
   --sops-key deepseek-api
 ```
 
-(also add a matching `.sops.yaml` creation rule for the new file; the Nix agents
-profile picks it up automatically when pi is installed on that host).
+(also add a matching `.sops.yaml` creation rule for the new file; the provider
+profile picks it up automatically when imported on that host).
 
 ## Authentication
 

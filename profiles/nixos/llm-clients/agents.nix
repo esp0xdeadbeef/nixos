@@ -3,7 +3,6 @@
 , lib
 , pkgs
 , options
-, relativeRepo
 , ...
 }:
 
@@ -152,17 +151,6 @@ in
       pkgs.psmisc
       pkgs.bubblewrap
     ];
-
-    # Where pi is installed, the host gets its own per-box DeepSeek key from
-    # secrets/deepseek-<hostname>.yaml (no shared key, no per-host pins).
-    sops.secrets = lib.mkIf (piSelected && options ? sops) {
-      "deepseek-api" = {
-        owner = "deadbeef";
-        group = "users";
-        mode = "0400";
-        sopsFile = relativeRepo.sourcePath "secrets/deepseek-${config.networking.hostName}.yaml";
-      };
-    };
 
     # Install the repo-managed Pi extensions into every home-manager user via
     # sharedModules: that applies to all users without naming any of them, so

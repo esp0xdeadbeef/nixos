@@ -3,6 +3,17 @@
 , pkgs
 , ...
 }:
+let
+  resolvedUser = config.local.users.primary.resolvedName or null;
+  primaryUser = if resolvedUser == null then "deadbeef" else resolvedUser;
+  hook = pkgs.writeShellScript "pi-models-ollama-hook" ''
+    export PI_MODELS_SYSTEMCTL=${lib.escapeShellArg (lib.getExe' pkgs.systemd "systemctl")}
+    export PI_MODELS_RUNUSER=${lib.escapeShellArg (lib.getExe' pkgs.util-linux "runuser")}
+    export PI_MODELS_ID=${lib.escapeShellArg (lib.getExe' pkgs.coreutils "id")}
+    exec ${pkgs.bash}/bin/bash ${../../home-manager/pi-models-ollama-hook.sh} "$@"
+  '';
+  hookCommand = "${hook} ${primaryUser}";
+in
 {
   services.ollama = {
     enable = true;
@@ -30,6 +41,13 @@
     syncModels = lib.mkDefault (config.services.ollama.loadModels != [ ]);
   };
 
+  # Runtime endpoint fact for the generic pi model loader: the local port is
+  # whatever services.ollama actually binds, not a constant in the loader.
+  environment.etc."pi-models/ollama-local.json".text = builtins.toJSON {
+    host = config.networking.hostName;
+    baseUrl = "http://localhost:${toString config.services.ollama.port}";
+  };
+
   # All Ollama hosts bind 0.0.0.0; the firewall is the exposure control. Allow
   # the local sandbox bridges on every host, never overlay/Wi-Fi/LAN. Only
   # deliberately exposed endpoints (s-llm-inference container) add the global
@@ -42,23 +60,33 @@
   # survive `syncModels`. Prune every store entry not referenced by a remaining
   # manifest after the model loader finishes. The loader is the single writer
   # for this store, so pruning it directly is safe once it has succeeded.
-  systemd.services = lib.mkIf
-    (
-      config.services.ollama.enable && config.services.ollama.syncModels
-    )
+  systemd.services = lib.mkMerge [
     {
-      ollama-models-gc = {
-        description = "Remove unreferenced Ollama model store entries";
-        after = [ "ollama-model-loader.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-        };
-        script = ''
-          exec ${lib.getExe pkgs.python3} ${./ollama-models-gc.py} \
-            ${lib.escapeShellArg config.services.ollama.modelsDir}
-        '';
+      # Event hook: ollama start/stop immediately triggers the user's pi models
+      # refresh so models appear/disappear without waiting for the 6h timer.
+      ollama.serviceConfig = {
+        ExecStartPost = [ hookCommand ];
+        ExecStopPost = [ hookCommand ];
       };
+    }
+    (lib.mkIf
+      (
+        config.services.ollama.enable && config.services.ollama.syncModels
+      )
+      {
+        ollama-models-gc = {
+          description = "Remove unreferenced Ollama model store entries";
+          after = [ "ollama-model-loader.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+          };
+          script = ''
+            exec ${lib.getExe pkgs.python3} ${./ollama-models-gc.py} \
+              ${lib.escapeShellArg config.services.ollama.modelsDir}
+          '';
+        };
 
-      ollama-model-loader.onSuccess = [ "ollama-models-gc.service" ];
-    };
+        ollama-model-loader.onSuccess = [ "ollama-models-gc.service" ];
+      })
+  ];
 }

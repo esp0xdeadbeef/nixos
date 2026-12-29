@@ -9,6 +9,8 @@ let
   piSettings = ./pi-settings.json;
 in
 {
+  imports = [ ./pi-models.nix ];
+
   # Seed the interactive `pi` settings from the repo. Pi reads
   # `defaultProvider` / `defaultModel` and the retry/reconnect, compaction and
   # UI defaults from its user settings.json; with no model default it falls

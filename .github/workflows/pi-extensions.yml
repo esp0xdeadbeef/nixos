@@ -36,6 +36,7 @@ jobs:
           node --version
           node profiles/nixos/llm-clients/pi-extensions/goal.ts --selftest
           node profiles/nixos/llm-clients/pi-extensions/secret-guard.ts --selftest
+          node profiles/nixos/llm-clients/pi-extensions/pi-models-refresh.ts --selftest
 
       # The verifier answers the question the self-test cannot: given a goal
       # document and a commit, does the commit do work the goal asked for? Its
