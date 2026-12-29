@@ -42,8 +42,7 @@ learn:
   format, protected paths, the FS-only network-layer rules).
 - `~/github/network-codex-agent/GAMP/FS/README.md` -- canonical platform FS
   contract; `~/github/network-site-esp/GAMP/FS/README.md` -- site FS contract.
-- `improvement.md` -- the open work: structural cleanups, the memory-reclaim
-  policy, build/cache design, and the items explicitly deferred or blocked.
+- `agent-queue/testing-queue.json` on the `testing` branch -- the open/test-lane issue queue for future work.
 
 `flake.nix` is deliberately kept as small as it can be: it discovers hosts and
 wires inputs. New behavior belongs in a `default.nix` module or a named profile,

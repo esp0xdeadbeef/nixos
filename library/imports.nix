@@ -4,8 +4,8 @@
 # explicit `imports = [ ... ]` lists (home-manager/l-esp/configs/default.nix and
 # nixos/laptop/l-esp/optional/default.nix), which is the convention AGENTS.md
 # states and the rest of the tree follows. Keeping both mechanisms live is
-# exactly the undocumented contradiction improvement.md called out, so nothing
-# new should import this file.
+# exactly the undocumented contradiction the retired improvement backlog called
+# out, so nothing new should import this file.
 #
 # It is not deleted yet because flake.nix still re-exports it as the flake's
 # `lib` output (`repoLib = import ./library/imports.nix { inherit lib; }`), and
