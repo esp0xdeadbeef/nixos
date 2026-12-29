@@ -9,12 +9,8 @@ let
   # ported to Waybar so the sway bar has working appindicator/DBusMenu trays.
   ipStatus = pkgs.writeShellScriptBin "waybar-ip" ''
     set -eu
-    out=""
-    add() {
-      if [ -n "$1" ]; then
-        out="''${out:+$out }$1"
-      fi
-    }
+    state="''${XDG_RUNTIME_DIR:-/tmp}/waybar-ip-index"
+    entries=()
     ipv4=$(${pkgs.iproute2}/bin/ip -4 -o address show up scope global \
       | ${pkgs.gawk}/bin/awk '$2 ~ /^wl/ {split($4, a, "/"); print a[1]; exit}')
     ipv6=$(${pkgs.iproute2}/bin/ip -6 -o address show up scope global \
@@ -25,13 +21,27 @@ let
       || ${pkgs.curl}/bin/curl -fsS --max-time 3 https://ifconfig.co -6 2>/dev/null || true)
     public4=$(${pkgs.coreutils}/bin/tr -d '[:space:]' <<< "$public4")
     public6=$(${pkgs.coreutils}/bin/tr -d '[:space:]' <<< "$public6")
-    add "🏠 $ipv4"
-    add "🏠 $ipv6"
-    add "🌍 $public4"
-    add "🌍 $public6"
-    if [ -n "$out" ]; then
-      printf '%s\n' "$out"
+    if [ -n "$ipv4" ]; then entries+=("🏠 $ipv4"); fi
+    if [ -n "$ipv6" ]; then entries+=("🏠 $ipv6"); fi
+    if [ -n "$public4" ]; then entries+=("🌍 $public4"); fi
+    if [ -n "$public6" ]; then entries+=("🌍 $public6"); fi
+    count=''${#entries[@]}
+    if [ "$count" -eq 0 ]; then
+      exit 0
     fi
+    idx=0
+    if [ -r "$state" ]; then
+      idx=$(${pkgs.coreutils}/bin/cat "$state" 2>/dev/null || echo 0)
+    fi
+    idx=$(${pkgs.coreutils}/bin/tr -cd '0-9' <<< "$idx")
+    if [ -z "$idx" ]; then idx=0; fi
+    if [ "$#" -gt 0 ] && [ "$1" = "--next" ]; then
+      idx=$(( (idx + 1) % count ))
+      printf '%s\n' "$idx" > "$state"
+    else
+      idx=$(( idx % count ))
+    fi
+    printf '%s\n' "''${entries[$idx]}"
   '';
 
   diskCycle = pkgs.writeShellScriptBin "waybar-disk-cycle" ''
@@ -130,6 +140,8 @@ let
       exec = "${ipStatus}/bin/waybar-ip";
       format = " {text} ";
       interval = 60;
+      "exec-on-event" = true;
+      "on-click" = "${ipStatus}/bin/waybar-ip --next";
       "hide-empty-text" = true;
     };
 
