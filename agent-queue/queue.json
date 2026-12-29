@@ -1,13 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-nonprod-testing-lane",
-      "repo": "nixos",
-      "priority": "P0",
-      "task": "Implement the non-prod/testing lane and testing push street for the nixos repo. Contract: (1) Non-prod/test-only workloads in this repo (including legacy test helpers and anything not required to run prod environments) must be disabled by default in prod shapes and started on demand only when a test is run, on s-sigma/s-tau as well; the only always-on test/SAT VMs that stay exempt are the {neon,cobalt}-new VMs. Use a single declarative test/testing profile/option rather than per-host one-offs; if nixos-shell-vm-manager needs a change, define the required interface here and record the cross-repo follow-up instead of hardcoding around it. (2) Add one dedicated low-priority VM on s-sigma or s-tau for non-P0/P1 bug work and non-blocking tests, separate from prod hosts and the serial P0 worker. (3) Add a testing push street: non-P0/P1 work (for example actionable items currently sitting in improvement.md) goes to a testing branch or dedicated testing repo, never pushed directly to main; define how the queue carries P2+ issues and branch routing, and make P0/P1 agents first check the testing env/testing branch for an existing fix before starting duplicate work. Keep P0/P1 push-first for prod-critical work. (4) Use already-developed tooling for test/eval orchestration (Hydra, nix-eval-jobs, nix flake check, existing vm-manager test paths) rather than inventing a new CI system; convert actionable improvement.md items into real non-P0 issue entries with acceptance checks. Do not touch protected prod-network paths or prod secrets; document decisions and evidence.",
-      "acceptance": "Show the diff and documented contract for the non-prod/testing lane; prove with nix eval / nix flake check and a smoke run that non-prod test workloads are off by default in prod shapes, can be started on demand on s-sigma/s-tau, and that {neon,cobalt}-new remain exempt; show the dedicated low-priority VM can start/stop without blocking prod or the P0 worker; show a P2+ improvement.md-derived issue is routed to the testing branch/repo and cannot push directly to main, and a P0/P1 agent checks the testing branch/VM for an existing fix first; record any vm-manager follow-up and push to main."
-    },
-    {
       "id": "p0-infra-mail-issue-lane",
       "repo": "nixos",
       "priority": "P0",
