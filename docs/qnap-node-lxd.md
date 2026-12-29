@@ -1,5 +1,16 @@
 # QNAP LXD compute node (`s-qnap-node`)
 
+> **CRITICALITY: CRITICAL.** The QNAP NAS host is critical infrastructure and
+> must stay available for QTS and the NAS itself. `s-qnap-node` is a
+> **CRITICAL LXD appliance** on that host: treat the outer LXD instance, the
+> `qnap-node` share, the updater and the node's network/storage as critical.
+> Do not run destructive experiments on the QNAP host or on the outer LXD
+> instance. The outer LXD instance is host-root equivalent on this QTS setup
+> (see the privileged-LXD warning below); context separation is provided by
+> unprivileged LXC/NixOS containers *inside* `s-qnap-node`, not by the outer
+> LXD boundary. Keep the outer LXD instance minimal and reserve one QNAP core
+> for QTS with `limits.cpu = "3"`.
+
 `s-qnap-node` is a small NixOS LXD image built from this repository and run on
 the QNAP NAS. It is an ordinary NixOS system closure; updates are built as
 NixOS closures from this repo, dropped on the `qnap-node` NFS share, imported
@@ -91,16 +102,36 @@ in the LXD instance config, not in the image:
 
 QTS Container Station's LXD integration expects LXD containers to be created
 in privileged mode on this NAS, and privileged LXD is **host-root equivalent**
-(initial user namespace, full-ish capability bounding set). Do not add host
-mounts, and treat the container as a host-level trust boundary until the QNAP
-privileged-LXD constraint is removed and the container can run with a userns
-idmap like the normal unprivileged LXC containers. The normal LXC containers in
-this repo use `lxc.idmap = u 0 100000 65535` / `g 0 100000 65535` and
-`lxc.include .../userns.conf`; an unprivileged LXD copy on this QTS kernel
+(initial user namespace, full-ish capability bounding set). The QNAP host is
+CRITICAL and this outer LXD appliance is CRITICAL: do not add host mounts and
+treat the outer LXD container as a host-level trust boundary. The normal LXC
+containers in this repo use `lxc.idmap = u 0 100000 65535` / `g 0 100000 65535`
+and `lxc.include .../userns.conf`; an unprivileged LXD copy on this QTS kernel
 currently fails during NixOS systemd boot with `Failed to create /init.scope
 control group: Permission denied`, and dropping CAP_SYS_ADMIN from a privileged
 container breaks systemd-networkd/Nebula/k3s (they need CAP_SYS_ADMIN in the
 privileged container). Do not claim the image drops host capabilities.
+
+### Context-segmented containers inside s-qnap-node
+
+Context/workload separation is implemented **inside** the CRITICAL LXD
+appliance with unprivileged LXC/NixOS containers, using the same idmap model
+as the repo's normal LXC profile:
+
+- `lxc.idmap = u 0 100000 65535`
+- `lxc.idmap = g 0 100000 65535`
+- `lxc.include .../common.conf` and `.../userns.conf`
+- `lxc.apparmor.profile = unconfined` (QTS kernel has no AppArmor support)
+
+Verified on this QTS kernel: an unprivileged nested LXC container boots NixOS
+systemd, reports `uid_map 0 100000 65535`, sees no host/QNAP mounts or outer
+processes, and cannot write host-global `/proc/sys` (for example
+`/proc/sys/kernel/modprobe` is read-only/denied). Per-context containers should
+each have their own rootfs, network namespace, restricted bind mounts, secrets
+and resource limits; keep k3s/Nebula/caching workloads in those context
+containers where practical instead of the outer LXD root. If the outer LXD
+instance itself is compromised, it is still QTS host-root, so the QTS host and
+the outer LXD appliance remain CRITICAL boundaries.
 
 ## k3s and Nebula join (testing cluster)
 
