@@ -52,6 +52,20 @@ in
         sdlSupport = false;
         gtkSupport = false;
       };
+
+      # Container packages under cross include yascreen, whose Makefile.main
+      # calls bare gcc-ar/gcc-ranlib; the cross stdenv only provides the
+      # target-prefixed names. s-nodus does not import local-overlays, so keep
+      # the same workaround as overlays/modifications.nix here.
+      yascreen = prev.yascreen.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
+        postPatch =
+          (old.postPatch or "")
+          + ''
+            substituteInPlace Makefile.main \
+              --replace-warn 'gcc-ar' '${prev.stdenv.cc.targetPrefix}gcc-ar' \
+              --replace-warn 'gcc-ranlib' '${prev.stdenv.cc.targetPrefix}gcc-ranlib'
+          '';
+      });
     })
   ];
 }
