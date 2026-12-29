@@ -272,7 +272,7 @@ let
           # runtime fact. The DNS renderer materializes this file into unbound's
           # forwarding zones at boot (`dns-provider-forwarders.service`), so the
           # model names WHERE the upstream is published, never the address.
-          # Static provider-DNS mode: the host SOPS secret or the FAT fixture
+          # Static provider-DNS mode: the host SOPS secret or the HAT fixture
           # supplies this file/value (no WAN ipv4.usePeerDns selection), and
           # the core must use that configured value exactly.
           dnsFile = "/run/secrets/isp-dns";

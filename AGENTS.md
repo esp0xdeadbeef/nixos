@@ -78,10 +78,10 @@ covers, at minimum, `prod-network/prod/`, `prod-network/current/`, any
 - SAT on a real `-new` host (`s-router-cobalt-new`, `s-router-neon-new`, etc.)
   is an **explicit user validation step**, not an autonomous agent task. Agents
   must not run SAT, schedule SAT, or treat an emulated VM as SAT.
-- The emulated environment is **FAT** (factory acceptance test): real rendered
+- The emulated environment is **HAT** (hardware acceptance test): real rendered
   router/containers, fake ISP only, ephemeral test-only SOPS material, wired
-  and emulated Wi-Fi clients. Everything must be caught and proven in FAT
-  first; only after FAT is green may the operator be asked to perform SAT.
+  and emulated Wi-Fi clients. Everything must be caught and proven in HAT
+  first; only after HAT is green may the operator be asked to perform SAT.
 - Agents and agent boxes (`s-agents`, `s-sigma`, `s-tau`, `codex-jail`,
   containers) must **never** add themselves or any other agent host to
   `authorized_keys`, `ssh-keys/`, host configs, `profiles.nixos.ssh.*`, or any
