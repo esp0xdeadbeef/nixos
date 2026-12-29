@@ -70,6 +70,7 @@
       memory = import ./nixos/hardware/memory.nix;
     };
     ssh = {
+      authorized-keys-cleanup = import ./nixos/ssh/authorized-keys-cleanup.nix;
       deadbeef-authorized-keys = import ./nixos/ssh/deadbeef-authorized-keys.nix;
       s-agents-authorized-keys = import ./nixos/ssh/s-agents-authorized-keys.nix;
       password-login = import ./nixos/ssh/password-login.nix;

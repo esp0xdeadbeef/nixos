@@ -6,6 +6,8 @@
 , ...
 }:
 {
+  local.ssh.authorizedKeysCleanup.enable = true;
+
   # The classifier requires its exact model to be present on the s-llm-inference
   # Ollama endpoint (`/api/tags` probe before classifying). That host's
   # ollama-model-loader runs with syncModels, so a model removed from the heavy
@@ -19,6 +21,7 @@
   ];
 
   imports = [
+    (relativeRepo.module "profiles/nixos/ssh/authorized-keys-cleanup.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.mail.mailbox-sets
     profiles.nixos.mail.classifier
