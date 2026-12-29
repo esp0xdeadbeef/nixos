@@ -88,14 +88,17 @@ TransIP-side VPS outside the home rack):
 
 Behaviour worth knowing:
 
-- `RequiresMountsFor` pulls the CIFS automount in; if the NAS is down the unit
+- `RequiresMountsFor` pulls the NFS automount in; if the NAS is down the unit
   fails and shows up in `systemctl --failed` instead of writing into an empty
-  mountpoint.
+  mountpoint. The export is the dedicated `k3s-backup` share, restricted to
+  `s-sigma` and `s-tau` and squashed to the dedicated NAS backup account; `Public`,
+  `homes` and `Container` are not exported over NFS.
 - Each source has its own target directory and its own `--delete`, guarded by
   `[ -d "$path" ]`. A source that fails to appear (bad mount, renamed VM) never
   lets rsync empty the backup.
-- `-rltH --numeric-ids`, not `-aHAX`: the target is CIFS, which has no xattrs and
-  no POSIX ACLs. Copying content, mtimes and hard links is what a restore needs.
+- `-rltpH --numeric-ids`: content, permissions, mtimes, symlinks and hard links
+  are preserved on NFS; ownership is mapped to the NAS backup account by the server-side
+  all-squash export.
 - A lock file in `/run` makes an overlapping run a no-op.
 
 ## Checking it works
