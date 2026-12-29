@@ -42,6 +42,9 @@ let
         ${pkgs.coreutils}/bin/mknod /dev/kmsg c 1 11 2>/dev/null || true
         ${pkgs.coreutils}/bin/chmod 0600 /dev/kmsg 2>/dev/null || true
       fi
+      # QTS' device cgroup blocks /dev/kmsg; kubelet only needs the OOM
+      # watcher node to open, so give this private namespace a readable sink.
+      ${pkgs.util-linux}/bin/mount --bind /dev/null /dev/kmsg
       if [ "$(${pkgs.coreutils}/bin/stat -f -c %T /sys/fs/cgroup)" = "cgroup2fs" ] && \
         ! ${pkgs.gnugrep}/bin/grep -qw cpu /sys/fs/cgroup/cgroup.controllers; then
         ${pkgs.util-linux}/bin/umount /sys/fs/cgroup
@@ -108,6 +111,7 @@ in
   # The private cgroup-v1 layout is cgroupfs-managed; container systemd stays
   # on the host's cgroup2 namespace.
   services.k3s.extraKubeletConfig.cgroupDriver = "cgroupfs";
+  services.k3s.extraFlags = [ "--kubelet-arg=feature-gates=KubeletCGroupDriverFromCRI=false" ];
   nixpkgs.config.permittedInsecurePackages = [
     "k3s-1.34.13+k3s1"
     "k3s-1.34.13+k3s1-qnap-cgroup-v1"
