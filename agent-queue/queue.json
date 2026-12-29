@@ -29,16 +29,6 @@
       "acceptance": "Show the private-context portal workload/profile, SOPS schema/placeholders for site Wi-Fi (neon+cobalt) and future per-device Nebula/VPN enrollment credentials with no values committed; show Authentik role/site/device authorization and fail-closed missing/invalid secret behavior; show the connect.<domain> ingress/domain rendered from SOPS; show Wi-Fi view (SSIDs/passwords/alias mapping/enrollment link) and the extensible Nebula/VPN download+enrollment contract with one-time/expiring tokens, revocation, audit and no secret leakage; run hermetic tests for roles, cross-site/cross-device denial, rotation, fail-closed, token expiry/one-time/revocation, no plaintext in logs/tests/Nix store/repo; run nix flake check/existing checks and confirm protected prod-network paths untouched."
     },
     {
-      "id": "p0-tax-portal-psk-share",
-      "repo": "nixos",
-      "priority": "P005",
-      "depends_on": [
-        "p0-s-k3s-context-platform"
-      ],
-      "task": "Implement the secure share/PSK workflow for tax-document sharing with the accountant. Define SOPS-only secret schema and rotation/generation flow for the share PSK/share code (runtime-only resolution; never hardcoded or logged), and create scoped share links on the chosen portal product with password/PSK, expiry, one-time or bounded download/use, and upload-only/folder scope as required. The operator shares the link/PSK via SMS or one-time message; do not require or hardcode an SMS provider unless separately configured, but document the SMS-share handoff and optional provider integration. Include tests for PSK rotation, wrong/expired/one-time codes, cross-user/cross-scope denial, rate limiting/CSRF, audit without secrets/document contents, and leak prevention. This work can proceed in parallel with the portal foundation; live share tests run after the foundation is deployed. No s-agents breakglass or host access. Use the separate business root domain from SOPS (never hardcode the domain) under its business service host, with the central environment Authentik issuer auth.<domains-prod> and a business/accountant OIDC client/groups separate from the private client; same credentials authenticate both contexts via the central Authentik, with separate client secrets/redirect URIs/claims and server-side context authorization.",
-      "acceptance": "SOPS schema and rotation script/tests committed; share-link creation honors password/expiry/scope/one-time/bounded-use semantics; SMS-share handoff documented; negative tests for wrong/expired/reused PSK, cross-user denial, rate-limit/audit/no-secret-leak; integration test against the portal foundation; no protected prod-network changes."
-    },
-    {
       "id": "p0-tax-portal-rollout-verification",
       "repo": "nixos",
       "priority": "P006",
