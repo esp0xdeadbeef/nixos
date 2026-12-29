@@ -62,6 +62,9 @@ the LXD instance config, not in the image:
   with host networking (`iptables`/bridge disabled because the QTS 5.10 kernel
   lacks nftables) and carries the runc `fchmodat2` EFAULT fallback patch for
   the same kernel (`patches/runc-fchmodat2-efault-fallback.patch`).
+- `limits.cpu = "3"`: the QNAP has 4 cores and one core is always kept back
+  for QTS/the NAS itself. Verified inside the container as `nproc=3` and
+  `Cpus_allowed_list: 0-2`.
 - disk device: host source `/share/CE_CACHEDEV1_DATA/qnap-node` mounted at
   `/mnt/qnap-node` inside the container.
 - No bind mounts of `homes`, `Public`, `Container`, or the QTS root tree.
@@ -70,3 +73,19 @@ QTS Container Station's LXD integration expects LXD containers to be created
 in privileged mode on this NAS; the image still drops host capabilities and
 device access is limited to the container's own rootfs plus the single share
 mount. Do not add host mounts to work around missing files.
+
+## Cluster-box and caching role
+
+`s-qnap-node` is intended to be integrated into the k3s cluster as a
+cluster-box/container host, not just a one-off test container. Its containers
+should be deployed from the cluster through the normal cluster workload path,
+with the repo/desired state supplied from the cluster side (via the
+`qnap-node` share or cluster control plane), while the in-container updater
+continues to own image-generation replacement. Candidate roles to evaluate
+and choose between: Nix binary cache (`Attic`/`harmonia`/`nix-serve`),
+container image cache/mirror, build/CI worker, or other cluster caching
+add-on, with explicit disk/CPU/memory/network limits and rollback. The 3-core
+LXD limit keeps one QNAP core reserved for QTS regardless of which role wins.
+The follow-up tasks are `p0-qnap-node-k3s-join` (cluster join) and
+`p0-qnap-node-usage-cache-cluster-box` (usage/update contract and cluster-box
+role evaluation).
