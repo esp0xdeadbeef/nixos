@@ -234,7 +234,7 @@ let
     }
     {
       name = "s-k3s-tau-prod";
-      description = "Dedicated production k3s worker VM (nixos-shell)";
+      description = "Dedicated production k3s control-plane server VM (nixos-shell)";
       storageSize = "40G";
       stopGraceSeconds = 30;
     }

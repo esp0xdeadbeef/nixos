@@ -30,16 +30,7 @@ in
   ]
     (_: {
       sopsFile = relativeRepo.sourcePath "secrets/s-k3s-tau-prod.yaml";
-    }) // {
-    k3s-prod-token = {
-      sopsFile = relativeRepo.sourcePath "secrets/k3s-prod-cluster.yaml";
-      key = "k3s/token";
-      owner = "root";
-      group = "root";
-      mode = "0400";
-      restartUnits = [ "k3s.service" "k3s-agent.service" ];
-    };
-  };
+    });
 
   systemd.services.generate-persist-ssh-host-keys = {
     description = "Generate the persistent SSH host key on first boot";
@@ -80,13 +71,16 @@ in
 
   local.k3s = {
     enable = true;
-    role = "agent";
-    serverAddr = "https://100.67.0.23:6443";
-    tokenFile = config.sops.secrets.k3s-prod-token.path;
+    role = "server";
     tlsSans = [ "100.67.0.24" ];
-    datastore = "embedded";
+    datastore = "external-etcd";
+    etcdCluster = "prod";
     flannelInterface = "nebula.prod";
     storageNode = true;
+    tokenSecretFile = relativeRepo.sourcePath "secrets/k3s-prod-cluster.yaml";
+    tokenSecretKey = "k3s/token";
+    encryptionConfigSecretFile = relativeRepo.sourcePath "secrets/k3s-prod-cluster.yaml";
+    encryptionConfigSecretKey = "k3s/encryption_config";
   };
 
   imports = [

@@ -189,6 +189,18 @@ in
     enable = true;
     sources = [
       {
+        # Shared/preprod-testing cluster server state, including daily etcd
+        # snapshots under db/snapshots/.
+        name = "s-k3s-sigma/k3s-server";
+        path = "/persist/vm-persists/s-k3s-sigma/var/lib/rancher/k3s/server";
+      }
+      {
+        # Production cluster server state, including its dedicated external
+        # etcd snapshots, rendered manifests and k3s credentials.
+        name = "s-k3s-sigma-prod/k3s-server";
+        path = "/persist/vm-persists/s-k3s-sigma-prod/var/lib/rancher/k3s/server";
+      }
+      {
         # The accounting NAS spool: admin-app is pinned to s-k3s-sigma and
         # mounts this node's /var/lib/rancher/k3s/storage as
         # /var/lib/accounting-nas.  Do not make this optional: a missing

@@ -23,15 +23,18 @@ So the backup has two halves:
 | s-k3s-tau | `/var/vmail` (bind of `/persist/var/vmail`) | maildirs |
 | s-k3s-tau, s-k3s-sigma | `/persist-state` (state disk, host `state.qcow2`) | the etcd member data (`/persist-state/etcd`), the Longhorn replica store (`/persist-state/longhorn.img`), and the containerd image store |
 | s-k3s-sigma | `/var/lib/rancher` (share of host `/persist/vm-persists/s-k3s-sigma/var/lib/rancher`) | control-plane TLS/credential material, rendered manifests, and daily etcd snapshots |
-| s-delta | `/var/lib/etcd` (persisted under `/persist/var/lib/etcd`) | third external etcd member |
+| s-k3s-sigma-prod, s-k3s-tau-prod | `/var/lib/rancher` | production control-plane credentials/manifests and its own daily etcd snapshots |
+| s-delta | `/var/lib/etcd` (persisted under `/persist/var/lib/etcd`) | shared cluster's third external etcd member |
+| s-delta | `/persist/var/lib/etcd-prod` | production cluster's third external etcd member (separate ports `12379/12380`) |
 
-The cluster datastore is the external three-member etcd cluster (one member on
-`s-delta`, `s-k3s-tau`, and `s-k3s-sigma`). On each k3s server the
+Each external-etcd cluster (shared/preprod-testing and prod) has its own
+three-member etcd cluster and SOPS document. On each k3s server the
 `k3s-etcd-snapshot` timer writes a consistent `etcdctl snapshot save` file
 `/var/lib/rancher/k3s/server/db/snapshots/etcd-<host>-<timestamp>.db` daily and
-keeps two weeks; it tries each etcd member in turn. Those snapshots are inside
-the persisted `k3s/server` tree copied for `s-k3s-tau`, and remain on the guest
-for `s-k3s-sigma`.
+keeps two weeks; it tries each member of that server's cluster in turn. Those
+snapshots are inside the persisted `k3s/server` tree copied to the NAS for
+both shared servers (`s-k3s-sigma`, `s-k3s-tau`) and both production servers
+(`s-k3s-sigma-prod`, `s-k3s-tau-prod`).
 
 Application PVCs no longer use `local-path`: every environment's
 (`prod`, `staging`, `testing`) admin-app data, Authentik PostgreSQL, media,
@@ -54,9 +57,12 @@ On `s-tau` and `s-sigma`, `nas-backup.timer` runs the `nas-backup.service` unit
 at 03:20 (plus a random delay, `Persistent=true`):
 
 ```
-/mnt/nas/private/backups/k3s/s-k3s-tau/k3s-server     <- server/ including db/snapshots/etcd-*.db
-/mnt/nas/private/backups/k3s/s-k3s-tau/mail           <- /var/vmail
-/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage  <- accounting NAS spool (autopersist/accounting)
+/mnt/nas/private/backups/k3s/s-k3s-tau/k3s-server        <- server/ including db/snapshots/etcd-*.db
+/mnt/nas/private/backups/k3s/s-k3s-tau-prod/k3s-server   <- prod server + prod etcd snapshots
+/mnt/nas/private/backups/k3s/s-k3s-tau/mail              <- /var/vmail
+/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-server      <- shared server + etcd snapshots
+/mnt/nas/private/backups/k3s/s-k3s-sigma-prod/k3s-server <- prod server + prod etcd snapshots
+/mnt/nas/private/backups/k3s/s-k3s-sigma/k3s-storage     <- accounting NAS spool (autopersist/accounting)
 ```
 
 Behaviour worth knowing:
@@ -101,10 +107,43 @@ therefore:
    `k3s kubectl -n longhorn-system get volumes.longhorn.io`.
 
 The external etcd datastore can be restored from an `etcd-<host>-<timestamp>.db`
-snapshot under `k3s-server/db/snapshots` with `etcdctl snapshot restore` before
-the k3s server starts, keeping the member names/initial-cluster configuration
-consistent across the surviving members. The daily PostgreSQL dump remains a
-logical restore path for Authentik's schema.
+snapshot under `k3s-server/db/snapshots` before the k3s servers start. For
+production, use the prod member names/ports from
+`profiles/nixos/containers/k3s-clusters.nix` and the matching token:
+
+```bash
+# on a workstation/server with etcdutl; restore to a scratch data dir first
+etcdutl snapshot restore etcd-s-k3s-sigma-prod-<timestamp>.db \
+  --data-dir /persist/var/lib/etcd-prod-restore \
+  --name s-k3s-sigma-prod \
+  --initial-cluster s-delta-prod=https://100.67.0.20:12380,s-k3s-sigma-prod=https://100.67.0.23:2380,s-k3s-tau-prod=https://100.67.0.24:2380 \
+  --initial-cluster-token autopersist-etcd-prod \
+  --initial-advertise-peer-urls https://100.67.0.23:2380
+```
+
+Then replace the external member's data dir with the restored directory on
+every prod member before starting the servers. The daily PostgreSQL dump
+remains a logical restore path for Authentik's schema.
+
+### Prod restore verification
+
+Verify the restore path before relying on it (never on the only copy of a
+snapshot):
+
+1. Run `scripts/test-etcd-restore.sh` on a host with `etcd`/`etcdutl`; it
+   performs a hermetic snapshot save + restore + key read-back using the same
+   commands as the restore procedure.
+2. On `s-tau`/`s-sigma`, check that the newest prod snapshot is present in
+   the NAS mirror (`/mnt/nas/private/backups/k3s/s-k3s-sigma-prod/k3s-server/db/snapshots/`
+   or `s-k3s-tau-prod`), has mtime today, and `etcdctl snapshot status` reports
+   a non-zero revision/hash.
+3. Restore a copy into a scratch dir with `etcdutl snapshot restore` using the
+   prod cluster config above, start a throwaway etcd bound to loopback on
+   alternate ports (`22379/22380`) with `--force-new-cluster`, and verify
+   `etcdctl endpoint health` plus `get / --prefix --keys-only` returns the
+   expected cluster keys before deleting the scratch dir.
+4. Record the snapshot filename, timestamp, and verification result in the
+   change/audit record without printing secret values.
 
 ## First deployment of the mail move
 
@@ -136,11 +175,12 @@ To restore the Authentik database after restoring the volume tree:
 
 - **Container images and the k3s binary tree** (`agent/`, `data/`): reproducible;
   a restored node re-pulls them.
-- **The NAS itself**: this is a single copy. The NAS is a different machine with
-  its own redundancy, but nothing takes a second, offline copy. If the mail and
-  the volumes matter beyond that, add an external/offsite copy of
-  `/mnt/nas/private/backups/k3s` (or restic to object storage) as a separate
-  step; it was deliberately not folded into this host-side job.
+- **The NAS itself / offsite**: this is a single NAS copy. The NAS is a
+  different machine with its own redundancy, but no second, offline/offsite copy
+  is configured yet (no offsite target/credentials in this change). Prod and
+  preprod server snapshots are in the NAS mirror; add an external/offsite copy
+  of `/mnt/nas/private/backups/k3s` (or restic to object storage) before
+  claiming 3-2-1 coverage.
 - **Live filesystem copies of PostgreSQL**: the daily pg_dump is the recovery
   point for Authentik's database; the raw PVC copy alone is crash-consistent
   filesystem state, not a logical database backup.

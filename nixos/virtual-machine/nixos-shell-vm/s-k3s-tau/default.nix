@@ -70,6 +70,7 @@
   local.k3s = {
     enable = true;
     role = "server";
+    etcdCluster = "shared";
     ingress.enable = true;
     # The API is dialled over the mesh; this is the address agents join with.
     tlsSans = [ "100.66.0.21" ];

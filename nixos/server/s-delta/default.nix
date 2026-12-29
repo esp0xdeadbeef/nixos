@@ -12,6 +12,14 @@ let
   # Hetzner cloud exposes the boot disk as /dev/sda (virtio-scsi).
   installDisk = "/dev/sda";
   nebulaSopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
+  sharedEtcd = profiles.nixos.containers.k3s-clusters.shared;
+  sharedMember = lib.findFirst (member: member.name == "s-delta")
+    (throw "s-delta is not a member of the shared etcd cluster")
+    sharedEtcd.members;
+  prodEtcd = profiles.nixos.containers.k3s-clusters.prod;
+  prodMember = lib.findFirst (member: member.name == "s-delta-prod")
+    (throw "s-delta-prod is not a member of the prod etcd cluster")
+    prodEtcd.members;
 in
 {
   networking.hostName = lib.mkForce hostName;
@@ -27,12 +35,12 @@ in
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
+    profiles.nixos.network.edge-ingress
 
     ./base.nix
     ./impermanence.nix
     ./network.nix
     ./packages.nix
-    ./ingress.nix
     ./dns.nix
     ./relay.nix
     ./hardware.nix
@@ -88,14 +96,39 @@ in
     listenPort = 4246;
   };
 
-  # Third etcd voter, on its own always-on failure domain, plus a tainted
+  # Always-on third etcd voter for the shared cluster, plus a tainted
   # ingress-only k3s agent: no ordinary workloads run on this 1 GB VPS, only
   # the k3s-managed Traefik ingress node that the local nginx edge dials.
-  local.etcd = {
+  local.etcd.shared = {
     enable = true;
-    name = "s-delta";
-    ip = "100.66.0.20";
+    serviceName = "etcd";
+    memberName = sharedMember.name;
+    ip = sharedMember.ip;
+    clientPort = sharedMember.clientPort;
+    peerPort = sharedMember.peerPort;
     dataDir = "/var/lib/etcd";
+    initialClusterToken = sharedEtcd.initialClusterToken;
+    sopsFile = relativeRepo.sourcePath sharedEtcd.sopsFile;
+    secretPrefix = sharedEtcd.secretPrefix;
+    nebulaService = sharedEtcd.nebulaService;
+    members = sharedEtcd.members;
+  };
+
+  # The production cluster's third etcd voter shares this host with the shared
+  # cluster's member, so it has its own ports, credentials, token and data dir.
+  local.etcd.prod = {
+    enable = true;
+    serviceName = "etcd-prod";
+    memberName = prodMember.name;
+    ip = prodMember.ip;
+    clientPort = prodMember.clientPort;
+    peerPort = prodMember.peerPort;
+    dataDir = "/persist/var/lib/etcd-prod";
+    initialClusterToken = prodEtcd.initialClusterToken;
+    sopsFile = relativeRepo.sourcePath prodEtcd.sopsFile;
+    secretPrefix = prodEtcd.secretPrefix;
+    nebulaService = prodEtcd.nebulaService;
+    members = prodEtcd.members;
   };
 
   local.k3s = {

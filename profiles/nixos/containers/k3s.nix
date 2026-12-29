@@ -13,19 +13,31 @@
 { config
 , lib
 , pkgs
+, profiles
 , relativeRepo
 , ...
 }:
 let
   cfg = config.local.k3s;
+  cluster = profiles.nixos.containers.k3s-clusters.${cfg.etcdCluster};
+  etcdCfg = config.local.etcd.${cfg.etcdCluster};
+  etcdEndpoint = member: "https://${member.ip}:${toString member.clientPort}";
+  etcdOwnMember = lib.findFirst (member: member.name == etcdCfg.memberName)
+    (throw "local.k3s: etcd member ${etcdCfg.memberName} is not in cluster ${cfg.etcdCluster}")
+    etcdCfg.members;
+  etcdDatastoreMember = lib.findFirst (member: member.name == cluster.datastoreMember)
+    (throw "local.k3s: datastore member ${cluster.datastoreMember} is not in cluster ${cfg.etcdCluster}")
+    etcdCfg.members;
+  etcdEndpoints = lib.unique [
+    (etcdEndpoint etcdOwnMember)
+    (etcdEndpoint etcdDatastoreMember)
+  ];
 
   # containerd's image/snapshot store is reproducible, so it lives on the local
   # /persist-state btrfs disk where overlayfs works and snapshots are cheap.
   # /var/lib/rancher (TLS material, rendered manifests, etcd snapshots) stays on
   # the backed-up virtiofs /persist share. External etcd data and the Longhorn
   # replica image live on /persist-state as well.
-  safeHostName = lib.replaceStrings [ "-" ] [ "_" ] config.networking.hostName;
-
   containerdStateDir = "${cfg.stateRoot}/k3s/containerd";
   containerdMountPoint = "/var/lib/rancher/k3s/agent/containerd";
   rancherEtcStateDir = "${cfg.stateRoot}/k3s/etc-rancher";
@@ -165,6 +177,31 @@ in
       type = lib.types.enum [ "external-etcd" "embedded" ];
       default = "external-etcd";
       description = "Use the shared external etcd datastore or the server's embedded SQLite datastore.";
+    };
+
+    etcdCluster = lib.mkOption {
+      type = lib.types.str;
+      default = "shared";
+      example = "prod";
+      description = "Key into profiles.nixos.containers.k3s-clusters selecting this cluster's etcd topology.";
+    };
+
+    etcdSnapshot = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = cfg.role == "server" && cfg.datastore == "external-etcd";
+        description = "Run the daily etcdctl snapshot timer on this server.";
+      };
+      schedule = lib.mkOption {
+        type = lib.types.str;
+        default = "*-*-* 03:00:00";
+        description = "systemd OnCalendar expression for the etcd snapshot timer.";
+      };
+      retainDays = lib.mkOption {
+        type = lib.types.int;
+        default = 14;
+        description = "Delete etcd snapshot files older than this many days.";
+      };
     };
 
     flannelInterface = lib.mkOption {
@@ -341,12 +378,21 @@ in
       };
     };
 
-    # The etcd members are one per failure domain: s-delta + the two k3s
-    # server VMs. Every server uses the same external etcd datastore.
-    local.etcd.enable = lib.mkDefault (cfg.role == "server" && cfg.datastore == "external-etcd");
-    local.etcd.name = lib.mkDefault config.networking.hostName;
-    local.etcd.ip = lib.mkDefault (if cfg.tlsSans != [ ] then lib.head cfg.tlsSans else "");
-    local.etcd.dataDir = lib.mkDefault "${cfg.stateRoot}/etcd";
+    # The selected cluster's member on this host. Host-specific modules may
+    # override dataDir/ports/memberName while the shared topology stays in one
+    # place per trust zone.
+    local.etcd.${cfg.etcdCluster} = {
+      enable = lib.mkDefault (cfg.role == "server" && cfg.datastore == "external-etcd");
+      serviceName = lib.mkDefault "etcd";
+      memberName = lib.mkDefault config.networking.hostName;
+      ip = lib.mkDefault (if cfg.tlsSans != [ ] then lib.head cfg.tlsSans else "");
+      dataDir = lib.mkDefault "${cfg.stateRoot}/etcd";
+      initialClusterToken = lib.mkDefault cluster.initialClusterToken;
+      sopsFile = lib.mkDefault (relativeRepo.sourcePath cluster.sopsFile);
+      secretPrefix = lib.mkDefault cluster.secretPrefix;
+      nebulaService = lib.mkDefault cluster.nebulaService;
+      members = lib.mkDefault cluster.members;
+    };
 
     systemd.tmpfiles.rules = [
       "d /persist/var/lib/rancher 0700 root root -"
@@ -389,8 +435,8 @@ in
     # NAS snapshot picks it up. etcdctl snapshot save requires one endpoint;
     # try the members in turn so a snapshot still succeeds during a member
     # outage.
-    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server" && cfg.datastore == "external-etcd") {
-      description = "Snapshot the external etcd datastore";
+    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.etcdSnapshot.enable) {
+      description = "Snapshot the ${cfg.etcdCluster} external etcd datastore";
       after = [ "etcd.service" "sops-install-secrets.service" ];
       path = with pkgs; [ coreutils findutils etcd ];
       serviceConfig.Type = "oneshot";
@@ -400,9 +446,9 @@ in
         install -d -m 0700 "$dir"
         tmp="$dir/.etcd-snapshot.tmp"
         ok=0
-        for ep in https://100.66.0.20:2379 https://100.66.0.21:2379 https://100.66.0.22:2379; do
+        for ep in ${lib.concatMapStringsSep " " etcdEndpoint etcdCfg.members}; do
           rm -f "$tmp"
-          if etcdctl --endpoints="$ep" --cacert=${config.sops.secrets.etcd_ca_crt.path} --cert=${config.sops.secrets."etcd_${safeHostName}_crt".path} --key=${config.sops.secrets."etcd_${safeHostName}_key".path} snapshot save "$tmp"; then
+          if etcdctl --endpoints="$ep" --cacert=${config.sops.secrets.${etcdCfg.caSecretName}.path} --cert=${config.sops.secrets.${etcdCfg.certSecretName}.path} --key=${config.sops.secrets.${etcdCfg.keySecretName}.path} snapshot save "$tmp"; then
             ok=1
             break
           fi
@@ -412,14 +458,14 @@ in
           exit 1
         fi
         mv "$tmp" "$dir/etcd-${config.networking.hostName}-$(date -u +%Y%m%dT%H%M%SZ).db"
-        find "$dir" -maxdepth 1 -name 'etcd-*.db' -type f -mtime +14 -delete
+        find "$dir" -maxdepth 1 -name 'etcd-*.db' -type f -mtime +${toString cfg.etcdSnapshot.retainDays} -delete
       '';
     };
 
-    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server" && cfg.datastore == "external-etcd") {
+    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.etcdSnapshot.enable) {
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "*-*-* 03:00:00";
+        OnCalendar = cfg.etcdSnapshot.schedule;
         Persistent = true;
         RandomizedDelaySec = "5m";
       };
@@ -477,17 +523,14 @@ in
           "--kube-cloud-controller-manager-arg=leader-elect-retry-period=5s"
         ] ++ lib.optionals (cfg.role == "server" && cfg.datastore == "external-etcd") [
           # Each server's API/controller client uses its own local etcd plus
-          # the s-delta member only. Including the other k3s VM in this list
-          # makes every client stall on a dead peer when that VM is down, which
-          # can make the controller-manager lose its lease and take the whole
-          # surviving k3s server down with it.
-          "--datastore-endpoint=${lib.concatStringsSep "," (lib.unique [
-            "https://${lib.head cfg.tlsSans}:2379"
-            "https://100.66.0.20:2379"
-          ])}"
-          "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
-          "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"
-          "--datastore-keyfile=${config.sops.secrets."etcd_${safeHostName}_key".path}"
+          # the always-on datastore member only. Including the other k3s VM in
+          # this list makes every client stall on a dead peer when that VM is
+          # down, which can make the controller-manager lose its lease and take
+          # the whole surviving k3s server down with it.
+          "--datastore-endpoint=${lib.concatStringsSep "," etcdEndpoints}"
+          "--datastore-cafile=${config.sops.secrets.${etcdCfg.caSecretName}.path}"
+          "--datastore-certfile=${config.sops.secrets.${etcdCfg.certSecretName}.path}"
+          "--datastore-keyfile=${config.sops.secrets.${etcdCfg.keySecretName}.path}"
         ] ++ lib.optionals (cfg.role == "server") (map (san: "--tls-san=${san}") cfg.tlsSans);
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is

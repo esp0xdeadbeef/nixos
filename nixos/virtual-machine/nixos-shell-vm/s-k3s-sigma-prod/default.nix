@@ -75,7 +75,8 @@ in
     enable = true;
     role = "server";
     tlsSans = [ "100.67.0.23" ];
-    datastore = "embedded";
+    datastore = "external-etcd";
+    etcdCluster = "prod";
     flannelInterface = "nebula.prod";
     ingress.enable = true;
     tokenSecretFile = relativeRepo.sourcePath "secrets/k3s-prod-cluster.yaml";

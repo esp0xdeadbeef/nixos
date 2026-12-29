@@ -36,6 +36,7 @@
       etcd = import ./nixos/containers/etcd.nix;
       firefox-vnc = import ./nixos/containers/firefox-vnc.nix;
       k3s = import ./nixos/containers/k3s.nix;
+      k3s-clusters = import ./nixos/containers/k3s-clusters.nix;
       nixos-container = import ./nixos/containers/nixos-container;
     };
     editors = {
@@ -83,6 +84,7 @@
       nebula-mesh = import ./nixos/network/nebula-mesh.nix;
       nebula-cluster = import ./nixos/network/nebula-cluster.nix;
       nebula-prod-cluster = import ./nixos/network/nebula-prod-cluster.nix;
+      edge-ingress = import ./nixos/network/edge-ingress.nix;
       private = import ./nixos/network/private.nix;
       router-vlan2-runtime-contract = import ./nixos/network/router-vlan2-runtime-contract.nix;
       workstation = import ./nixos/network/workstation.nix;

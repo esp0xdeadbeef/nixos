@@ -23,6 +23,10 @@ in
     inputs.disko.nixosModules.disko
     profiles.nixos.mail.mailbox-sets
     profiles.nixos.network.nebula-mesh
+    # Same public-edge role as s-delta; stays disabled until this host's
+    # runtime SOPS document carries the edge route/TLS keys, then enable it
+    # without depending on k3s agent membership.
+    profiles.nixos.network.edge-ingress
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.nix.remote-builder-client
     inputs.sops-nix.nixosModules.sops

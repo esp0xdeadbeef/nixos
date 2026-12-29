@@ -6,7 +6,13 @@ owned hardware over `nebula.mesh`. It is also a tainted, ingress-only k3s
 agent (`ingress-node=true`, taint `ingress=true:NoSchedule`) that runs the
 public-edge `traefik-ingress` DaemonSet on 8080/8443; nginx owns public 80/443
 and proxies HTTP only to that local ingress at `127.0.0.1:8080`, while the
-existing third etcd member continues to run on the host.
+existing third etcd member continues to run on the host. The host also carries
+the production cluster's third etcd member (`etcd-prod.service`, `100.67.0.20`
+ports `12379/12380`, data `/persist/var/lib/etcd-prod`) with its own prod SOPS
+credentials and token, separate from the shared cluster member (`etcd.service`,
+`100.66.0.20` ports `2379/2380`, `/var/lib/etcd`). The public nginx edge role is
+the portable `profiles/nixos/network/edge-ingress.nix` profile, which `s-gamma`
+also imports.
 
 ## What is imported, and what is copied but not
 

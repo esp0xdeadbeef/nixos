@@ -64,6 +64,7 @@ in
   local.k3s = {
     enable = true;
     role = "server";
+    etcdCluster = "shared";
     tlsSans = [ "100.66.0.22" ];
     # tokenFile comes from the k3s profile, which reads the shared cluster token
     # (secrets/k3s-cluster.yaml).

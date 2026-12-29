@@ -1,12 +1,50 @@
-# k3s cluster: state, storage, and high availability
+# k3s clusters: state, storage, and high availability
 
-The cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
+## Dedicated production cluster
+
+The production trust zone is its own k3s cluster with its own Nebula overlay
+(`100.67.0.0/24`), etcd cluster, tokens and SOPS documents:
+
+- `s-k3s-sigma-prod` (`100.67.0.23`) and `s-k3s-tau-prod` (`100.67.0.24`)
+  are both `role = server` control-plane nodes using
+  `datastore = "external-etcd"`.
+- The three-member production etcd cluster is parameterized in
+  `profiles/nixos/containers/k3s-clusters.nix`: `s-delta-prod` on the
+  always-on edge host (`100.67.0.20`, client `12379`, peer `12380`),
+  `s-k3s-sigma-prod` (`100.67.0.23:2379/2380`) and `s-k3s-tau-prod`
+  (`100.67.0.24:2379/2380`). `s-delta` runs this member as `etcd-prod.service`
+  with data under `/persist/var/lib/etcd-prod`, alongside the older shared
+  cluster's `etcd.service` on `100.66.0.20:2379/2380` and `/var/lib/etcd`.
+- Production etcd CA/member certificates come from
+  `secrets/etcd-prod-cluster.yaml` with `prod_`-prefixed keys, and the token is
+  `autopersist-etcd-prod` (distinct from the shared cluster). k3s join token
+  and secrets encryption config come from `secrets/k3s-prod-cluster.yaml`.
+  Production VMs never receive the shared cluster's etcd secrets.
+- Each production server sets its k3s datastore client pool to its own local
+  member plus `s-delta-prod`; losing either VM leaves quorum on the other VM
+  and the always-on member. Both run `k3s-etcd-snapshot.timer`, writing daily
+  snapshots under `/var/lib/rancher/k3s/server/db/snapshots`, and hosts copy
+  `s-k3s-sigma-prod/k3s-server` and `s-k3s-tau-prod/k3s-server` to the NAS.
+
+## Shared preprod/testing cluster
+
+The legacy shared cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
 `100.66.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.66.0.22`), with an
 external three-member etcd datastore. The third etcd member runs on `s-delta`
 (`100.66.0.20`), which also joins as a tainted, ingress-only k3s agent
 (`ingress-node=true`, taint `ingress=true:NoSchedule`). No regular workloads
 schedule there; it only runs the `traefik-ingress` DaemonSet for the public
 edge. Any one etcd member can be lost while the other two retain quorum.
+`profiles/nixos/containers/etcd.nix` is generic; the shared and production
+clusters differ only by their entry in `k3s-clusters.nix` (member names,
+addresses, ports, token, SOPS file and secret prefix).
+
+The public edge ingress (nginx TLS/ACME + route fragments) is the shared role in
+`profiles/nixos/network/edge-ingress.nix`. `s-delta` enables it; `s-gamma`
+imports the same profile with its host-derived runtime dir and can enable it
+with its own `runtimeSopsFile`, so switching the edge does not require a k3s
+rejoin. The in-cluster `traefik-ingress` DaemonSet selects
+`ingress-node=true` rather than a hardcoded node hostname.
 
 ## Control-plane state
 
@@ -33,9 +71,12 @@ edge. Any one etcd member can be lost while the other two retain quorum.
   (`secrets/k3s-cluster-prod.yaml`, `secrets/k3s-cluster-staging.yaml`,
   `secrets/k3s-cluster-testing.yaml`) with `authentik/*` and `domains` keys.
   The SOPS files use two-space YAML indentation.
-- `k3s-etcd-snapshot.timer` on each server writes daily
-  `etcd-<host>-<timestamp>.db` snapshots with `etcdctl snapshot save`, trying
-  each member in turn and retaining 14 days.
+- `k3s-etcd-snapshot.timer` on each external-etcd server (shared and prod)
+  writes daily `etcd-<host>-<timestamp>.db` snapshots with
+  `etcdctl snapshot save`, trying each member of its own cluster in turn and
+  retaining 14 days. The member list and certificate secret names come from
+  that cluster's etcd instance configuration, never hardcoded in the k3s
+  profile.
 
 The earlier s-k3s-sigma agent-join blocker is gone: sigma is now a server
 using the same external etcd datastore and certificate set as tau. Its SOPS age
@@ -156,9 +197,16 @@ sudo kubectl get nodes -o wide
 sudo kubectl get storageclass
 sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
 sudo systemctl list-timers | grep k3s-etcd-snapshot
+# Shared cluster etcd health
 sudo etcdctl --endpoints=https://100.66.0.20:2379 \
   --cacert=/run/secrets/etcd_ca_crt \
   --cert=/run/secrets/etcd_s_k3s_tau_crt \
   --key=/run/secrets/etcd_s_k3s_tau_key \
   endpoint health -w table
+# Production cluster etcd health (run on a prod server or s-delta)
+sudo etcdctl --endpoints=https://100.67.0.23:2379,https://100.67.0.24:2379,https://100.67.0.20:12379 \
+  --cacert=/run/secrets/prod_etcd_ca_crt \
+  --cert=/run/secrets/prod_etcd_s_k3s_sigma_prod_crt \
+  --key=/run/secrets/prod_etcd_s_k3s_sigma_prod_key \
+  member list -w table
 ```

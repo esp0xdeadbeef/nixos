@@ -137,6 +137,11 @@ in
         # consistent etcd snapshots under db/snapshots/, which stay included.
       }
       {
+        name = "s-k3s-tau-prod/k3s-server";
+        path = "/persist/vm-persists/s-k3s-tau-prod/var/lib/rancher/k3s/server";
+        # Production cluster server state + its daily external-etcd snapshots.
+      }
+      {
         name = "s-k3s-tau/mail";
         path = "/persist/vm-persists/s-k3s-tau/var/vmail";
         optional = true;

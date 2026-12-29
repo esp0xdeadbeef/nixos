@@ -14,6 +14,12 @@
 #  * **Local ingress only.** The local Traefik DaemonSet instance on this host
 #    is the only HTTP upstream. It routes to pods through Kubernetes, so a
 #    remote node being off never causes nginx to dial a black-holed address.
+# Portable public-edge ingress role.
+#
+# Owns public TLS/ACME termination and forwards to the local cluster ingress
+# node over IPv4/loopback. Host-specific files are options so the same role
+# can be deployed on s-delta or s-gamma: `runtimeDir` defaults to the host
+# name and `runtimeSopsFile` selects that host's SOPS runtime document.
 { config
 , lib
 , pkgs
@@ -22,6 +28,8 @@
 }:
 let
   cfg = config.local.ingress;
+  securityService = "${config.networking.hostName}-security-txt-config";
+  contextService = "${config.networking.hostName}-context-edge-config";
 in
 {
   options.local.ingress = {
@@ -51,6 +59,18 @@ in
         nodes must not be fallbacks because a dead node would black-hole the
         request again.
       '';
+    };
+
+    runtimeDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/run/${config.networking.hostName}";
+      description = "Runtime directory holding rendered nginx route fragments.";
+    };
+
+    runtimeSopsFile = lib.mkOption {
+      type = lib.types.path;
+      default = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+      description = "SOPS document carrying security_txt_domains and context_edge_routes for this edge host.";
     };
 
     tls = {
@@ -93,7 +113,7 @@ in
       # only). Both dial the local ServiceLB hostPort via loopback, so the
       # backend choice is still the k3s Service, never a hardcoded node IP.
       streamConfig = ''
-        include /run/s-delta/context-edge-stream.conf;
+        include ${cfg.runtimeDir}/context-edge-stream.conf;
 
         # Public 443 is a TLS SNI pre-reader: one-label portal/app context
         # hosts and custom context host rules are passed raw to the
@@ -146,7 +166,7 @@ in
         map $host $portal_upstream {
           hostnames;
           default 127.0.0.1:8080;
-          include /run/s-delta/portal-map.inc;
+          include ${cfg.runtimeDir}/portal-map.inc;
         }
 
         map $host $ingress_csp {
@@ -163,8 +183,8 @@ in
           "~^git\." "";
         }
 
-        include /run/s-delta/context-edge-http.conf;
-        include /run/s-delta/security-txt-map.conf;
+        include ${cfg.runtimeDir}/context-edge-http.conf;
+        include ${cfg.runtimeDir}/security-txt-map.conf;
       '';
       recommendedProxySettings = true;
       recommendedTlsSettings = true;
@@ -309,26 +329,26 @@ in
     };
 
     sops.secrets.security_txt_domains = {
-      sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+      sopsFile = cfg.runtimeSopsFile;
       owner = "root";
       group = "root";
       mode = "0400";
-      restartUnits = [ "s-delta-security-txt-config.service" "nginx.service" ];
+      restartUnits = [ "${securityService}.service" "nginx.service" ];
     };
 
     sops.secrets.context_edge_routes = {
-      sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+      sopsFile = cfg.runtimeSopsFile;
       owner = "root";
       group = "root";
       mode = "0400";
-      restartUnits = [ "s-delta-context-edge-config.service" "nginx.service" ];
+      restartUnits = [ "${contextService}.service" "nginx.service" ];
     };
 
     systemd.tmpfiles.rules = [
-      "d /run/s-delta 0755 root root -"
+      "d ${cfg.runtimeDir} 0755 root root -"
     ];
 
-    systemd.services.s-delta-security-txt-config = {
+    systemd.services.${securityService} = {
       description = "Render the security.txt apex allow-list from SOPS";
       before = [ "nginx.service" ];
       requiredBy = [ "nginx.service" ];
@@ -346,7 +366,7 @@ in
       script = ''
         set -euo pipefail
         domains_file=${lib.escapeShellArg config.sops.secrets.security_txt_domains.path}
-        out=/run/s-delta/security-txt-map.conf
+        out=${cfg.runtimeDir}/security-txt-map.conf
         if [ ! -r "$domains_file" ]; then
           echo "security.txt domains secret is not readable: $domains_file" >&2
           exit 1
@@ -356,7 +376,7 @@ in
           echo "security.txt domains secret is empty" >&2
           exit 1
         }
-        tmp="$(mktemp /run/s-delta/security-txt-map.conf.XXXXXX)"
+        tmp="$(mktemp ${cfg.runtimeDir}/security-txt-map.conf.XXXXXX)"
         trap 'rm -f "$tmp"' EXIT
         {
           echo 'map $host $security_txt_apex {'
@@ -382,7 +402,7 @@ in
       '';
     };
 
-    systemd.services.s-delta-context-edge-config = {
+    systemd.services.${contextService} = {
       description = "Render public-edge context routing from SOPS";
       before = [ "nginx.service" ];
       requiredBy = [ "nginx.service" ];
@@ -403,8 +423,8 @@ in
           echo "context edge routes secret is not readable: $routes_file" >&2
           exit 1
         fi
-        install -d -m 0755 /run/s-delta
-        python3 ${./render-context-routes.py} "$routes_file" /run/s-delta
+        install -d -m 0755 ${cfg.runtimeDir}
+        python3 ${./render-context-routes.py} "$routes_file" ${cfg.runtimeDir}
       '';
     };
   };
