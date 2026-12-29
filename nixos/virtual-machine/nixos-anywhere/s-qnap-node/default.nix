@@ -60,7 +60,17 @@ let
       # the private cgroup-v1 layout is cgroupfs-managed, not container-systemd.
       unset INVOCATION_ID
     fi
-    exec ${k3sReal}/bin/k3s "$@"
+    # QTS lacks nftables; kube-proxy needs the legacy iptables tables instead.
+    shim=/run/qnap-k3s-bin
+    ${pkgs.coreutils}/bin/mkdir -p "$shim"
+    ${pkgs.coreutils}/bin/ln -sf ${pkgs.iptables}/bin/iptables-legacy "$shim/iptables"
+    ${pkgs.coreutils}/bin/ln -sf ${pkgs.iptables}/bin/iptables-legacy-save "$shim/iptables-save"
+    ${pkgs.coreutils}/bin/ln -sf ${pkgs.iptables}/bin/iptables-legacy-restore "$shim/iptables-restore"
+    ${pkgs.coreutils}/bin/ln -sf ${pkgs.iptables}/bin/ip6tables-legacy "$shim/ip6tables"
+    ${pkgs.coreutils}/bin/ln -sf ${pkgs.iptables}/bin/ip6tables-legacy-save "$shim/ip6tables-save"
+    ${pkgs.coreutils}/bin/ln -sf ${pkgs.iptables}/bin/ip6tables-legacy-restore "$shim/ip6tables-restore"
+    export PATH="$shim:${k3sReal}/bin:${lib.makeBinPath [ pkgs.kmod pkgs.socat pkgs.iptables pkgs.iproute2 pkgs.ipset pkgs."bridge-utils" pkgs.ethtool pkgs."util-linuxMinimal" pkgs."conntrack-tools" pkgs.runc pkgs.bashInteractive pkgs.shadow ]}:$PATH"
+    exec ${k3sReal}/bin/.k3s-wrapped "$@"
     WRAPPER
     chmod +x $out/bin/k3s
   '';
