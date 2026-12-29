@@ -195,6 +195,15 @@ in
           --replace-warn 'gcc-ar' '${prev.stdenv.cc.targetPrefix}gcc-ar' \
           --replace-warn 'gcc-ranlib' '${prev.stdenv.cc.targetPrefix}gcc-ranlib'
       '';
+    preBuild =
+      (old.preBuild or "")
+      + ''
+        mkdir -p "$TMPDIR/crossbin"
+        for t in strip ar ranlib gcc-ar gcc-ranlib nm objcopy objdump readelf; do
+          ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/crossbin/$t" 2>/dev/null || true
+        done
+        export PATH="$TMPDIR/crossbin:$PATH"
+      '';
   });
 
   # `kubectl` cannot be cross-built on 26.11, so it is *dropped* from cross
