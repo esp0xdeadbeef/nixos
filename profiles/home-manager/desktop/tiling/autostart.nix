@@ -59,7 +59,7 @@ let
     ${execAlways} ${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/pkill -f "[.]autotiling-wrapped" || true; exec ${pkgs.autotiling}/bin/autotiling --splitratio 1.61'
   '';
   spotifyAutostart = execAlways: command: ''
-    ${execAlways} ${pkgs.runtimeShell} -c '${pkgs.procps}/bin/pgrep -u "$USER" -x spotify >/dev/null || ${pkgs.procps}/bin/pgrep -u "$USER" -x spotify_player >/dev/null || exec ${command}'
+    ${execAlways} ${pkgs.runtimeShell} -c '${pkgs.procps}/bin/pgrep -u "$USER" -x spotify >/dev/null || ${pkgs.procps}/bin/pgrep -u "$USER" -x .spotify-wrappe >/dev/null || ${pkgs.procps}/bin/pgrep -u "$USER" -x spotify_player >/dev/null || exec ${command}'
   '';
   teamsAutostart = execAlways: ''
     ${execAlways} ${pkgs.runtimeShell} -c '${pkgs.procps}/bin/pgrep -u "$USER" -x teams-for-linux >/dev/null || exec ${pkgs.teams-for-linux}/bin/teams-for-linux'
@@ -97,9 +97,9 @@ in
     # (copyq, maestral, geary sync, ...) and XDG autostart daemons start too.
     exec_always ${pkgs.bash}/bin/bash -c '${pkgs.systemd}/bin/systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_RUNTIME_DIR; ${pkgs.systemd}/bin/systemctl --user set-environment XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland; ${pkgs.dbus}/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE=wayland; ${pkgs.systemd}/bin/systemctl --user start sway-session.target'
     exec_always ${pkgs.bash}/bin/bash -c 'if command -v blueman-applet >/dev/null 2>&1 && ! ${pkgs.procps}/bin/pgrep -u "$USER" -x blueman-applet >/dev/null; then exec blueman-applet; fi'
-    exec_always ${pkgs.bash}/bin/bash -c 'if command -v kdeconnectd >/dev/null 2>&1 && ! ${pkgs.procps}/bin/pgrep -u "$USER" -x kdeconnectd >/dev/null; then exec kdeconnectd; fi'
+    exec_always ${pkgs.bash}/bin/bash -c 'if command -v kdeconnectd >/dev/null 2>&1 && ! ( ${pkgs.procps}/bin/pgrep -u "$USER" -x kdeconnectd || ${pkgs.procps}/bin/pgrep -u "$USER" -x .kdeconnectd-wr ) >/dev/null; then exec kdeconnectd; fi'
     exec ${pkgs.bash}/bin/bash -c 'command -v xdg-user-dirs-update >/dev/null 2>&1 && exec xdg-user-dirs-update || true'
-    exec_always ${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/pgrep -u "$USER" -x waybar >/dev/null || exec ${pkgs.waybar}/bin/waybar'
+    exec_always ${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/pgrep -u "$USER" -x waybar >/dev/null || ${pkgs.procps}/bin/pgrep -u "$USER" -x .waybar-wrapped >/dev/null || exec ${pkgs.waybar}/bin/waybar'
     ${lib.optionalString onePasswordGuiEnabled (onePasswordAutostart "exec_always" onePasswordSwayCommand)}
     ${lib.optionalString swaySpotifyEnabled (spotifyAutostart "exec_always" swaySpotifyCommand)}
     ${lib.optionalString hasTeams (teamsAutostart "exec_always")}
