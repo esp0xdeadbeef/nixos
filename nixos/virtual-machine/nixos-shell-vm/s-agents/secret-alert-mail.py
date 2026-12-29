@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Send a P0 secret-access alert email over the existing SOPS mail account.
+"""Send operator/infra alert email over the existing SOPS mail account.
 
-Credentials are read from the decrypted SOPS env files installed at runtime:
+SMTP credentials are read from the decrypted SOPS env files installed at
+runtime:
   /run/secrets/secret-alert-mail-account-env  (secrets/mail-account-001.yaml)
   /run/secrets/secret-alert-mailbox-env      (secrets/mailbox-001.yaml)
-The operator recipient defaults to the existing operator address and can be
-overridden with SECRET_ALERT_TO or an optional /run/secrets/operator-email.
+Recipients are resolved at runtime from decrypted mailbox/account env files:
+the operator from the operator mailbox catchall/domain (or SECRET_ALERT_TO /
+/run/secrets/operator-email), and optionally the infra alert account localpart
+plus its mailbox domain with --include-infra. Audit records carry recipient
+roles, never addresses.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import argparse
 import email.message
 import json
 import os
+import re
 import shlex
 import smtplib
 import socket
@@ -30,7 +35,11 @@ DEFAULT_ACCOUNT_ENV = "/run/secrets/secret-alert-mail-account-env"
 DEFAULT_MAILBOX_ENV = "/run/secrets/secret-alert-mailbox-env"
 DEFAULT_AUDIT_FILE = "/persist/agent-queue/secret-audit.jsonl"
 DEFAULT_OPERATOR_FILE = "/run/secrets/operator-email"
-DEFAULT_OPERATOR_EMAIL = "esp0xdeadbeef@gmail.com"
+DEFAULT_OPERATOR_MAILBOX_ENV = "/run/secrets/mail-lane-mailbox-env"
+DEFAULT_INFRA_ACCOUNT_ENV = "/run/secrets/mail-lane-infra-account-env"
+DEFAULT_INFRA_MAILBOX_ENV = "/run/secrets/mail-lane-mailbox-env"
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 
 
 @dataclass
@@ -41,11 +50,21 @@ class SmtpConfig:
     username: str
     password: str
     from_addr: str
-    to_addr: str
+    to_addrs: list[str]
+
+    @property
+    def to_addr(self) -> str:
+        return self.to_addrs[0]
 
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def sanitize_error(value: object, limit: int = 300) -> str:
+    text = URL_RE.sub("<url>", str(value))
+    text = EMAIL_RE.sub("<address>", text)
+    return " ".join(text.split())[:limit]
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -95,10 +114,59 @@ def resolve_from_address(account: dict[str, str], mailbox: dict[str, str]) -> st
     raise RuntimeError("mail account env has no usable sender address")
 
 
+def resolve_operator_address(
+    account: dict[str, str],
+    mailbox: dict[str, str],
+    environment: dict[str, str],
+) -> str:
+    explicit = (
+        environment.get("SECRET_ALERT_TO", "").strip()
+        or environment.get("SECRET_ALERT_OPERATOR_EMAIL", "").strip()
+    )
+    if explicit:
+        return explicit
+    operator_file = Path(
+        environment.get("SECRET_ALERT_OPERATOR_FILE", DEFAULT_OPERATOR_FILE)
+    )
+    if operator_file.is_file():
+        value = operator_file.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    operator_mailbox = parse_env_file(
+        Path(
+            environment.get(
+                "SECRET_ALERT_OPERATOR_MAILBOX_ENV", DEFAULT_OPERATOR_MAILBOX_ENV
+            )
+        )
+    )
+    for source in (operator_mailbox, mailbox):
+        target = source.get("MAILBOX_CATCHALL", "").strip()
+        domain = source.get("MAILBOX_DOMAIN", "").strip()
+        if target and domain:
+            return target if "@" in target else f"{target}@{domain}"
+    raise RuntimeError("no operator recipient configured from runtime SOPS env")
+
+
+def resolve_infra_address(environment: dict[str, str]) -> str:
+    account = parse_env_file(
+        Path(environment.get("SECRET_ALERT_INFRA_ACCOUNT_ENV", DEFAULT_INFRA_ACCOUNT_ENV))
+    )
+    mailbox = parse_env_file(
+        Path(environment.get("SECRET_ALERT_INFRA_MAILBOX_ENV", DEFAULT_INFRA_MAILBOX_ENV))
+    )
+    localpart = account.get("MAIL_ACCOUNT_LOCALPART", "").strip()
+    domain = mailbox.get("MAILBOX_DOMAIN", "").strip()
+    if not localpart or not domain:
+        raise RuntimeError("infra alert recipient is not configured in runtime SOPS env")
+    return f"{localpart}@{domain}"
+
+
 def resolve_config(
     account: dict[str, str],
     mailbox: dict[str, str],
     environment: dict[str, str],
+    *,
+    include_infra: bool = False,
 ) -> SmtpConfig:
     outgoing = (
         environment.get("SECRET_ALERT_SMTP_URL", "").strip()
@@ -150,18 +218,11 @@ def resolve_config(
     from_addr = resolve_from_address(account, mailbox)
     if not username:
         username = from_addr
-    to_addr = (
-        environment.get("SECRET_ALERT_TO", "").strip()
-        or environment.get("SECRET_ALERT_OPERATOR_EMAIL", "").strip()
-    )
-    if not to_addr:
-        operator_file = Path(
-            environment.get("SECRET_ALERT_OPERATOR_FILE", DEFAULT_OPERATOR_FILE)
-        )
-        if operator_file.is_file():
-            to_addr = operator_file.read_text(encoding="utf-8").strip()
-    if not to_addr:
-        to_addr = DEFAULT_OPERATOR_EMAIL
+    to_addrs = [resolve_operator_address(account, mailbox, environment)]
+    if include_infra:
+        infra = resolve_infra_address(environment)
+        if infra not in to_addrs:
+            to_addrs.append(infra)
 
     return SmtpConfig(
         host=host,
@@ -170,7 +231,7 @@ def resolve_config(
         username=username,
         password=password,
         from_addr=from_addr,
-        to_addr=to_addr,
+        to_addrs=to_addrs,
     )
 
 
@@ -190,7 +251,7 @@ def build_message(
 ) -> email.message.EmailMessage:
     msg = email.message.EmailMessage()
     msg["From"] = cfg.from_addr
-    msg["To"] = cfg.to_addr
+    msg["To"] = ", ".join(cfg.to_addrs)
     if subject:
         msg["Subject"] = subject
     else:
@@ -263,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--to", default="")
     parser.add_argument("--subject", default="")
     parser.add_argument("--body", default="")
+    parser.add_argument("--include-infra", action="store_true")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
 
@@ -280,7 +342,12 @@ def main(argv: list[str] | None = None) -> int:
         mailbox = parse_env_file(
             Path(environment.get("SECRET_ALERT_MAILBOX_ENV", DEFAULT_MAILBOX_ENV))
         )
-        cfg = resolve_config(account, mailbox, environment)
+        include_infra = args.include_infra or bool_true(
+            environment.get("SECRET_ALERT_INCLUDE_INFRA", "")
+        )
+        cfg = resolve_config(
+            account, mailbox, environment, include_infra=include_infra
+        )
         msg = build_message(
             cfg,
             kind=args.kind,
@@ -302,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
                 "event": "email_delivery",
                 "status": "sent",
                 "kind": args.kind,
-                "to": cfg.to_addr,
+                "recipient_roles": ["operator"] + (["infra"] if include_infra else []),
                 "task_id": args.task_id or None,
                 "tool": args.tool,
                 "target": args.target,
@@ -320,10 +387,10 @@ def main(argv: list[str] | None = None) -> int:
                 "task_id": args.task_id or None,
                 "tool": args.tool,
                 "target": args.target,
-                "error": str(exc)[:500],
+                "error": sanitize_error(exc),
             },
         )
-        print(f"secret-alert-mail: send failed: {exc}", file=sys.stderr)
+        print(f"secret-alert-mail: send failed: {sanitize_error(exc)}", file=sys.stderr)
         return 1
 
 

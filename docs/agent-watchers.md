@@ -72,16 +72,22 @@ secret reads. `secret-alert-mail` remains available for other watchers.
 
 ### Mail/SOPS contract
 
-- Credentials are the existing testing-mailbox secrets already encrypted to
-  `s-agents` in SOPS:
+- Sender credentials are the existing testing-mailbox secrets already encrypted
+  to `s-agents` in SOPS:
   - `secrets/mail-account-001.yaml` key `mail/account/env` ->
     `/run/secrets/secret-alert-mail-account-env`
   - `secrets/mailbox-001.yaml` key `mailbox/env` ->
     `/run/secrets/secret-alert-mailbox-env`
-- Operator recipient: defaults to the repo's existing operator address; override
-  with `SECRET_ALERT_TO` in the unit environment or an optional
-  `/run/secrets/operator-email` SOPS key if added later.
-- Helper logs `email_delivery` (`sent`/`failed`) records to the same audit JSONL.
+- Operator recipient: resolved at runtime from the decrypted hosted mailbox env
+  (`secrets/mailbox-011.yaml` -> `/run/secrets/mail-lane-mailbox-env`, catchall
+  localpart plus domain). `SECRET_ALERT_TO` and `/run/secrets/operator-email`
+  remain optional runtime overrides. No concrete address is stored in the repo.
+- Infra alert recipient: `--include-infra` resolves the dedicated account
+  localpart from `secrets/mail-account-006.yaml` ->
+  `/run/secrets/mail-lane-infra-account-env` and the domain from
+  `/run/secrets/mail-lane-mailbox-env`; no localpart or domain is hardcoded.
+- Helper logs `email_delivery` (`sent`/`failed`) records to the audit JSONL with
+  recipient roles only; addresses and credentials never enter audit records.
 - Optional SMTP overrides (for testing): `SECRET_ALERT_SMTP_URL`,
   `SECRET_ALERT_SMTP_HOST`, `SECRET_ALERT_SMTP_PORT`,
   `SECRET_ALERT_SMTP_SECURITY` (`ssl`/`starttls`/`plain`), `SECRET_ALERT_TO`.
@@ -94,3 +100,52 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --sel
 
 The mail self-test starts a local mock SMTP server and verifies env parsing,
 message headers/body, and delivery.
+
+## Operator issue-mail and infra health lane
+
+- Service/timers:
+  - `mail-lane-issue-sync.service` + `.timer` (boot + every 5 min): reads the
+    dedicated inbound issue mailbox over IMAP (`BODY.PEEK[]`), parses and
+    classifies messages into P0-P3, and records sanitized entries in
+    `/persist/agent-queue/p-issues.json`. Safe deduplication uses Message-ID /
+    content hashes; automated replies are ignored; message bodies, sender
+    addresses, credentials and private URLs are never stored or logged.
+  - `mail-lane-aging.service` + `.timer` (boot + every 30 min): alerts the
+    operator through `secret-alert-mail` when a queued/unaccepted P-issue has
+    had no progress for more than 24 h. A per-issue cooldown (24 h default)
+    prevents alert spam; accepted/progressed issues are never alerted.
+  - `mail-lane-infra.service` + `.timer` (boot + every 2 min): runs the
+    declarative checks from `local.mail.lane.infraChecks` (failed systemd units,
+    queue PAUSE marker, `agent-queue.service`, queue endpoint/auth check,
+    cleanup-verifier and repo-watch audit states). Any failure sends one alert
+    to both the operator and the dedicated infra alert recipient via
+    `secret-alert-mail --include-infra`, with a per-check cooldown.
+- Profile/script: `profiles/nixos/mail/lane.nix` and
+  `profiles/nixos/mail/mail-lane.py`, wired on `s-agents` in `default.nix` and
+  `secret-alert.nix`. Runtime env files are materialized from decrypted SOPS:
+  `/run/secrets/mail-lane-mailbox-env` (mailbox-011),
+  `/run/secrets/mail-lane-issue-account-env` (mail-account-005) and
+  `/run/secrets/mail-lane-infra-account-env` (mail-account-006).
+- SOPS provisioning: `secrets/mailbox-011.yaml` includes `mail-account-005` and
+  `mail-account-006` in `MAILBOX_ACCOUNTS`; the two new account files follow the
+  hosted account env contract and are included in
+  `profiles/mail/inventory.nix` `hostedMailAccounts`. Recipients were refreshed
+  with `sops updatekeys -y`; the generic mailbox/account rules already include
+  the `s-agents` age recipients. No operator-only value editing is required for
+  roll-out; future credential or localpart changes are made operator-side with
+  `sops edit` (never print or commit plaintext values).
+- Hermetic self-test (mock IMAP + mock SMTP, no real domain or address):
+
+```sh
+python3 profiles/nixos/mail/mail-lane.py --selftest
+```
+
+- Manual one-shot runs (match the timer services):
+
+```sh
+systemctl start mail-lane-issue-sync.service
+systemctl start mail-lane-aging.service
+systemctl start mail-lane-infra.service
+jq . /persist/agent-queue/p-issues.json
+jq . /persist/agent-queue/infra-check-state.json
+```

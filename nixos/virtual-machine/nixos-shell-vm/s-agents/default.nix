@@ -22,6 +22,7 @@ in
     ./cleanup-verifier.nix
     ./repo-watch.nix
     ./secret-alert.nix
+    profiles.nixos.mail.lane
     profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
@@ -115,6 +116,60 @@ in
   # This host is zsh-only; fish is not installed or enabled. Stated explicitly
   # so a future profile import cannot quietly bring it back.
   programs.fish.enable = false;
+
+  # Issue-mail analysis, 24h queued-issue aging and declarative infra checks.
+  # All mailbox domains/addresses come from the SOPS env files declared in
+  # secret-alert.nix; no concrete address is stored in Nix.
+  local.mail.lane = {
+    enable = true;
+    infraChecks = [
+      {
+        id = "p0-queue-paused";
+        kind = "file_absent";
+        path = "/persist/agent-queue/PAUSE";
+      }
+      {
+        id = "failed-systemd-units";
+        kind = "command_output_empty";
+        command = [ "systemctl" "--failed" "--no-legend" "--plain" ];
+        timeout = 30;
+      }
+      {
+        id = "agent-queue-service";
+        kind = "command_exit_zero";
+        command = [ "systemctl" "is-active" "agent-queue" ];
+        timeout = 10;
+      }
+      {
+        id = "queue-endpoint";
+        kind = "command_exit_zero";
+        command = [
+          "${pkgs.python3}/bin/python3"
+          "${./agent-queue.py}"
+          "--check-endpoint"
+          "--timeout"
+          "5"
+        ];
+        timeout = 20;
+      }
+      {
+        id = "cleanup-verifier-last";
+        kind = "jsonl_last_field";
+        path = "/persist/agent-queue/p0-cleanup-verifier.jsonl";
+        field = "status";
+        expected = "pass";
+        missing_ok = true;
+      }
+      {
+        id = "repo-watch-errors";
+        kind = "json_field_equals";
+        path = "/persist/agent-queue/repo-sync-state.json";
+        field = "errors";
+        expected = 0;
+        missing_ok = true;
+      }
+    ];
+  };
 
   local.llmClients.agents.packageNames = [
     "claude-code"

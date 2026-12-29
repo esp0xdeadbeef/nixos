@@ -93,6 +93,7 @@
     };
     mail = {
       classifier = import ./nixos/mail/classifier;
+      lane = import ./nixos/mail/lane.nix;
       mailbox-sets = import ./nixos/mail/mailbox-sets.nix;
       server = import ./nixos/mail/server;
     };

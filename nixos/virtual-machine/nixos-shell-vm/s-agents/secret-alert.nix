@@ -14,11 +14,10 @@ in
 {
   environment.systemPackages = [ secretAlertMail ];
 
-  # Existing testing-mailbox credentials, already encrypted to s-agents in
-  # SOPS. They provide SMTP host/user/password without adding a new secret.
-  # The operator recipient defaults to the existing operator address and can be
-  # overridden with SECRET_ALERT_TO in the service environment or an optional
-  # /run/secrets/operator-email.
+  # SMTP sender credentials and the runtime-resolved operator/infra mail-lane
+  # mailbox metadata, all encrypted to s-agents in SOPS. The operator recipient
+  # defaults to the hosted mailbox catchall and the infra alert recipient to the
+  # dedicated account localpart, both resolved from these decrypted files.
   sops.secrets = {
     "secret-alert-mail-account-env" = {
       owner = "deadbeef";
@@ -36,6 +35,33 @@ in
       path = "/run/secrets/secret-alert-mailbox-env";
       sopsFile = relativeRepo.sourcePath "secrets/mailbox-001.yaml";
       key = "mailbox/env";
+    };
+
+    "mail-lane-mailbox-env" = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/mail-lane-mailbox-env";
+      sopsFile = relativeRepo.sourcePath "secrets/mailbox-011.yaml";
+      key = "mailbox/env";
+    };
+
+    "mail-lane-issue-account-env" = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/mail-lane-issue-account-env";
+      sopsFile = relativeRepo.sourcePath "secrets/mail-account-005.yaml";
+      key = "mail/account/env";
+    };
+
+    "mail-lane-infra-account-env" = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/mail-lane-infra-account-env";
+      sopsFile = relativeRepo.sourcePath "secrets/mail-account-006.yaml";
+      key = "mail/account/env";
     };
   };
 }
