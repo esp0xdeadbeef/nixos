@@ -62,6 +62,11 @@ IGNORED_VALUES = {
     "default",
     "disabled",
     "enabled",
+    # Reserved example/invalid placeholder values (RFC 2606/6761) in SOPS
+    # metadata are not operator identity; denylisting the bare words blocks
+    # ordinary code and tests that merely say "example" or "invalid".
+    "example",
+    "invalid",
     "false",
     "localhost",
     "nixos",
