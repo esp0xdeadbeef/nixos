@@ -344,6 +344,7 @@ class OllamaClassifier:
         self.base_url = config["ollama"]["baseUrl"].rstrip("/")
         self.model = config["ollama"]["model"]
         self.timeout = config["ollama"]["timeoutSeconds"]
+        self.num_ctx = config["ollama"]["numCtx"]
         self.model_labels = [
             label
             for label in config["destinations"]
@@ -388,7 +389,7 @@ class OllamaClassifier:
                 "stream": False,
                 "think": False,
                 "format": schema,
-                "options": {"temperature": 0},
+                "options": {"temperature": 0, "num_ctx": self.num_ctx},
                 "keep_alive": "10m",
             },
             self.timeout,
@@ -449,7 +450,7 @@ class OllamaClassifier:
                 "stream": False,
                 "think": False,
                 "format": schema,
-                "options": {"temperature": 0},
+                "options": {"temperature": 0, "num_ctx": self.num_ctx},
                 "keep_alive": "10m",
             },
             self.timeout,

@@ -106,7 +106,7 @@ let
       sharedNamespacePrefix
       ;
     ollama = {
-      inherit (cfg.ollama) baseUrl model timeoutSeconds;
+      inherit (cfg.ollama) baseUrl model numCtx timeoutSeconds;
     };
   });
 
@@ -432,6 +432,17 @@ in
         type = lib.types.str;
         default = "qwen3.5:9b-q4_K_M";
         description = "Exact Ollama model that must already be present on the inference server.";
+      };
+
+      numCtx = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 16384;
+        description = ''
+          Context window for each Ollama request. Ollama defaults to 4096,
+          which truncated a prompt at maximumBodyCharacters (16000 chars) and
+          made the response invalid JSON (HTTP 400 / JSONDecodeError), leaving
+          the message unclassifiable and the service retrying every minute.
+        '';
       };
 
       timeoutSeconds = lib.mkOption {
