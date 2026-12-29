@@ -26,6 +26,7 @@ let
     "                                  if options.nixpkgs ? buildPlatform then\n"
     "                                    {\n"
     "                                      inherit (host.pkgs.stdenv) hostPlatform buildPlatform;\n"
+    "                                      pkgs = host.pkgs;\n"
     "                                    }\n"
     "                                  else if options.nixpkgs ? hostPlatform then\n"
     "                                    { inherit (host.pkgs.stdenv) hostPlatform; }\n"
