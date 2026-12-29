@@ -28,6 +28,7 @@ import os
 import queue as pyqueue
 import re
 import secrets as pysecrets
+import shlex
 import shutil
 import signal
 import socket
@@ -97,7 +98,12 @@ CURRENT_PID_FILE = STATE_DIR / "current.pid"
 LOCK_FILE = STATE_DIR / ".lock"
 GOALS_DIR = Path(os.environ.get("AGENT_QUEUE_GOALS_DIR", str(STATE_DIR / "goals")))
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
-PRIORITY_RE = re.compile(r"^[Pp]([0-2]\d{2})$")
+PRIORITY_RE = re.compile(r"^[Pp](\d{3})$")
+EMAIL_RE = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+LONG_TOKEN_RE = re.compile(r"\b[A-Za-z0-9+/=_-]{32,}\b")
+BAND_P000 = "P000-P099"
+BAND_P100 = "P100-P199"
+BAND_P200 = "P200-P999"
 MAIN_BRANCH = "main"
 MIN_GOAL_COMPACT_CHARS = 20
 GOAL_PROMPT_ID = "goal-prompt-1"
@@ -167,6 +173,14 @@ def sanitize_reason(text: str) -> str:
     cleaned = URL_RE.sub("<url>", str(text))
     cleaned = QUERY_RE.sub("", cleaned)
     return " ".join(cleaned.split())[:500]
+
+
+def sanitize_event_value(value: object, limit: int = 160) -> str:
+    """Event metadata must never carry URLs, addresses or token-like values."""
+    cleaned = sanitize_reason(str(value))
+    cleaned = EMAIL_RE.sub("<redacted>", cleaned)
+    cleaned = LONG_TOKEN_RE.sub("<redacted>", cleaned)
+    return cleaned[:limit]
 
 
 def sanitize_output(text: str, cfg: GitConfig | None = None) -> str:
@@ -419,7 +433,7 @@ def read_queue(
 def read_testing_queue(
     client: InternalGitClient | None = None, cfg: GitConfig | None = None
 ) -> list[dict]:
-    """Read the P2+ testing queue from the testing branch; missing branch is empty."""
+    """Read the P200-P999 testing queue from the testing branch; missing branch is empty."""
     try:
         return read_queue(
             client=client,
@@ -446,17 +460,48 @@ def task_is_valid(task: dict) -> bool:
     )
 
 
+def priority_band(number: int) -> str:
+    """Canonical priority band: P000-P099 prod, P100-P199 preprod, P200-P999 testing."""
+    if number < 100:
+        return BAND_P000
+    if number < 200:
+        return BAND_P100
+    return BAND_P200
+
+
+def priority_band_rank(number: int) -> int:
+    if number < 100:
+        return 0
+    if number < 200:
+        return 1
+    return 2
+
+
+def order_queue_tasks(tasks: list[dict]) -> list[dict]:
+    """Execute P000-P099, then P100-P199, then P200-P999; keep FIFO inside each band."""
+    def rank(task: dict) -> int:
+        try:
+            _, number = parse_task_priority(task)
+        except PushPolicyError:
+            return 9
+        return priority_band_rank(number)
+
+    return sorted(tasks, key=rank)
+
+
 def parse_task_priority(task: dict) -> tuple[str, int]:
-    """Parse zero-padded PXXX priorities; legacy P0/P1/P2 forms are rejected."""
+    """Parse canonical three-digit PXXX priorities in P000-P999; short forms are rejected."""
     raw = task.get("priority")
     if not isinstance(raw, str) or not raw.strip():
         raise PushPolicyError(
-            "task priority is missing or empty; only an explicit P0 may push directly to main"
+            "task priority is missing or empty; expected PXXX in P000-P999 "
+            "(only P000-P099 may push directly to main)"
         )
     match = PRIORITY_RE.fullmatch(raw.strip())
     if not match:
         raise PushPolicyError(
-            f"task priority {raw!r} is malformed; expected P000-P299 (P0xx prod, P1xx preprod, P2xx testing)"
+            f"task priority {raw!r} is malformed; expected P000-P999 "
+            "(P000-P099 prod/direct-main, P100-P199 preprod/task-branch, P200-P999 testing/wishlist)"
         )
     number = int(match.group(1))
     return f"P{number:03d}", number
@@ -466,28 +511,359 @@ def is_protected_main_branch(branch: str) -> bool:
     return str(branch).strip() in (MAIN_BRANCH, f"refs/heads/{MAIN_BRANCH}")
 
 
+def is_testing_branch(branch: str) -> bool:
+    return str(branch).strip() in (TESTING_BRANCH, f"refs/heads/{TESTING_BRANCH}")
+
+
+def validate_branch_for_priority(number: int, priority: str, branch: str) -> str:
+    if not branch:
+        raise PushPolicyError("task target branch is empty")
+    if is_protected_main_branch(branch):
+        if number >= 100:
+            raise PushPolicyError(
+                f"non-P000-P099 priority {priority} may not push directly to main; "
+                "route the task to a separate non-main task branch/PR "
+                f"(P100-P199 preprod/task branch, P200-P999 testing branch '{TESTING_BRANCH}')"
+            )
+        return branch
+    if number < 200:
+        if is_testing_branch(branch):
+            raise PushPolicyError(
+                f"priority {priority} must use a preprod/task branch and PR, not the testing branch"
+            )
+        return branch
+    if not is_testing_branch(branch):
+        raise PushPolicyError(
+            f"priority {priority} may only push to the testing branch '{TESTING_BRANCH}' "
+            f"and testing queue, not {branch!r}"
+        )
+    return TESTING_BRANCH
+
+
 def validate_task_push_policy(task: dict) -> tuple[str, str]:
-    """P0xx may target main; P1xx needs a task branch/PR; P2xx+ defaults testing."""
+    """P000-P099 may target main; P100-P199 preprod/task branch; P200-P999 testing."""
     priority, number = parse_task_priority(task)
     raw_branch = task.get("branch")
     branch = str(raw_branch).strip() if raw_branch is not None else ""
     if number < 100:
         branch = branch or BRANCH
-    elif number >= 200:
-        # P2xx+ work takes the testing push street by default and never main.
-        branch = branch or TESTING_BRANCH
+    elif number < 200:
+        task_id = str(task.get("id") or "task")
+        branch = branch or f"preprod/{task_id}"
     else:
-        # P1xx is pre-prod urgent but non-main: it needs an explicit task branch/PR.
-        branch = branch or BRANCH
-    if not branch:
-        raise PushPolicyError("task target branch is empty")
-    if is_protected_main_branch(branch) and number >= 100:
-        raise PushPolicyError(
-            f"non-P0 priority {priority} may not push directly to main; "
-            "route the task to a separate non-main task branch/PR "
-            f"(P2xx+ defaults to the testing branch '{TESTING_BRANCH}')"
+        branch = branch or TESTING_BRANCH
+    return priority, validate_branch_for_priority(number, priority, branch)
+
+
+def task_metadata(task: dict) -> dict:
+    """Return sanitized optional cross-band metadata; task/acceptance text is never included."""
+    out: dict = {}
+    for key in ("requester", "origin", "linked_issue", "promoted_from"):
+        value = task.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = sanitize_event_value(value.strip())
+    targets: list[str] = []
+    for key in ("notify", "notify_targets"):
+        raw = task.get(key)
+        if isinstance(raw, str):
+            raw = [raw]
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, str) and item.strip():
+                    cleaned = sanitize_event_value(item.strip(), 120)
+                    if cleaned and cleaned not in targets:
+                        targets.append(cleaned)
+    if targets:
+        out["notify_targets"] = targets
+    return out
+
+
+def task_revision(task: dict) -> str:
+    encoded = json.dumps(task, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+
+
+def record_seen_task(task: dict, state: dict) -> None:
+    """Remember safe task metadata (never task/acceptance text) for cross-band lookups."""
+    try:
+        priority, _ = parse_task_priority(task)
+    except PushPolicyError:
+        return
+    task_id = str(task.get("id") or "")
+    if not task_id:
+        return
+    entry = {
+        "id": task_id,
+        "repo": str(task.get("repo") or ""),
+        "priority": priority,
+    }
+    entry.update(task_metadata(task))
+    state.setdefault("seen_tasks", {})[task_id] = entry
+
+
+def event_log_file() -> Path:
+    return Path(os.environ.get("AGENT_QUEUE_EVENT_LOG", str(STATE_DIR / "band-events.jsonl")))
+
+
+def notify_command() -> str:
+    return os.environ.get("AGENT_QUEUE_NOTIFY_CMD", "secret-alert-mail")
+
+
+def append_event_record(record: dict) -> bool:
+    try:
+        path = event_log_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+        return True
+    except OSError as exc:
+        print(
+            f"[{now()}] band event audit write failed: {sanitize_reason(exc)}",
+            file=sys.stderr,
+            flush=True,
         )
-    return priority, branch
+        return False
+
+
+def find_related_p1(task: dict, state: dict) -> dict | None:
+    ref = task.get("linked_issue") or task.get("promoted_from")
+    if not isinstance(ref, str) or not ref.strip():
+        return None
+    ref = ref.strip()
+    for tid, entry in state.get("tasks", {}).items():
+        if not isinstance(entry, dict):
+            continue
+        if tid == ref or entry.get("linked_issue") == ref:
+            candidate = {"id": tid, "repo": entry.get("repo", task.get("repo"))}
+            if entry.get("priority"):
+                candidate["priority"] = entry["priority"]
+            else:
+                candidate["priority"] = "P100"
+            for key in ("requester", "origin", "linked_issue", "promoted_from", "notify", "notify_targets"):
+                if key in entry:
+                    candidate[key] = entry[key]
+            return candidate
+    return None
+
+
+def emit_band_event(
+    event: str,
+    task: dict,
+    state: dict,
+    *,
+    related_task: dict | None = None,
+    requester: str | None = None,
+    dedup_suffix: str = "",
+) -> dict | None:
+    """Append one deduplicated cross-band event outside the agent context; never raises."""
+    try:
+        priority, number = parse_task_priority(task)
+        task_id = str(task.get("id") or "")
+        if not task_id:
+            return None
+        dedup_key = f"{event}:{task_id}" + (f":{dedup_suffix}" if dedup_suffix else "")
+        notifications = state.setdefault("notifications", {})
+        if dedup_key in notifications:
+            return None
+        meta = task_metadata(task)
+        payload: dict = {
+            "timestamp": now(),
+            "event": event,
+            "dedup_key": dedup_key,
+            "task_id": task_id,
+            "priority": priority,
+            "band": priority_band(number),
+            "repo": sanitize_event_value(task.get("repo", ""), 100),
+        }
+        if related_task:
+            payload["related_task_id"] = sanitize_event_value(related_task.get("id", ""), 120)
+            try:
+                related_priority, related_number = parse_task_priority(related_task)
+                payload["related_priority"] = related_priority
+                payload["related_band"] = priority_band(related_number)
+            except PushPolicyError:
+                pass
+            for key, value in task_metadata(related_task).items():
+                if key not in payload:
+                    payload[key] = value
+        for key, value in meta.items():
+            if key not in payload:
+                payload[key] = value
+        if requester is not None and str(requester).strip():
+            payload["requester"] = sanitize_event_value(requester)
+        subject = f"[s-agents][{event}] {priority} task {task_id}"
+        body_lines = [
+            "Cross-band agent-queue notification.",
+            f"event: {event}",
+            f"task: {task_id}",
+            f"priority: {priority} ({payload['band']})",
+            f"repo: {payload.get('repo', '')}",
+        ]
+        for key in ("related_task_id", "related_priority", "requester", "origin", "linked_issue", "promoted_from"):
+            if payload.get(key):
+                body_lines.append(f"{key}: {payload[key]}")
+        if payload.get("notify_targets"):
+            body_lines.append("notify_targets: " + ", ".join(payload["notify_targets"]))
+        body_lines.append("No secrets, addresses or private URLs are included in this event.")
+        delivery = {"status": "failed", "detail": "notify command unavailable"}
+        try:
+            command = shlex.split(notify_command()) + [
+                "--kind", event,
+                "--tool", "agent-queue",
+                "--target", task_id,
+                "--reason", event,
+                "--task-id", task_id,
+                "--priority", priority,
+                "--repo", str(payload.get("repo", "")),
+                "--subject", subject,
+                "--body", "\n".join(body_lines),
+            ]
+            proc = subprocess.run(command, capture_output=True, text=True, timeout=15)
+            if proc.returncode == 0:
+                delivery = {"status": "sent", "detail": None}
+            else:
+                delivery = {"status": "failed", "detail": f"notify command exited {proc.returncode}"}
+        except Exception as exc:
+            delivery = {"status": "failed", "detail": f"notify command failed ({exc.__class__.__name__})"}
+        payload["delivery"] = delivery
+        append_event_record(payload)
+        notifications[dedup_key] = {
+            "event": event,
+            "task_id": task_id,
+            "at": payload["timestamp"],
+            "delivery": delivery["status"],
+        }
+        return payload
+    except Exception as exc:
+        print(
+            f"[{now()}] band event emission failed: {sanitize_event_value(exc)}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return None
+
+
+def notify_task_band_event(task: dict, state: dict) -> None:
+    """P100-P199 creation notifies P000-P099/operator; P200-P999 creation/update notifies P100-P199."""
+    try:
+        _, number = parse_task_priority(task)
+    except PushPolicyError:
+        return
+    record_seen_task(task, state)
+    if 100 <= number < 200:
+        emit_band_event("p1_created_notify_p0", task, state)
+    elif number >= 200:
+        related = find_related_p1(task, state)
+        emit_band_event(
+            "p2_feature_request_notify_p1",
+            task,
+            state,
+            related_task=related,
+            dedup_suffix=task_revision(task),
+        )
+
+
+def maybe_notify_p1_in_p0_merge(
+    task: dict,
+    state: dict,
+    solution: str,
+    branch: str,
+    repo_dir: Path,
+    cfg: GitConfig,
+    askpass: Path,
+) -> None:
+    """When a P000-P099 main push includes a P100-P199 request, notify its requester; never raises."""
+    try:
+        _, number = parse_task_priority(task)
+        if number >= 100 or not is_protected_main_branch(branch):
+            return
+        refs: set[str] = set()
+        for key in ("promoted_from", "linked_issue"):
+            value = task.get(key)
+            if isinstance(value, str) and value.strip():
+                refs.add(value.strip())
+        candidates: dict[str, dict] = {}
+        for tid, entry in state.get("tasks", {}).items():
+            if tid == task.get("id") or not isinstance(entry, dict):
+                continue
+            entry_priority = entry.get("priority")
+            if not isinstance(entry_priority, str):
+                continue
+            try:
+                _, entry_number = parse_task_priority({"priority": entry_priority})
+            except PushPolicyError:
+                continue
+            if 100 <= entry_number < 200:
+                candidate = {"id": tid, "repo": entry.get("repo", task.get("repo")), "priority": entry_priority}
+                for key in ("requester", "origin", "linked_issue", "promoted_from", "notify", "notify_targets"):
+                    if key in entry:
+                        candidate[key] = entry[key]
+                candidates[tid] = candidate
+        for tid, entry in state.get("seen_tasks", {}).items():
+            if not isinstance(entry, dict):
+                continue
+            entry_priority = entry.get("priority")
+            if not isinstance(entry_priority, str):
+                continue
+            try:
+                _, entry_number = parse_task_priority({"priority": entry_priority})
+            except PushPolicyError:
+                continue
+            if 100 <= entry_number < 200:
+                candidates.setdefault(tid, dict(entry))
+        for ref in refs:
+            if ref not in candidates:
+                candidates[ref] = {
+                    "id": ref,
+                    "repo": task.get("repo"),
+                    "priority": "P100",
+                    "requester": task.get("requester"),
+                    "notify": task.get("notify"),
+                    "notify_targets": task.get("notify_targets"),
+                }
+        p0_linked = task.get("linked_issue")
+        for tid, candidate in candidates.items():
+            matched = tid in refs
+            if isinstance(p0_linked, str) and p0_linked and candidate.get("linked_issue") == p0_linked:
+                matched = True
+            if isinstance(candidate.get("linked_issue"), str) and candidate.get("linked_issue") == task.get("id"):
+                matched = True
+            if isinstance(candidate.get("promoted_from"), str) and candidate.get("promoted_from") == task.get("id"):
+                matched = True
+            if not matched:
+                entry = state.get("tasks", {}).get(tid)
+                commit = entry.get("commit") if isinstance(entry, dict) else None
+                if isinstance(commit, str) and commit:
+                    try:
+                        proc = run_git(
+                            ["merge-base", "--is-ancestor", commit, solution],
+                            cwd=repo_dir,
+                            cfg=cfg,
+                            askpass=askpass,
+                            psk_file=cfg.psk_file,
+                        )
+                        matched = proc.returncode == 0
+                    except Exception:
+                        pass
+            if not matched:
+                continue
+            requester = candidate.get("requester")
+            if not isinstance(requester, str) or not requester.strip():
+                requester = task.get("requester")
+            emit_band_event(
+                "p1_included_in_p0_merge_notify_requester",
+                task,
+                state,
+                related_task=candidate,
+                requester=requester if isinstance(requester, str) else None,
+                dedup_suffix=tid,
+            )
+    except Exception as exc:
+        print(
+            f"[{now()}] P100-P199 merge notification failed: {sanitize_event_value(exc)}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def validate_goal_task(task: dict) -> tuple[str, str]:
@@ -513,21 +889,21 @@ def build_goal_document(task: dict) -> str:
     priority, branch = validate_task_push_policy(task)
     if is_protected_main_branch(branch):
         push_rule = (
-            "- P0 issues and fixes must be pushed directly to `main`: commit and push every "
-            "coherent change to main immediately (push-first), never leave work local or on a "
-            "side branch, and validate/fix forward after pushing.\n"
+            "- Priority P000-P099 (prod/urgent/direct fix) must be pushed directly to `main`: "
+            "commit and push every coherent change to main immediately (push-first), never "
+            "leave work local or on a side branch, and validate/fix forward after pushing.\n"
         )
     else:
         push_rule = (
-            f"- Non-P0 priority {priority} (or an explicitly branched task) must not push "
-            f"directly to `main`: commit and push only to the task branch `{branch}`, then "
-            "route it through a pull request/review before any merge to `main`.\n"
+            f"- Priority {priority} must not push directly to `main`: commit and push only to "
+            f"the task branch `{branch}`, then route it through a pull request/review before any "
+            "merge to `main`. P100-P199 is preprod urgent; P200-P999 is testing/wishlist.\n"
         )
     check_rule = (
         f"- Before starting duplicate work, check the testing push street `{TESTING_BRANCH}` "
         f"(including `{TESTING_QUEUE_PATH}`) and the dedicated low-priority testing VM "
         f"`{TESTING_VM_NAME}` for an existing fix or in-progress change; reuse or continue it "
-        "instead of reimplementing. P0/P1 prod-critical fixes still push directly to `main` "
+        "instead of reimplementing. P000-P099 prod-critical fixes still push directly to `main` "
         "when no existing fix covers them.\n"
     )
     return (
@@ -994,11 +1370,7 @@ def push_branch(
     priority: str,
 ) -> None:
     normalized_priority, number = parse_task_priority({"priority": priority})
-    if is_protected_main_branch(branch) and number >= 100:
-        raise PushPolicyError(
-            f"non-P0 priority {normalized_priority} may not push directly to main; "
-            "route the task to a separate non-main task branch/PR"
-        )
+    branch = validate_branch_for_priority(number, normalized_priority, branch)
     last: subprocess.CompletedProcess | None = None
     for psk_file in psk_attempts(cfg):
         p = run_git(
@@ -1318,9 +1690,9 @@ def ensure_clean_repo(
         last = p
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
-    # The testing push street may not exist yet.  Create it from the main
-    # branch locally so the first P2+ task can land there and never on main.
-    if branch == TESTING_BRANCH:
+    # Task branches (preprod/task branch for P100-P199, testing for
+    # P200-P999) may not exist yet: create them locally from main.
+    if branch != BRANCH:
         for psk_file in psk_attempts(cfg):
             p = run_git(
                 ["clone", "--depth", "1", "--branch", BRANCH, placeholder, str(dest)],
@@ -1335,7 +1707,7 @@ def ensure_clean_repo(
                     shutil.rmtree(dest, ignore_errors=True)
                 continue
             p = run_git(
-                ["checkout", "-b", TESTING_BRANCH],
+                ["checkout", "-b", branch],
                 cwd=dest,
                 cfg=cfg,
                 askpass=askpass,
@@ -1355,10 +1727,12 @@ def load_state() -> dict:
             data = json.loads(STATE_FILE.read_text())
             if isinstance(data, dict):
                 data.setdefault("tasks", {})
+                data.setdefault("notifications", {})
+                data.setdefault("seen_tasks", {})
                 return data
         except json.JSONDecodeError:
             pass
-    return {"tasks": {}}
+    return {"tasks": {}, "notifications": {}, "seen_tasks": {}}
 
 
 def save_state(state: dict) -> None:
@@ -1396,6 +1770,8 @@ def poll_queue(state: dict) -> list[dict] | None:
                 continue
             seen.add(key)
             combined.append(task)
+        for task in combined:
+            notify_task_band_event(task, state)
         state["endpoint"] = {"status": "ok", "at": now()}
         save_state(state)
         return combined
@@ -1445,6 +1821,9 @@ def run_task(
         try:
             priority, branch = validate_task_push_policy(task)
             priority_number = int(priority[1:])
+            metadata = task_metadata(task)
+            state["tasks"][task_id].update({"priority": priority, "branch": branch, **metadata})
+            notify_task_band_event(task, state)
             queue_path = (
                 TESTING_QUEUE_PATH if priority_number >= 200 else QUEUE_PATH
             )
@@ -1557,6 +1936,9 @@ def run_task(
                         "rpc_verified": True,
                     }
                 )
+                maybe_notify_p1_in_p0_merge(
+                    task, state, solution, branch, repo_dir, cfg, askpass
+                )
                 log.write(
                     f"[{now()}] task done commit={solution} spec={result.spec_hash}\n"
                 )
@@ -1647,6 +2029,10 @@ def selftest() -> int:
         "GIT_COMMITTER_EMAIL",
         "FAKE_PI_MODE",
         "FAKE_PI_RECORD",
+        "FAKE_NOTIFY_RECORD",
+        "FAKE_NOTIFY_EXIT",
+        "AGENT_QUEUE_NOTIFY_CMD",
+        "AGENT_QUEUE_EVENT_LOG",
     ]
     saved_git_env = {key: os.environ.get(key) for key in git_env_keys}
     work = Path(tempfile.mkdtemp(prefix="agent-queue-selftest-"))
@@ -1931,6 +2317,28 @@ if mode in ("success", "blocked"):
         )
         fake_pi.chmod(0o755)
         PI = str(fake_pi)
+        fake_notify = work / "fake-notify.py"
+        fake_notify.write_text(
+            """#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+record = os.environ.get("FAKE_NOTIFY_RECORD")
+if record:
+    with open(record, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"argv": sys.argv[1:]}) + "\\n")
+sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
+""",
+            encoding="utf-8",
+        )
+        fake_notify.chmod(0o755)
+        notify_record = work / "notify.jsonl"
+        os.environ["FAKE_NOTIFY_RECORD"] = str(notify_record)
+        os.environ["FAKE_NOTIFY_EXIT"] = "0"
+        os.environ["AGENT_QUEUE_NOTIFY_CMD"] = f"{sys.executable} {fake_notify}"
+        os.environ["AGENT_QUEUE_EVENT_LOG"] = str(work / "band-events.jsonl")
         GOALS_DIR = work / "goals"
         GOALS_DIR.mkdir(parents=True, exist_ok=True)
         selftest_docs = {
@@ -2095,12 +2503,22 @@ if mode in ("success", "blocked"):
             )
             return bare_path, task, state, record, job_dir
 
-        # Priority parsing and main-branch push-policy validation (fail-closed).
+        # Priority parsing, canonical band classification and push-policy boundaries.
         assert parse_task_priority({"priority": "P000"}) == ("P000", 0)
         assert parse_task_priority({"priority": "P001"}) == ("P001", 1)
         assert parse_task_priority({"priority": "P099"}) == ("P099", 99)
         assert parse_task_priority({"priority": "p099"}) == ("P099", 99)
         assert parse_task_priority({"priority": "P100"}) == ("P100", 100)
+        assert parse_task_priority({"priority": "P199"}) == ("P199", 199)
+        assert parse_task_priority({"priority": "P200"}) == ("P200", 200)
+        assert parse_task_priority({"priority": "P299"}) == ("P299", 299)
+        assert parse_task_priority({"priority": "P999"}) == ("P999", 999)
+        assert priority_band(0) == "P000-P099"
+        assert priority_band(99) == "P000-P099"
+        assert priority_band(100) == "P100-P199"
+        assert priority_band(199) == "P100-P199"
+        assert priority_band(200) == "P200-P999"
+        assert priority_band(999) == "P200-P999"
         assert validate_task_push_policy(
             {"priority": "P000", "branch": "main"}
         ) == ("P000", "main")
@@ -2108,19 +2526,35 @@ if mode in ("success", "blocked"):
             {"priority": "P099", "branch": "main"}
         ) == ("P099", "main")
         assert validate_task_push_policy(
+            {"priority": "P100", "id": "p1-task"}
+        ) == ("P100", "preprod/p1-task")
+        assert validate_task_push_policy(
+            {"priority": "P199", "id": "p199-task"}
+        ) == ("P199", "preprod/p199-task")
+        assert validate_task_push_policy(
             {"priority": "P100", "branch": "agent/p1-task"}
         ) == ("P100", "agent/p1-task")
         assert validate_task_push_policy({"priority": "P200"}) == ("P200", "testing")
         assert validate_task_push_policy(
             {"priority": "P200", "branch": "testing"}
         ) == ("P200", "testing")
-        assert validate_task_push_policy(
-            {"priority": "P299", "branch": "agent/p2-task"}
-        ) == ("P299", "agent/p2-task")
-        for priority in ("P100", "P199", "P200", "P299"):
+        assert validate_task_push_policy({"priority": "P999"}) == ("P999", "testing")
+        # P200-P999 never routes to an arbitrary branch.
+        try:
+            validate_task_push_policy({"priority": "P299", "branch": "agent/p2-task"})
+            raise AssertionError("P200-P999 arbitrary branch allowed")
+        except PushPolicyError:
+            pass
+        # P100-P199 never routes to testing or main.
+        try:
+            validate_task_push_policy({"priority": "P100", "branch": "testing"})
+            raise AssertionError("P100-P199 testing branch allowed")
+        except PushPolicyError:
+            pass
+        for priority in ("P100", "P199", "P200", "P299", "P999"):
             try:
                 validate_task_push_policy({"priority": priority, "branch": "main"})
-                raise AssertionError(f"non-P0 priority {priority} direct main allowed")
+                raise AssertionError(f"non-P000-P099 priority {priority} direct main allowed")
             except PushPolicyError:
                 pass
         for bad_task in (
@@ -2129,9 +2563,9 @@ if mode in ("success", "blocked"):
             {"priority": "high"},
             {"priority": "P0"},
             {"priority": "P1"},
+            {"priority": "P2"},
+            {"priority": "P3"},
             {"priority": "P99"},
-            {"priority": "P300"},
-            {"priority": "P999"},
             {"priority": "P1000"},
         ):
             try:
@@ -2139,6 +2573,19 @@ if mode in ("success", "blocked"):
                 raise AssertionError(f"malformed priority allowed: {bad_task}")
             except PushPolicyError:
                 pass
+        ordered = order_queue_tasks(
+            [
+                {"id": "p1-a", "priority": "P100"},
+                {"id": "p0-b", "priority": "P000"},
+                {"id": "p2-c", "priority": "P200"},
+                {"id": "p0-d", "priority": "P000"},
+                {"id": "p1-e", "priority": "P199"},
+                {"id": "p2-f", "priority": "P999"},
+            ]
+        )
+        assert [t["id"] for t in ordered] == [
+            "p0-b", "p0-d", "p1-a", "p1-e", "p2-c", "p2-f"
+        ], f"band ordering/FIFO wrong: {ordered}"
 
         # Success: goal file, RPC dispatch, verified proof, push, queue removal,
         # and at-most-once second invocation. P0 direct-main is the exception.
@@ -2188,8 +2635,8 @@ if mode in ("success", "blocked"):
         )
         assert [t["id"] for t in remote_queue_ok["tasks"]] == [keep_task["id"]]
         assert remote_queue_ok["tasks"][0] == keep_task
-        assert "testing push street" in goal_text_ok, "P0/P1 goal missing testing-branch precheck"
-        assert TESTING_VM_NAME in goal_text_ok, "P0/P1 goal missing testing VM precheck"
+        assert "testing push street" in goal_text_ok, "P000-P199 goal missing testing-branch precheck"
+        assert TESTING_VM_NAME in goal_text_ok, "P000-P199 goal missing testing VM precheck"
         assert "endpoint" not in goal_text_ok and "psk" not in goal_text_ok
         assert "endpoint" not in context_text_ok and "psk" not in context_text_ok
         status_ok_local = subprocess.run(
@@ -2212,7 +2659,7 @@ if mode in ("success", "blocked"):
         assert record_count(record_ok) == 1, "consumed queue task relaunched pi"
         assert state_again["tasks"][task_ok["id"]]["status"] == "failed"
 
-        # Zero-padded P000 is normalized to P0 and may still push directly to main.
+        # P000-P099 may push directly to main (P099 boundary included).
         bare_p000, task_p000, state_p000, record_p000, _job_p000 = run_case(
             "p000-direct-main", "success", task_patch={"priority": "P000"}
         )
@@ -2221,21 +2668,31 @@ if mode in ("success", "blocked"):
         assert bare_head(bare_p000) == entry_p000["commit"]
         assert record_count(record_p000) == 1
 
-        # Non-P0 direct-main is rejected fail-closed before pi launch or any push.
+        bare_p099, task_p099, state_p099, record_p099, _job_p099 = run_case(
+            "p099-direct-main", "success", task_patch={"priority": "P099"}
+        )
+        entry_p099 = state_p099["tasks"][task_p099["id"]]
+        assert entry_p099["status"] == "done", f"P099 direct main failed: {entry_p099}"
+        assert bare_head(bare_p099) == entry_p099["commit"]
+        assert record_count(record_p099) == 1
+
+        # P100-P199 defaults to a preprod/task branch, never main.
         bare_p1, task_p1, state_p1, record_p1, job_p1 = run_case(
-            "nonp0-direct-main", "success", task_patch={"priority": "P100"}
+            "p100-preprod-default", "success", task_patch={"priority": "P100"}
         )
         entry_p1 = state_p1["tasks"][task_p1["id"]]
-        assert entry_p1["status"] == "failed", f"P1 direct main was not rejected: {entry_p1}"
-        assert "push policy rejected" in entry_p1.get("error", "")
-        assert "non-P0 priority P100 may not push directly to main" in entry_p1.get("error", "")
-        assert record_count(record_p1) == 0, "non-P0 direct-main launched pi"
-        assert not (job_p1 / "goal.md").exists()
-        remote_queue_p1 = json.loads(read_bare_text(bare_p1, "agent-queue/queue.json"))
-        assert [t["id"] for t in remote_queue_p1["tasks"]] == [
-            task_p1["id"],
-            keep_task["id"],
-        ], "non-P0 direct-main modified main queue"
+        assert entry_p1["status"] == "done", f"P100 preprod route failed: {entry_p1}"
+        default_p1_branch = f"preprod/{task_p1['id']}"
+        assert entry_p1["branch"] == default_p1_branch
+        assert record_count(record_p1) == 1
+        branch_head_p1 = subprocess.run(
+            ["git", "--git-dir", str(bare_p1), "rev-parse", default_p1_branch],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert branch_head_p1 == entry_p1["commit"]
         main_subjects_p1 = subprocess.run(
             ["git", "--git-dir", str(bare_p1), "log", "--format=%s", "main"],
             env=bare_env,
@@ -2243,9 +2700,59 @@ if mode in ("success", "blocked"):
             capture_output=True,
             check=True,
         ).stdout.splitlines()
-        assert main_subjects_p1 == ["seed"], "non-P0 direct-main pushed to main"
+        assert main_subjects_p1 == ["seed"], "P100 default route pushed to main"
+        assert [t["id"] for t in json.loads(read_bare_text(bare_p1, "agent-queue/queue.json"))["tasks"]] == [
+            task_p1["id"], keep_task["id"]
+        ], "P100 default route modified main queue"
+        assert [t["id"] for t in json.loads(read_bare_ref_text(bare_p1, default_p1_branch, "agent-queue/queue.json"))["tasks"]] == [
+            keep_task["id"]
+        ]
 
-        # P2+ direct-main is also rejected fail-closed before pi launch/push.
+        # P100-P199 explicit main target is rejected fail-closed before pi/push.
+        bare_p1m, task_p1m, state_p1m, record_p1m, job_p1m = run_case(
+            "p1-direct-main",
+            "success",
+            task_patch={"priority": "P100", "branch": "main"},
+        )
+        entry_p1m = state_p1m["tasks"][task_p1m["id"]]
+        assert entry_p1m["status"] == "failed", f"P100 direct main was not rejected: {entry_p1m}"
+        assert "push policy rejected" in entry_p1m.get("error", "")
+        assert "non-P000-P099 priority P100 may not push directly to main" in entry_p1m.get("error", "")
+        assert record_count(record_p1m) == 0, "P100 direct-main launched pi"
+        assert not (job_p1m / "goal.md").exists()
+        remote_queue_p1m = json.loads(read_bare_text(bare_p1m, "agent-queue/queue.json"))
+        assert [t["id"] for t in remote_queue_p1m["tasks"]] == [
+            task_p1m["id"],
+            keep_task["id"],
+        ], "P100 direct-main modified main queue"
+        main_subjects_p1m = subprocess.run(
+            ["git", "--git-dir", str(bare_p1m), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert main_subjects_p1m == ["seed"], "P100 direct-main pushed to main"
+
+        # P199 (upper P100-P199 boundary) also defaults to preprod/task branch.
+        bare_p199, task_p199, state_p199, record_p199, _job_p199 = run_case(
+            "p199-preprod-default", "success", task_patch={"priority": "P199"}
+        )
+        entry_p199 = state_p199["tasks"][task_p199["id"]]
+        assert entry_p199["status"] == "done", f"P199 preprod route failed: {entry_p199}"
+        assert entry_p199["branch"] == f"preprod/{task_p199['id']}"
+        assert record_count(record_p199) == 1
+        p1_route_events = [
+            r for r in (
+                [json.loads(line) for line in Path(os.environ["AGENT_QUEUE_EVENT_LOG"]).read_text(encoding="utf-8").splitlines() if line.strip()]
+                if Path(os.environ["AGENT_QUEUE_EVENT_LOG"]).is_file()
+                else []
+            )
+            if r.get("event") == "p1_created_notify_p0" and r.get("task_id") == task_p1["id"]
+        ]
+        assert len(p1_route_events) == 1, f"P100 route did not emit creation event: {p1_route_events}"
+
+        # P200-P999 direct-main is also rejected fail-closed before pi launch/push.
         bare_p2m, task_p2m, state_p2m, record_p2m, job_p2m = run_case(
             "p2-direct-main",
             "success",
@@ -2283,7 +2790,7 @@ if mode in ("success", "blocked"):
             setup=add_task_branch(routed_branch),
         )
         entry_p1r = state_p1r["tasks"][task_p1r["id"]]
-        assert entry_p1r["status"] == "done", f"non-P0 task branch failed: {entry_p1r}"
+        assert entry_p1r["status"] == "done", f"non-P000-P099 task branch failed: {entry_p1r}"
         assert record_count(record_p1r) == 1
         branch_head_p1r = subprocess.run(
             ["git", "--git-dir", str(bare_p1r), "rev-parse", routed_branch],
@@ -2300,7 +2807,7 @@ if mode in ("success", "blocked"):
             capture_output=True,
             check=True,
         ).stdout.splitlines()
-        assert main_subjects_p1r == ["seed"], "routed non-P0 task pushed to main"
+        assert main_subjects_p1r == ["seed"], "routed non-P000-P099 task pushed to main"
         remote_main_queue_p1r = json.loads(
             read_bare_text(bare_p1r, "agent-queue/queue.json")
         )
@@ -2318,7 +2825,7 @@ if mode in ("success", "blocked"):
         assert "must not push directly to `main`" in goal_text_p1r
         assert routed_branch in goal_text_p1r
 
-        # P2+ with no branch routes to the testing branch's testing queue;
+        # P200-P999 with no branch routes to the testing branch's testing queue;
         # main is untouched and the queue entry is consumed on testing.
         def add_testing_queue_branch(task_id: str, task_patch: dict):
             def setup_testing(bare_path: Path) -> None:
@@ -2404,6 +2911,194 @@ if mode in ("success", "blocked"):
         assert TESTING_BRANCH in goal_text_p2r
         assert TESTING_VM_NAME in goal_text_p2r
         assert "must not push directly to `main`" in goal_text_p2r
+        p2_route_events = [
+            r for r in (
+                [json.loads(line) for line in Path(os.environ["AGENT_QUEUE_EVENT_LOG"]).read_text(encoding="utf-8").splitlines() if line.strip()]
+                if Path(os.environ["AGENT_QUEUE_EVENT_LOG"]).is_file()
+                else []
+            )
+            if r.get("event") == "p2_feature_request_notify_p1" and r.get("task_id") == task_p2r["id"]
+        ]
+        assert len(p2_route_events) == 1, f"P200 route did not emit testing-request event: {p2_route_events}"
+
+        # Cross-band metadata notifications: dedup, updates, sanitization and
+        # failure isolation through the external event log/mail foundation.
+        event_log = Path(os.environ["AGENT_QUEUE_EVENT_LOG"])
+
+        def event_records() -> list[dict]:
+            if not event_log.is_file():
+                return []
+            return [
+                json.loads(line)
+                for line in event_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+
+        state_ev = {"tasks": {}, "notifications": {}, "seen_tasks": {}}
+        task_p1_ev = {
+            "id": "ev-p1-notify",
+            "repo": "nixos",
+            "priority": "P100",
+            "requester": "operator-role",
+            "origin": "mail",
+            "linked_issue": "ISSUE-1",
+            "notify": ["operator-role", "p000-queue"],
+        }
+        notify_task_band_event(task_p1_ev, state_ev)
+        notify_task_band_event(task_p1_ev, state_ev)
+        p1_events = [
+            r for r in event_records()
+            if r.get("event") == "p1_created_notify_p0" and r.get("task_id") == "ev-p1-notify"
+        ]
+        assert len(p1_events) == 1, f"P100 creation event not deduplicated: {p1_events}"
+        assert p1_events[0]["band"] == "P100-P199"
+        assert p1_events[0]["requester"] == "operator-role"
+        assert p1_events[0]["notify_targets"] == ["operator-role", "p000-queue"]
+        assert p1_events[0]["delivery"]["status"] == "sent"
+        assert "p1_created_notify_p0:ev-p1-notify" in state_ev["notifications"]
+
+        state_ev2 = {
+            "tasks": {
+                "ev-p1-related": {
+                    "priority": "P100",
+                    "linked_issue": "ISSUE-2",
+                    "requester": "future-requester",
+                    "repo": "nixos",
+                }
+            },
+            "notifications": {},
+            "seen_tasks": {},
+        }
+        task_p2_ev = {
+            "id": "ev-p2-notify",
+            "repo": "nixos",
+            "priority": "P200",
+            "linked_issue": "ISSUE-2",
+            "requester": "wish-requester",
+            "notify": "future-requester",
+            "task": "testing feature request",
+        }
+        notify_task_band_event(task_p2_ev, state_ev2)
+        notify_task_band_event(task_p2_ev, state_ev2)
+        p2_events = [
+            r for r in event_records()
+            if r.get("event") == "p2_feature_request_notify_p1" and r.get("task_id") == "ev-p2-notify"
+        ]
+        assert len(p2_events) == 1, f"P200 creation event not deduplicated: {p2_events}"
+        assert p2_events[0]["band"] == "P200-P999"
+        assert p2_events[0]["related_task_id"] == "ev-p1-related"
+        assert p2_events[0]["related_priority"] == "P100"
+        assert p2_events[0]["requester"] == "future-requester"
+        task_p2_ev["task"] = "testing feature request updated"
+        notify_task_band_event(task_p2_ev, state_ev2)
+        p2_events = [
+            r for r in event_records()
+            if r.get("event") == "p2_feature_request_notify_p1" and r.get("task_id") == "ev-p2-notify"
+        ]
+        assert len(p2_events) == 2, f"P200 update did not emit a new event: {p2_events}"
+
+        state_ev3 = {"tasks": {}, "notifications": {}, "seen_tasks": {}}
+        private_token = "tok_" + "a" * 40
+        task_sanitize = {
+            "id": "ev-sanitize",
+            "repo": "nixos",
+            "priority": "P100",
+            "requester": "person@private.example",
+            "origin": "https://private.example/path?token=abc",
+            "linked_issue": private_token,
+            "notify": ["https://private.example/cb?x=1", "person@private.example", "operator-role"],
+        }
+        notify_task_band_event(task_sanitize, state_ev3)
+        sanitize_records = [r for r in event_records() if r.get("task_id") == "ev-sanitize"]
+        assert len(sanitize_records) == 1
+        sanitize_text = json.dumps(sanitize_records[0])
+        assert "private.example" not in sanitize_text, "private URL/email leaked into event"
+        assert private_token not in sanitize_text, "secret-like metadata leaked into event"
+        assert "<redacted>" in sanitize_text and "operator-role" in sanitize_text
+
+        os.environ["FAKE_NOTIFY_EXIT"] = "1"
+        try:
+            bare_nf, task_nf, state_nf, record_nf, _job_nf = run_case(
+                "notify-failure-isolation",
+                "success",
+                task_patch={"priority": "P100", "requester": "operator-role"},
+            )
+        finally:
+            os.environ["FAKE_NOTIFY_EXIT"] = "0"
+        entry_nf = state_nf["tasks"][task_nf["id"]]
+        assert entry_nf["status"] == "done", f"notification failure rolled back task: {entry_nf}"
+        assert record_count(record_nf) == 1
+        nf_events = [
+            r for r in event_records()
+            if r.get("event") == "p1_created_notify_p0" and r.get("task_id") == task_nf["id"]
+        ]
+        assert len(nf_events) == 1
+        assert nf_events[0]["delivery"]["status"] == "failed"
+        nf_head = subprocess.run(
+            ["git", "--git-dir", str(bare_nf), "rev-parse", entry_nf["branch"]],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert nf_head == entry_nf["commit"]
+
+        state_ev4 = {
+            "tasks": {
+                "ev-p1-future": {
+                    "status": "done",
+                    "priority": "P100",
+                    "repo": "nixos",
+                    "requester": "future-requester",
+                    "linked_issue": "ISSUE-77",
+                }
+            },
+            "notifications": {},
+            "seen_tasks": {},
+        }
+        p0_merge_task = {
+            "id": "ev-p0-merge",
+            "repo": "nixos",
+            "priority": "P000",
+            "promoted_from": "ev-p1-future",
+            "requester": "operator-role",
+        }
+        cfg_dummy = GitConfig(
+            endpoint="",
+            psk="",
+            previous_psk="",
+            psk_file=work / "unused-psk",
+            previous_psk_file=None,
+            github=True,
+        )
+        maybe_notify_p1_in_p0_merge(
+            p0_merge_task,
+            state_ev4,
+            "deadbeef",
+            "main",
+            work,
+            cfg_dummy,
+            work / "unused-askpass",
+        )
+        maybe_notify_p1_in_p0_merge(
+            p0_merge_task,
+            state_ev4,
+            "deadbeef",
+            "main",
+            work,
+            cfg_dummy,
+            work / "unused-askpass",
+        )
+        merge_events = [
+            r for r in event_records()
+            if r.get("event") == "p1_included_in_p0_merge_notify_requester"
+            and r.get("task_id") == "ev-p0-merge"
+        ]
+        assert len(merge_events) == 1, f"P1-in-P0 merge event not deduplicated: {merge_events}"
+        assert merge_events[0]["band"] == "P000-P099"
+        assert merge_events[0]["related_task_id"] == "ev-p1-future"
+        assert merge_events[0]["related_priority"] == "P100"
+        assert merge_events[0]["requester"] == "future-requester"
 
         # Missing push: task disables push; commit exists locally but not remote.
         bare_mp, task_mp, state_mp, record_mp, job_mp = run_case(
@@ -2628,9 +3323,10 @@ if mode in ("success", "blocked"):
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
             "local bare git, unreachable retry/no-pause, GitHub fallback, mandatory P0 doc context "
-            "snapshot with missing-doc fail-closed, main/testing push policy "
-            "(P0xx direct-main allow, P1xx/P2xx direct-main reject, P1xx task-branch route, "
-            "P2xx testing-branch route, legacy P0/P1/P2/P3 rejected), "
+            "snapshot with missing-doc fail-closed, canonical P000-P999 band parsing/ordering, "
+            "main/preprod/testing push-policy boundaries (P099/P100/P199/P200), "
+            "P100-P199 preprod/task-branch route, P200-P999 testing-branch route, "
+            "short priority forms rejected, cross-band event metadata/dedup/failure isolation, "
             "testing-branch/VM precheck, goal RPC dispatch, "
             "verified push, missing-push, remote-mismatch, timeout, "
             "trivial-goal rejection, single-consumption and atomic cleanup"
@@ -2743,14 +3439,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             pending = None
 
-            def task_order(task: dict) -> tuple[int, int]:
-                try:
-                    _, number = parse_task_priority(task)
-                except PushPolicyError:
-                    return (1, 0)
-                return (0, number)
-
-            for task in sorted(tasks, key=task_order):
+            for task in order_queue_tasks(tasks):
                 if not task_is_valid(task):
                     continue
                 tid = task["id"]

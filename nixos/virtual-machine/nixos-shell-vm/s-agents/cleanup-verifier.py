@@ -462,14 +462,14 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
             keep_task = {
                 "id": "operator-keep-task",
                 "repo": "nixos",
-                "priority": "P0",
+                "priority": "P000",
                 "task": "Operator-owned task that must remain verbatim.",
                 "acceptance": "Do not rewrite this entry.",
             }
             base_task = {
                 "id": "probe-task",
                 "repo": "nixos",
-                "priority": "P0",
+                "priority": "P000",
                 "task": "Implement deterministic cleanup in the probe repository.",
                 "acceptance": "Run the probe checks and push to main.",
             }
@@ -740,13 +740,13 @@ def verify(
 
 def build_alert_body(result: dict, audit_file: Path) -> tuple[str, str]:
     findings = result.get("findings", [])
-    subject = f"[s-agents][P0 queue cleanup verifier failure] {FIX_TASK_ID}"
+    subject = f"[s-agents][P000 queue cleanup verifier failure] {FIX_TASK_ID}"
     lines = [
         "The P0 queue-cleanup verifier on s-agents detected a failure.",
         "",
         f"time: {now()}",
         f"task_id: {FIX_TASK_ID}",
-        "priority: P0",
+        "priority: P000",
         "repo: nixos",
         f"target_commit: {result.get('repo_head') or 'unknown'}",
         f"implementation_sha256: {result.get('source_sha256') or 'missing'}",
@@ -786,7 +786,7 @@ def send_failure_alert(
             "--task-id",
             FIX_TASK_ID,
             "--priority",
-            "P0",
+            "P000",
             "--repo",
             "nixos",
             "--cwd",
@@ -1025,7 +1025,7 @@ def selftest() -> int:
         active_task = {
             "id": "operator-active-task",
             "repo": "nixos",
-            "priority": "P0",
+            "priority": "P000",
             "task": "Operator task still pending.",
             "acceptance": "None yet.",
         }
@@ -1133,7 +1133,7 @@ def selftest() -> int:
         stale_task = {
             "id": "stale-done-task",
             "repo": "nixos",
-            "priority": "P0",
+            "priority": "P000",
             "task": "Already completed task left in queue.",
             "acceptance": "Should have been deleted when consumed.",
         }
@@ -1185,7 +1185,7 @@ def selftest() -> int:
                     "tasks": {
                         "policy-rejected-task": {
                             "status": "failed",
-                            "error": "push policy rejected: non-P0 priority P1 may not push directly to main",
+                            "error": "push policy rejected: non-P000-P099 priority P100 may not push directly to main",
                         },
                     }
                 }
@@ -1195,8 +1195,8 @@ def selftest() -> int:
         policy_task = {
             "id": "policy-rejected-task",
             "repo": "nixos",
-            "priority": "P1",
-            "task": "Non-P0 task awaiting routing to a task branch.",
+            "priority": "P100",
+            "task": "P100 task awaiting routing to a preprod/task branch.",
             "acceptance": "Route via branch/PR and re-queue.",
         }
         policy_repo = make_repo("policy-repo", good_source, [policy_task])

@@ -264,14 +264,14 @@ def build_message(
     if subject:
         msg["Subject"] = subject
     else:
-        msg["Subject"] = f"[s-agents][{priority or 'P0'} secret {kind}] {tool} read of secret material"
+        msg["Subject"] = f"[s-agents][{priority or 'P000'} secret {kind}] {tool} read of secret material"
     if body:
         msg.set_content(body)
     else:
         msg.set_content(
             "\n".join(
                 [
-                    "A P0 task on s-agents accessed secret material.",
+                    "A P000-P099 task on s-agents accessed secret material.",
                     "",
                     f"time: {now()}",
                     f"kind: {kind}",
@@ -488,14 +488,14 @@ def selftest() -> int:
             target="sops decrypt",
             reason="direct plaintext display",
             task_id="p0-selftest",
-            priority="P0",
+            priority="P000",
             repo="nixos",
             cwd="/tmp/repo",
         )
         send_message(cfg, msg, timeout=5)
         thread.join(timeout=5)
         assert received, "mock SMTP server received no message"
-        assert "Subject: [s-agents][P0 secret error]" in received[0]["data"], received[0]["data"]
+        assert "Subject: [s-agents][P000 secret error]" in received[0]["data"], received[0]["data"]
         assert "To: operator@selftest.localhost" in received[0]["data"]
         assert "p0-selftest" in received[0]["data"]
         stop.set()

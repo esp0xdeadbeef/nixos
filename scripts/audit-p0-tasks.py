@@ -274,7 +274,14 @@ def main(argv: list[str] | None = None) -> int:
     task_ids: list[str] = []
     for task in queue:
         tid = str(task.get("id") or "")
-        if tid and (task.get("priority") == "P0" or tid.startswith("p0-")):
+        priority = str(task.get("priority") or "")
+        in_p000_band = (
+            len(priority) == 4
+            and priority[0] in "Pp"
+            and priority[1:].isdigit()
+            and int(priority[1:]) < 100
+        )
+        if tid and (in_p000_band or tid.startswith("p0-")):
             if tid not in task_ids:
                 task_ids.append(tid)
     for tid in state:

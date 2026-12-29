@@ -113,7 +113,7 @@ message headers/body, and delivery.
 - Service/timers:
   - `mail-lane-issue-sync.service` + `.timer` (boot + every 5 min): reads the
     dedicated inbound issue mailbox over IMAP (`BODY.PEEK[]`), parses and
-    classifies messages into P0-P3, and records sanitized entries in
+    classifies messages into the canonical `P000`-`P999` bands (`P000`-`P099` prod/urgent, `P100`-`P199` preprod urgent, `P200`-`P999` testing/wishlist), and records sanitized entries in
     `/persist/agent-queue/p-issues.json`. Safe deduplication uses Message-ID /
     content hashes; automated replies are ignored; message bodies, sender
     addresses, credentials and private URLs are never stored or logged.

@@ -8,11 +8,19 @@ Required task schema:
   {
     "id": "unique-lowercase-id",
     "repo": "nixos",
-    "priority": "P000" | "P100" | "P200" (P000-P299),
+    "priority": "P000" | "P100" | "P200" (P000-P999),
     "task": "non-empty task description",
     "acceptance": "non-empty acceptance criteria",
-    "branch": "optional non-empty target branch"
+    "branch": "optional non-empty target branch",
+    "requester": "optional safe metadata",
+    "origin": "optional safe metadata",
+    "linked_issue": "optional safe metadata",
+    "promoted_from": "optional safe metadata",
+    "notify": "optional notify target string or list"
   }
+
+Priority bands: P000-P099 prod/urgent/direct-main; P100-P199 preprod urgent
+(preprod/task branch + PR); P200-P999 testing/wishlist (testing branch/queue).
 
 The acceptance field is mandatory: agent-queue.py rejects tasks without it.
 Run with --staged to validate staged queue files (used by pre-commit).
@@ -31,7 +39,7 @@ QUEUE_FILES = (
     "agent-queue/queue.json",
     "agent-queue/testing-queue.json",
 )
-PRIORITY_RE = re.compile(r"^[Pp][0-2][0-9]{2}$")
+PRIORITY_RE = re.compile(r"^[Pp]\d{3}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 MAX_RECOMMENDED_CHARS = 3000
@@ -43,8 +51,9 @@ def fail(path: str, errors: list[str]) -> int:
     for error in errors:
         print(f"  - {error}", file=sys.stderr)
     print(
-        "\nRequired schema for each task: id, repo, priority (P000-P299: P0xx prod, P1xx preprod, P2xx testing), "
-        "non-empty task, non-empty acceptance; optional non-empty branch. "
+        "\nRequired schema for each task: id, repo, priority (P000-P999: P000-P099 prod/direct-main, "
+        "P100-P199 preprod/task-branch, P200-P999 testing/wishlist), "
+        "non-empty task, non-empty acceptance; optional non-empty branch and safe metadata. "
         "Keep task/acceptance concise (acceptance is the testable contract).",
         file=sys.stderr,
     )
@@ -87,11 +96,43 @@ def validate(path: str, raw: str) -> int:
         if isinstance(priority, str) and not PRIORITY_RE.match(priority.strip()):
             errors.append(
                 f"{label}: priority {priority!r} must match {PRIORITY_RE.pattern} "
-                "(P000-P299: P0xx prod, P1xx preprod, P2xx testing)"
+                "(P000-P999: P000-P099 prod/direct-main, P100-P199 preprod/task-branch, "
+                "P200-P999 testing/wishlist)"
             )
         branch = task.get("branch")
         if branch is not None and (not isinstance(branch, str) or not branch.strip()):
             errors.append(f"{label}: optional branch must be a non-empty string")
+        if isinstance(priority, str) and PRIORITY_RE.match(priority.strip()):
+            number = int(priority.strip()[1:])
+            target = branch.strip() if isinstance(branch, str) else ""
+            if target:
+                if 100 <= number < 200 and target in ("main", "refs/heads/main", "testing", "refs/heads/testing"):
+                    errors.append(
+                        f"{label}: P100-P199 must target a preprod/task branch, not {target!r}"
+                    )
+                if number >= 200 and target not in ("testing", "refs/heads/testing"):
+                    errors.append(
+                        f"{label}: P200-P999 may only target the testing branch, not {target!r}"
+                    )
+                if number < 100 and target in ("testing", "refs/heads/testing"):
+                    errors.append(
+                        f"{label}: P000-P099 may target main or a task branch, not testing"
+                    )
+        for field in ("requester", "origin", "linked_issue", "promoted_from"):
+            value = task.get(field)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                errors.append(f"{label}: optional metadata '{field}' must be a non-empty string")
+        for field in ("notify", "notify_targets"):
+            value = task.get(field)
+            if value is None:
+                continue
+            values = [value] if isinstance(value, str) else value
+            if not isinstance(values, list) or not all(
+                isinstance(item, str) and item.strip() for item in values
+            ):
+                errors.append(
+                    f"{label}: optional metadata '{field}' must be a non-empty string or list of strings"
+                )
         task_text = task.get("task")
         acceptance = task.get("acceptance")
         if isinstance(task_text, str) and len(task_text) > MAX_RECOMMENDED_CHARS:

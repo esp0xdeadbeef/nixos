@@ -1,7 +1,7 @@
 # Agent queue
 
-This worker runs on the P0/break-glass box; see `docs/p0xx-breakglass.md` for
-its declarative access, SOPS identity, recovery and naming.
+This worker runs on the P000-P099/break-glass box; see `docs/p0xx-breakglass.md`
+for its declarative access, SOPS identity, recovery and naming.
 
 The long-running `agent-queue` service on `s-agents` polls
 `agent-queue/queue.json` on `main` from the operator-owned internal Git service
@@ -9,7 +9,7 @@ and runs one task at a time with `pi --mode rpc --approve`.
 
 For each task the worker writes an immutable goal file under
 `/persist/agent-queue/jobs/<task>/goal.md` plus a fresh snapshot of the
-mandatory P0 operating docs at `/persist/agent-queue/jobs/<task>/p0-context.md`
+mandatory operating docs at `/persist/agent-queue/jobs/<task>/p0-context.md`
 (both outside the repo), sends `/goal @<goal-file> @<context-file>` as an RPC
 `prompt` message, and consumes RPC events until the goal extension verifies the
 spec hash plus a new solution commit and the run settles. The goal extension
@@ -21,9 +21,25 @@ the task `done`; otherwise it leaves the task failed with the job artifacts.
 The worker timeout aligns with the 24 h goal loop cap (default 25 h including
 grace) and can be overridden per task with `timeout_seconds`.
 
+## Priority bands (P000-P999)
+
+Priorities are exactly three-digit `PXXX` values in `P000`-`P999`. A task's band
+is the whole meaning; no separate short priority names exist.
+
+| Band | Meaning | Routing / push policy |
+| --- | --- | --- |
+| `P000`-`P099` | prod/urgent/direct fix; serial P000-P099 worker, push-first | May push directly to `main`; default branch `main`. |
+| `P100`-`P199` | pre-prod urgent but no fire | Preprod/task branch + PR only; default `preprod/<task-id>`; never `main` or `testing`. On creation/activation notify the P000-P099 queue/operator. |
+| `P200`-`P999` | testing/wishlist; must be implemented someday, nice-to-have | Testing branch `testing` and `agent-queue/testing-queue.json` only, plus low-priority VM `s-testing-lowprio`; never `main`. On creation/update notify the related P100-P199 task/operator. |
+
+Execution order is band order: `P000`-`P099` before `P100`-`P199` before
+`P200`-`P999`, FIFO within each band, subject to existing safety/locks.
+Missing, empty or malformed priorities (including non-padded short forms) are
+rejected fail-closed before `pi` launches.
+
 ## Mandatory P0 context
 
-Every P0 goal run snapshots these files from the fresh job checkout before
+Every goal run snapshots these files from the fresh job checkout before
 launching `pi`, and fails closed (no `pi` launch, clear task failure) if any of
 them is missing, unreadable or empty:
 
@@ -33,7 +49,7 @@ them is missing, unreadable or empty:
 
 Keep this list in sync with `P0_MANDATORY_DOCS` in
 `nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py` when a mandatory
-P0 operating doc is added. `AGENTS.md` is already loaded by pi itself as the
+operating doc is added. `AGENTS.md` is already loaded by pi itself as the
 `project_context` system-prompt section, so it is not duplicated in the
 snapshot. The snapshot is rebuilt per run from the new job checkout; it is not
 cached across tasks, and no private URLs or credentials may be placed in these
@@ -51,7 +67,7 @@ secret files materialized from SOPS (`secrets/agent-git.yaml` ->
 `/run/secrets/agent-git-previous-psk`). They are never hardcoded in source,
 docs, tests, git remotes, argv, logs, or audit records. While `endpoint` is
 unset or empty, the worker falls back to GitHub using `/run/secrets/gh-token`
-so pending P0 tasks are still picked up. Endpoint/network errors are logged,
+so pending tasks are still picked up. Endpoint/network errors are logged,
 recorded as a sanitized reason in `state.json`, and retried on the next poll;
 they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
 `agentctl pause` pauses the queue, and `agentctl resume` clears it.
@@ -65,6 +81,12 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
       "id": "2026-12-27-task",
       "repo": "nixos",
       "priority": "P000",
+      "branch": "main",
+      "requester": "operator",
+      "origin": "mail-lane",
+      "linked_issue": "issue-123",
+      "promoted_from": "p1-original-task",
+      "notify": ["operator", "p000-queue"],
       "task": "Do the thing in this repository.",
       "acceptance": "Run the relevant check and show the command/output."
     }
@@ -72,42 +94,78 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
 }
 ```
 
-- `id` is unique and immutable; the task is removed from `queue.json` as soon
-  as it is consumed, and results/artifacts are recorded under
+- `id` is unique and immutable; the task is removed from its queue as soon as
+  it is consumed, and results/artifacts are recorded under
   `/persist/agent-queue/jobs/` and the local ledger at
   `/persist/agent-queue/state.json`.
 - Optional `timeout_seconds` overrides the worker timeout for one task.
 - `repo` is a repository name under the configured owner.
-- `priority` must be three-digit `PXXX` in `P000`-`P299`: `P0xx` (000-099) =
-  prod/urgent/direct-main, `P1xx` (100-199) = preprod urgent/non-main explicit
-  task branch/PR, `P2xx` (200-299) = testing/wishlist (default branch
-  `testing`). Legacy `P0`/`P1`/`P2`/`P3` forms are rejected fail-closed.
-- Optional: `branch` (default `main` for P0xx, explicit non-main required for
-  P1xx, `testing` for P2xx), `push` (default `true`).
+- `priority` is canonical `PXXX` in `P000`-`P999`; see the table above.
+  Short or malformed priority values are rejected fail-closed.
+- Optional `branch`: `P000`-`P099` defaults to `main`; `P100`-`P199` defaults to
+  `preprod/<id>` and may only target a non-main, non-testing preprod/task
+  branch for PR review; `P200`-`P999` must target `testing`.
+- Optional metadata for cross-band notifications: `requester`, `origin`,
+  `linked_issue`, `promoted_from` and notify targets (`notify` or
+  `notify_targets`, string or list). Values are sanitized before logging or
+  notifying; task/acceptance text is never copied into notifications.
+- Optional `push` (default `true`).
 - The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
-  result to the target branch.
-- **P0 issues and fixes are pushed directly to `main`**: commit and push every
-  coherent change to `main` immediately (async, push-first); never leave it
-  local or on a side branch, and validate afterwards/fix forward. Work is never
-  kept local while waiting for checks. This direct-main exception is only for
-  explicit P0 priority.
-- **Non-P0 tasks (`pX != P0`) never push directly to `main`**: P1 uses an
-  explicit separate non-main task branch and reviewed PR; P2+ uses the testing
-  push street and defaults to the `testing` branch. The worker rejects a
-  non-P0 main-targeting task fail-closed before launching pi or pushing
-  anything.
-- **Testing push street (P2+)**: P2+ issues live in
-  `agent-queue/testing-queue.json` on the `testing` branch; the worker reads
-  both the main queue and the testing branch queue. Consuming a P2+ task
-  removes it from the testing branch queue and pushes only to `testing`
-  (creating that branch from `main` if absent); `main` is never touched. See
-  `docs/nonprod-testing-lane.md`.
-- **P0/P1 duplicate check**: every generated goal tells P0/P1 agents to check
-  the `testing` branch/queue and the dedicated low-priority testing VM
-  `s-testing-lowprio` for an existing fix before duplicating work.
-- Before every P0 task edits files or pushes, the worker briefly considers how
-  the work could harm the operator or their privacy, secrets, data, machines,
-  or services, and chooses the least harmful, reversible path. This is short
+  result to the target branch. Missing task branches are created locally from
+  `main` (`testing` for `P200`-`P999`, `preprod/<id>` or the explicit
+  preprod/task branch for `P100`-`P199`).
+
+### Queue examples for each band
+
+```json
+{"id": "p099-hotfix", "repo": "nixos", "priority": "P099", "task": "Urgent prod fix.", "acceptance": "Show the fix and check output."}
+{"id": "p100-preprod", "repo": "nixos", "priority": "P100", "requester": "operator", "origin": "mail-lane", "linked_issue": "issue-100", "notify": ["p000-queue"], "task": "Urgent pre-prod fix.", "acceptance": "Show the PR and check output."}
+{"id": "p199-preprod-branch", "repo": "nixos", "priority": "P199", "branch": "agent/p199-pr", "task": "Upper pre-prod band fix.", "acceptance": "Show the PR and check output."}
+{"id": "p200-testing", "repo": "nixos", "priority": "P200", "branch": "testing", "linked_issue": "issue-200", "notify": ["p100-task"], "task": "Nice-to-have testing feature.", "acceptance": "Show the testing branch result."}
+{"id": "p999-wishlist", "repo": "nixos", "priority": "P999", "branch": "testing", "task": "Future wishlist item.", "acceptance": "Show it on the testing branch."}
+```
+
+Boundary meanings:
+
+- `P099` is the top of `P000`-`P099` (prod/urgent/direct fix): default
+  `branch: "main"`, direct main push allowed.
+- `P100` is the bottom of `P100`-`P199` (pre-prod urgent, no fire): default
+  `branch: "preprod/<id>"`, PR only; creation emits `p1_created_notify_p0`.
+- `P199` is the top of `P100`-`P199`: same preprod/task-branch rule (an
+  explicit non-main, non-testing branch is allowed, e.g. `agent/p199-pr`).
+- `P200` is the bottom of `P200`-`P999` (testing/wishlist): only the `testing`
+  branch/testing queue, low-priority VM; creation/update emits
+  `p2_feature_request_notify_p1`.
+- `P999` is the top of `P200`-`P999`: same testing/wishlist rule.
+
+### Band execution and push rules
+
+- **`P000`-`P099` (prod/urgent/direct fix)** may push directly to `main`:
+  commit and push every coherent change to `main` immediately (push-first),
+  never leave work local or on a side branch, and validate afterwards/fix
+  forward.
+- **`P100`-`P199` (pre-prod urgent, no fire)** never push to `main` or
+  `testing`: they push only to their explicit preprod/task branch and go
+  through a pull request/review before merge. Creation/activation emits
+  `p1_created_notify_p0` so the P000-P099 queue/operator knows it exists.
+- **`P200`-`P999` (testing/wishlist)** live in
+  `agent-queue/testing-queue.json` on the `testing` branch and push only to
+  `testing`; `main` is never touched. Consuming a task removes it from the
+  testing queue on `testing`. Creation or content update emits
+  `p2_feature_request_notify_p1` so the related P100-P199 task/operator knows
+  a testing feature request exists.
+- **Duplicate check**: every generated goal tells agents to check the testing
+  push street `testing` (including `agent-queue/testing-queue.json`) and the
+  dedicated low-priority testing VM `s-testing-lowprio` for an existing fix or
+  in-progress change before duplicating work.
+- **P100-P199 included in a P000-P099/main merge**: when a `P000`-`P099` main
+  push includes a `P100`-`P199` request (via `promoted_from`, `linked_issue`,
+  `notify` metadata, or a merged ancestor commit), the worker emits
+  `p1_included_in_p0_merge_notify_requester` to notify the operator/requester
+  who made the original future request.
+- Before every task edits files or pushes, the worker briefly considers how the
+  work could harm the operator or their privacy, secrets, data, machines, or
+  services, and chooses the least harmful, reversible path. This is short
   reasoning only, not a gate, checklist, or full PvA.
 - Never run `nixos-rebuild switch` or `nixos-rebuild boot` inside `s-agents` (or
   any nixos-shell VM). Update the box by activating the hypervisor host
@@ -123,45 +181,53 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
   grant is deployed.
 - Do not edit the queue file from a worker task.
 
+### Cross-band notification/status events
+
+Events use the existing audit/mail/status foundation and are logged outside the
+agent context at `/persist/agent-queue/band-events.jsonl` (override with
+`AGENT_QUEUE_EVENT_LOG`) with delivery through `secret-alert-mail` (override
+with `AGENT_QUEUE_NOTIFY_CMD`). State dedup keys live in
+`/persist/agent-queue/state.json` (`notifications`). Event records contain only
+task/repo/priority/band/safe metadata and sanitized values; URLs, email
+addresses, token-like values, secrets and task/acceptance payloads never enter
+events, logs or mail. A notification failure is recorded as `delivery.status:
+failed` and never rolls back a task or its verified push.
+
 ## Main-branch protection and priority classes
 
-This protection contract is documented as a P0 change
-(`p0-document-main-protection`); P0 push-first remains intact.
+This protection contract is documented as a P000-P099 change
+(`p0-document-main-protection`); push-first remains intact.
 
 Exact rule:
 
-- Direct push to `main` is allowed only for a P0xx priority (`P000`-`P099`) from the trusted `s-agents`
-  break-glass worker/operator path. P0 issues/fixes still commit and push to
-  `main` immediately (push-first), validate afterwards and fix forward.
-- Any non-P0xx priority must not push directly to `main`. P1xx work (`P100`-`P199`) is
-  routed to a separate non-main task branch and merged through a reviewed PR
-  path; P2xx work (`P200`-`P299`) goes to the testing push street (`testing` branch, queue
-  `agent-queue/testing-queue.json`). The queue worker enforces this
-  fail-closed: missing, empty or malformed priority is rejected; a non-P0 task
-  whose target is `main` (or `refs/heads/main`) is rejected before pi is
-  launched and before any queue or goal push (its queue entry stays on `main`
-  for operator re-routing); a non-P0 task with an explicit non-main `branch`
-  is cloned from that task branch and pushes only there; P2+ with no branch
-  defaults to `testing`. `push_branch` also refuses a `main` push unless the
-  normalized priority is P0.
+- Direct push to `main` is allowed only for a `P000`-`P099` priority from the
+  trusted `s-agents` break-glass worker/operator path. `P000`-`P099` fixes
+  still commit and push to `main` immediately (push-first), validate afterwards
+  and fix forward.
+- Any `P100`-`P999` priority must not push directly to `main`. `P100`-`P199`
+  work is routed to a separate preprod/task branch and merged through a reviewed
+  PR path; `P200`-`P999` work goes to the testing push street (`testing` branch,
+  queue `agent-queue/testing-queue.json`). The queue worker enforces this
+  fail-closed: missing, empty or malformed priority is rejected; a non-P000-P099
+  task whose target is `main` (or `refs/heads/main`) is rejected before pi is
+  launched and before any queue or goal push (its queue entry stays for operator
+  re-routing); `P100`-`P199` with no branch defaults to `preprod/<id>` and is
+  cloned from that branch; `P200`-`P999` with no branch defaults to `testing`
+  and rejects any other branch. `push_branch` enforces the same band rule.
 - Server-side protection and worker validation are both required: Git/Forgejo
   and GitHub branch protection restrict which identity has main-push authority,
-  while the priority (`P0` vs non-P0) is known only to the queue worker and
-  cannot be inferred from a commit.
+  while the priority band is known only to the queue worker and cannot be
+  inferred from a commit.
 
 Priority/worker classes:
 
-- Privileged P0/P1 tasks (the privileged low-number class, also referenced as
-  zero-padded `P000`-`P099` identifiers) are executed only by the `s-agents`
-  break-glass worker; among them only explicit P0 (`P000` normalized) may push
-  directly to `main` under the trusted-worker exception. P1 is privileged but
-  non-P0 and therefore uses a task branch/PR; P2+ tasks use a branch/PR or are
-  submitted through `s-agents` for that routing and never push directly to
-  `main`.
-- Other VMs/agents receive only scoped per-repo/per-environment tokens,
-  read-only mirrors, or separate testing/preprod deploy credentials. They never
-  receive `s-agents` break-glass access, the main-push identity, or main-push
-  authority.
+- Privileged `P000`-`P199` tasks are executed only by the `s-agents`
+  break-glass worker; among them only `P000`-`P099` has the trusted-worker
+  direct-main exception. `P100`-`P199` uses a preprod/task branch and PR;
+  `P200`-`P999` uses the testing branch/testing queue. Other VMs/agents receive
+  only scoped per-repo/per-environment tokens, read-only mirrors, or separate
+  testing/preprod deploy credentials. They never receive `s-agents`
+  break-glass access, the main-push identity, or main-push authority.
 
 Migration/configuration notes:
 
@@ -172,17 +238,17 @@ Migration/configuration notes:
   main-push identity for direct pushes (no shared admin or deploy tokens).
   Keep an explicit operator emergency-admin recovery path. Configure through the
   forge UI/API with admin credentials materialized from SOPS at runtime, never
-  committed to the repo or logs. Stage by verifying P0 still pushes directly to
-  `main`, non-P0 targeting `main` is rejected and routed to its task branch,
-  and a reviewed PR merges; then enable enforcement.
+  committed to the repo or logs. Stage by verifying `P000`-`P099` still pushes
+  directly to `main`, `P100`-`P999` targeting `main` is rejected and routed to
+  its task/preprod/testing branch, and a reviewed PR merges; then enable
+  enforcement.
 - *GitHub*: apply the equivalent branch protection/ruleset for `main`:
   restrict direct pushes to the trusted maintainer/break-glass identity (or
   disallow direct pushes entirely if GitHub is only a one-way mirror), require
   PRs/reviews/status checks, block force-push/deletion, and remove write/deploy
   keys from other VMs. Keep GitHub Actions/secrets/webhooks disabled on mirrors
   per the one-way mirror plan; the canonical protection and merge decision live
-  on the internal forge. Run the same P0-allowed/non-P0-rejected/reviewed-PR
-  verification before enforcement.
+  on the internal forge. Run the same verification before enforcement.
 - Rollback/recovery: retain the previous protection configuration and operator
   emergency path. If a service cannot express actor-restricted direct push,
   deny direct pushes for all normal users/tokens and allow only reviewed PRs
@@ -200,11 +266,12 @@ VMs on demand with `testing-lane start <vm>` / `testing-lane stop <vm>` (wraps
 the existing `nixos-shell-vm-manager` `<vm>-vm.service` units).
 
 `s-sigma` also carries one dedicated low-priority VM, `s-testing-lowprio`
-(`local.testingLane.enable = true`), for non-P0/P1 bug work and non-blocking
-tests. It never auto-starts, has low CPU/IO/memory priority, uses user-mode
-networking and carries no prod secrets; it is separate from `s-agents` (the
-serial P0 worker) and all prod VM units. See `docs/nonprod-testing-lane.md`,
-including the defined `nixos-shell-vm-manager` priority/lazy-build follow-up.
+(`local.testingLane.enable = true`), for `P200`-`P999` wishlist/testing work and
+non-blocking tests. It never auto-starts, has low CPU/IO/memory priority, uses
+user-mode networking and carries no prod secrets; it is separate from `s-agents`
+(the serial `P000`-`P199` worker) and all prod VM units. See
+`docs/nonprod-testing-lane.md`, including the defined
+`nixos-shell-vm-manager` priority/lazy-build follow-up.
 
 ## Control
 
@@ -215,8 +282,9 @@ agentctl resume
 agentctl kill   # SIGTERM active task and pause the queue
 ```
 
-`s-agents` is currently the single trusted P0/P1 privileged worker (only P0
-has the trusted-worker direct-main exception); manager/HA split comes later.
+`s-agents` is currently the single trusted `P000`-`P199` privileged worker
+(only `P000`-`P099` has the trusted-worker direct-main exception);
+manager/HA split comes later.
 
 ## Internal Git PSK rotation
 
@@ -235,9 +303,11 @@ scripts/rekey agent-git rotate --rotate-data-key   # if the PSK was exposed
 `rotate` re-encrypts the file and runs `sops updatekeys -y` automatically.
 
 Hermetic worker test (mock HTTP on loopback + temporary bare repository,
-including the unreachable-endpoint fail-closed path, mandatory P0 doc context
+including the unreachable-endpoint fail-closed path, mandatory doc context
 snapshot content/refresh plus missing-doc fail-closed, goal-file/RPC dispatch,
 verified push, missing-push, remote-mismatch, timeout, trivial-goal rejection,
+P000-P999 band parsing/ordering/push-policy boundaries, P100-P199 preprod and
+P200-P999 testing routes, cross-band event metadata/dedup/failure isolation,
 and single-consumption/atomic cleanup):
 
 ```sh

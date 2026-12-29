@@ -68,10 +68,10 @@ for task in queue["tasks"]:
     assert task["id"] not in ids
     ids.add(task["id"])
     prio = task["priority"]
-    assert prio.startswith("P") and 200 <= int(prio[1:]) <= 299, f"{task['id']} is not P2xx: {prio}"
+    assert prio.startswith("P") and 200 <= int(prio[1:]) <= 999, f"{task['id']} is not P200-P999: {prio}"
     assert task["branch"] == "testing", f"{task['id']} not routed to testing"
     assert task.get("acceptance") and task.get("acceptance_checks")
-print(f"testing-lane config assertions passed ({len(ids)} P2+ issue entries)")
+print(f"testing-lane config assertions passed ({len(ids)} P200-P999 issue entries)")
 PY
 
 cli=$(nix build --no-link --print-out-paths --no-write-lock-file --impure \

@@ -12,7 +12,7 @@ until then all paths, hostnames, SOPS files and service names keep the
 - Runs as a `nixos-shell` VM on `s-sigma` at Nebula mesh address
   `100.64.0.19`; persisted state lives under `/persist` on the hypervisor's
   `s-agents` VM persist directory.
-- Runs the serial privileged P0/P1 queue worker (`agent-queue.service`), the Pi
+- Runs the serial privileged `P000`-`P199` queue worker (`agent-queue.service`), the Pi
   agent chat and helpers, router-bot services, and the repo/secret watchers.
 - Has declarative SSH access to the fleet as a break-glass host: the
   `s-agents` identity in `ssh-keys/manifest.json` is trusted on the machines
@@ -185,30 +185,39 @@ This protection contract is documented as a P0 change
 
 Exact rule:
 
-- Only P0xx priority (`P000`-`P099`) may push directly to `main`, and only through the trusted `s-agents`
-  break-glass worker/operator path. P0 issues/fixes still push directly to
-  `main` immediately (push-first), validate afterwards and fix forward.
-- Any non-P0xx priority (such as `P100`, `P200`, `P299`) must never push directly to
-  `main`. P1xx (`P100`-`P199`) goes to an explicit non-main task branch/PR;
-  P2xx (`P200`-`P299`) goes to the testing branch/testing queue. The queue worker enforces this
-  fail-closed: missing/empty/malformed priority is rejected; non-P0 with target
-  `main`/`refs/heads/main` is rejected before pi launch and before any queue or
-  goal push; non-P0 with an explicit non-main `branch` is routed and pushed
-  only to that branch; `push_branch` also rejects a main push unless priority is
-  in P0xx (`P000`-`P099`).
+- Only `P000`-`P099` (prod/urgent/direct fix; main push allowed, serial
+  worker, direct main push-first) may push directly to `main`, and only through
+  the trusted `s-agents` break-glass worker/operator path. `P000`-`P099`
+  issues/fixes still push directly to `main` immediately (push-first), validate
+  afterwards and fix forward.
+- `P100`-`P199` (pre-prod urgent but no fire) must never push directly to
+  `main` or `testing`: it routes only to a preprod/task branch (default
+  `preprod/<task-id>`) and a reviewed PR; on creation/activation the worker
+  notifies the `P000`-`P099` queue/operator.
+- `P200`-`P999` (testing/wishlist; must be implemented someday, nice-to-have)
+  must never push directly to `main`: it routes only to the `testing` branch
+  and `agent-queue/testing-queue.json` (plus low-priority VM
+  `s-testing-lowprio`); on creation/update the worker notifies the related
+  `P100`-`P199` task/operator. When a `P100`-`P199` change is included in a
+  `P000`-`P099`/main merge, the worker notifies the operator/requester who made
+  the original future request.
+- The queue worker enforces this fail-closed: missing/empty/malformed priority
+  is rejected; `P100`-`P999` with target `main`/`refs/heads/main` is rejected
+  before pi launch and before any queue or goal push; `P100`-`P199` routes only
+  to its preprod/task branch; `P200`-`P999` routes only to `testing`;
+  `push_branch` enforces the same band rule.
 - The priority rule lives in the worker because branch protection only knows
   the pushing identity, not the task priority. Both layers are required.
 
 Priority/worker classes:
 
-- P0xx/P1xx tasks (`P000`-`P199`) are executed only by the `s-agents` break-glass
-  worker; only P0xx (`P000`-`P099`) has the trusted-worker direct-main
-  exception. P1xx (`P100`-`P199`) uses an explicit task branch/PR; P2xx (`P200`-`P299`)
-  uses the testing push street (`testing` branch,
-  `agent-queue/testing-queue.json`) and never push to `main`. P0/P1 agents
-  first check the testing branch/queue and the dedicated low-priority testing
-  VM `s-testing-lowprio` for an existing fix before duplicate work; see
-  `docs/nonprod-testing-lane.md`.
+- `P000`-`P199` tasks are executed only by the `s-agents` break-glass worker;
+  only `P000`-`P099` has the trusted-worker direct-main exception.
+  `P100`-`P199` uses a preprod/task branch and PR; `P200`-`P999` uses the
+  testing push street (`testing` branch, `agent-queue/testing-queue.json`) and
+  never pushes to `main`. Agents first check the testing branch/queue and the
+  dedicated low-priority testing VM `s-testing-lowprio` for an existing fix
+  before duplicate work; see `docs/nonprod-testing-lane.md`.
 - Other VMs/agents receive only scoped per-repo/per-environment tokens,
   read-only mirrors, or separate testing/preprod deploy credentials. They never
   receive `s-agents` break-glass access or main-push authority; testing/preprod
@@ -222,7 +231,7 @@ Migration/configuration notes:
   `s-agents` trusted-worker/main-push identity for direct pushes. Keep an
   explicit operator emergency recovery path. Configure via the forge UI/API
   using runtime SOPS admin material, never committed URLs or credentials. Stage
-  by proving P0 direct-main still works, non-P0 direct-main is rejected/routed
+  by proving `P000`-`P099` direct-main still works, `P100`-`P999` direct-main is rejected/routed
   to its task branch, and reviewed PR merge works before enforcing.
 - *GitHub*: apply equivalent `main` branch protection/ruleset: restrict direct
   pushes to the trusted maintainer/break-glass identity (or disallow all direct
@@ -241,8 +250,9 @@ Migration/configuration notes:
 - The break-glass worker is good-faith automation, not a security boundary
   between operator and bot; full host access is deliberate for break-glass
   work.
-- Push-first direct-main applies only to P0xx tasks (P000-P099 trusted-worker
-  exception); P1xx/P2xx tasks are rejected/routed to task branches and PRs. All
+- Push-first direct-main applies only to `P000`-`P099` tasks (trusted-worker
+  exception); `P100`-`P199` routes to preprod/task branches and PRs, and
+  `P200`-`P999` routes to the testing branch/testing queue. All
   workers must still respect protected-path approval, SOPS
   encryption/recipient checks and the pre-push privacy scan.
 - Do not use the break-glass access to perform SAT or to add other agent

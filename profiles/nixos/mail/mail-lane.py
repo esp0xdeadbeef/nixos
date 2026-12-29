@@ -45,8 +45,10 @@ CREDENTIAL_RE = re.compile(
     r"(?i)\b(password|passwd|token|secret|api[_-]?key|authorization)\s*[:=]\s*\S+"
 )
 LONG_TOKEN_RE = re.compile(r"\b[A-Za-z0-9+/=_-]{32,}\b")
-PRIORITY_RE = re.compile(r"\bp([0-3])\b", re.IGNORECASE)
+CANONICAL_PRIORITY_RE = re.compile(r"\bP(\d{3})\b", re.IGNORECASE)
+LEGACY_PRIORITY_RE = re.compile(r"\bP([0-3])\b", re.IGNORECASE)
 SEVERITY_RE = re.compile(r"\bsev(?:erity)?[\s:#-]*([0-3])\b", re.IGNORECASE)
+LEGACY_PRIORITY_BAND = {"0": 0, "1": 100, "2": 200, "3": 200}
 
 
 def now_utc() -> datetime:
@@ -136,15 +138,21 @@ def issue_store_path(environment: dict[str, str]) -> Path:
 
 def classify_priority(subject: str, body: str) -> str:
     for text in (subject, body):
-        match = PRIORITY_RE.search(text) or SEVERITY_RE.search(text)
+        match = CANONICAL_PRIORITY_RE.search(text)
         if match:
-            return f"P{match.group(1)}"
+            return canonical_priority(int(match.group(1)))
+        match = LEGACY_PRIORITY_RE.search(text)
+        if match:
+            return canonical_priority(LEGACY_PRIORITY_BAND[match.group(1)])
+        match = SEVERITY_RE.search(text)
+        if match:
+            return canonical_priority(LEGACY_PRIORITY_BAND[match.group(1)])
     lowered = f"{subject}\n{body[:2000]}".casefold()
     if any(word in lowered for word in ("outage", "critical", "data loss", "security incident")):
-        return "P0"
+        return canonical_priority(0)
     if any(word in lowered for word in ("broken", "failure", "failed", "error", "down")):
-        return "P1"
-    return "P2"
+        return canonical_priority(100)
+    return canonical_priority(200)
 
 
 def is_automated_message(message: email.message.Message) -> bool:
@@ -213,6 +221,22 @@ def analyze_issue_message(raw: bytes, received_at: datetime) -> dict | None:
     }
 
 
+def canonical_priority(number: int) -> str:
+    return f"P{number:03d}"
+
+
+def normalize_priority(value: object) -> str:
+    """Normalize canonical PXXX (and migrate legacy short bands) to P000-P999."""
+    text = str(value or "").strip()
+    match = re.fullmatch(r"[Pp](\d{3})", text)
+    if match:
+        return canonical_priority(int(match.group(1)))
+    match = re.fullmatch(r"[Pp]([0-3])", text)
+    if match:
+        return canonical_priority(LEGACY_PRIORITY_BAND[match.group(1)])
+    return ""
+
+
 def load_issues(path: Path) -> dict:
     data = load_json(path, {"version": 1, "issues": {}})
     if not isinstance(data, dict):
@@ -221,6 +245,16 @@ def load_issues(path: Path) -> dict:
     if not isinstance(issues, dict):
         data["issues"] = {}
     data.setdefault("version", 1)
+    changed = False
+    for item in data["issues"].values():
+        if not isinstance(item, dict) or "priority" not in item:
+            continue
+        normalized = normalize_priority(item.get("priority"))
+        if normalized and normalized != item.get("priority"):
+            item["priority"] = normalized
+            changed = True
+    if changed and path.is_file():
+        save_json_atomic(path, data)
     return data
 
 
@@ -398,8 +432,15 @@ def sync_issues(environment: dict[str, str], *, received_at: datetime | None = N
 
 
 def issue_priority_rank(priority: str) -> int:
-    match = re.fullmatch(r"P([0-3])", priority or "")
-    return int(match.group(1)) if match else 9
+    normalized = normalize_priority(priority)
+    if not normalized:
+        return 9
+    number = int(normalized[1:])
+    if number < 100:
+        return 0
+    if number < 200:
+        return 1
+    return 2
 
 
 def aging_alert(environment: dict[str, str], *, now: datetime | None = None) -> int:
@@ -451,7 +492,7 @@ def aging_alert(environment: dict[str, str], *, now: datetime | None = None) -> 
         return 0
 
     due.sort(key=lambda row: (issue_priority_rank(str(row[1].get("priority", ""))), row[0]))
-    highest = str(due[0][1].get("priority", "P2"))
+    highest = normalize_priority(due[0][1].get("priority", "P200")) or canonical_priority(200)
     subject = f"[s-agents][issue aging] {len(due)} queued P-issue(s) over {threshold_hours:g}h"
     lines = [
         "Queued/unaccepted P-issues have had no progress for longer than the aging threshold.",
@@ -660,7 +701,7 @@ def infra_check(environment: dict[str, str], *, checks_file: str | None = None, 
             subject=subject,
             body="\n".join(lines),
             task_id="infra-health",
-            priority="P0",
+            priority="P000",
             include_infra=True,
         )
         if ok:
@@ -886,7 +927,7 @@ def selftest() -> int:
             (
                 b"From: alice@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
-                b"Subject: [P0] line down\r\n"
+                b"Subject: [P000] line down\r\n"
                 b"Message-ID: <issue-1@selftest.localhost>\r\n"
                 b"Date: Mon, 29 Dec 2026 10:00:00 +0000\r\n"
                 b"\r\n"
@@ -896,7 +937,7 @@ def selftest() -> int:
             (
                 b"From: alice@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
-                b"Subject: [P0] line down\r\n"
+                b"Subject: [P000] line down\r\n"
                 b"Message-ID: <issue-1@selftest.localhost>\r\n"
                 b"Date: Mon, 29 Dec 2026 10:00:00 +0000\r\n"
                 b"\r\n"
@@ -906,7 +947,7 @@ def selftest() -> int:
             (
                 b"From: carol@selftest.localhost\r\n"
                 b"To: issues@selftest.localhost\r\n"
-                b"Subject: [P2] docs typo\r\n"
+                b"Subject: [P200] docs typo\r\n"
                 b"Message-ID: <issue-2@selftest.localhost>\r\n"
                 b"Date: Mon, 29 Dec 2026 11:00:00 +0000\r\n"
                 b"\r\n"
@@ -972,8 +1013,39 @@ def selftest() -> int:
         ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
         issues = ledger["issues"]
         assert len(issues) == 2, f"expected 2 deduplicated issues, got {len(issues)}"
+        assert classify_priority("[P000] outage", "") == "P000"
+        assert classify_priority("[P100] preprod broken", "") == "P100"
+        assert classify_priority("[P200] wishlist", "") == "P200"
+        assert classify_priority("[P999] someday", "") == "P999"
+        assert classify_priority("[P1] legacy subject", "") == "P100"
+        assert classify_priority("severity 0", "") == "P000"
+        assert classify_priority("nothing urgent", "docs typo") == "P200"
+        legacy_ledger = work / "legacy-p-issues.json"
+        legacy_ledger.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "issues": {
+                        "legacy-0": {"priority": "P0", "subject": "old"},
+                        "legacy-1": {"priority": "P1", "subject": "old"},
+                        "legacy-3": {"priority": "P3", "subject": "old"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        migrated = load_issues(legacy_ledger)
+        migrated_priorities = {
+            key: value["priority"] for key, value in migrated["issues"].items()
+        }
+        assert migrated_priorities == {
+            "legacy-0": "P000",
+            "legacy-1": "P100",
+            "legacy-3": "P200",
+        }, migrated_priorities
+        assert '"P3"' not in legacy_ledger.read_text(encoding="utf-8")
         priorities = sorted(item["priority"] for item in issues.values())
-        assert priorities == ["P0", "P2"], priorities
+        assert priorities == ["P000", "P200"], priorities
         ledger_text = ledger_path.read_text(encoding="utf-8")
         for forbidden in (
             "hunter2",
@@ -987,8 +1059,8 @@ def selftest() -> int:
 
         # Aging: one issue older than 24h, one recent. One alert total, then no spam.
         items = list(issues.values())
-        p0 = next(item for item in items if item["priority"] == "P0")
-        p2 = next(item for item in items if item["priority"] == "P2")
+        p0 = next(item for item in items if item["priority"] == "P000")
+        p2 = next(item for item in items if item["priority"] == "P200")
         p0["queued_at"] = iso(base_time - timedelta(hours=25))
         p2["queued_at"] = iso(base_time - timedelta(hours=1))
         save_json_atomic(ledger_path, ledger)
