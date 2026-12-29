@@ -1,13 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-k3s-prod-external-etcd",
-      "repo": "nixos",
-      "priority": "P0",
-      "task": "Fix the production k3s control-plane single point of failure: s-k3s-sigma-prod currently runs the only control-plane server with local.k3s.datastore=\"embedded\" (single-server SQLite) and s-k3s-tau-prod is only an agent joining https://100.67.0.23:6443; the prod cluster also has no etcd snapshot timer and no NAS backup of its persisted server state. Convert prod to external-etcd with a three-member etcd cluster across failure domains, matching the old shared cluster's HA model while fixing its hardcoded assumptions: parameterize profiles/nixos/containers/etcd.nix (currently hardcodes s-delta/s-k3s-tau/s-k3s-sigma members, initialClusterToken=autopersist-etcd, etcd-cluster.yaml secrets and 100.66.0.x IPs) so each environment/cluster has its own etcd CA/certs/token/member names/ports/data dirs and SOPS secrets; give s-k3s-sigma-prod and s-k3s-tau-prod distinct etcd members plus a third member on a separate always-on failure domain, with separate ports/IPs if they share a host; add etcd snapshots + NAS/offsite backup + documented restore verification for prod/preprod; keep testing disposable. Also prepare the path for three isolated clusters (prod/preprod/testing) with per-environment Nebula/SOPS/tokens/credentials and portable ingress role on s-delta that can also run on s-gamma, but do not implement customer workloads or share etcd/secrets between trust zones. Validate with nix eval/flake checks, prove no environment still uses embedded SQLite for a prod server, and record any deployment/backup evidence honestly; do not touch protected prod-network paths or secrets, do not add SSH keys or SAT access, never print secret values/private URLs, push to main.",
-      "acceptance": "Show the diff parameterizing etcd/k3s/SOPS per cluster and converting s-k3s-sigma-prod/s-k3s-tau-prod to external-etcd; prove via nix eval that prod/preprod/testing configs have role/etcd members and no embedded single-server prod datastore; show snapshot/NAS-backup/restore wiring and tests/checks; report live deploy/restore gaps honestly without secrets/private URLs; push to main."
-    },
-    {
       "id": "p0-k3s-three-nebula-overlays-env-domains",
       "repo": "nixos",
       "priority": "P0",
