@@ -91,6 +91,13 @@ secret reads. `secret-alert-mail` remains available for other watchers.
 - Optional SMTP overrides (for testing): `SECRET_ALERT_SMTP_URL`,
   `SECRET_ALERT_SMTP_HOST`, `SECRET_ALERT_SMTP_PORT`,
   `SECRET_ALERT_SMTP_SECURITY` (`ssl`/`starttls`/`plain`), `SECRET_ALERT_TO`.
+- Self-rotation notification recipient/domain: `secrets/rotation-notify.yaml`
+  keys `rotation/notify/email` and `rotation/notify/portal-domain`, wired in
+  `secret-alert.nix` as `/run/secrets/rotation-notify-email` and
+  `/run/secrets/rotation-notify-portal-domain`. `scripts/rekey email rotate`
+  resolves them at runtime after successfully rotating the mail account SOPS
+  files and sends one notification with current WiFi SSIDs/PSKs and the portal
+  enrollment link; nothing from the notification body is logged or audited.
 
 Self-test:
 

@@ -63,5 +63,26 @@ in
       sopsFile = relativeRepo.sourcePath "secrets/mail-account-006.yaml";
       key = "mail/account/env";
     };
+
+    # Post-rotation notification recipient and portal domain. Both are resolved
+    # from the SOPS rotation-notify document at runtime; neither value is a
+    # Nix literal, CLI argument, log line or audit field.
+    "rotation-notify-email" = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/rotation-notify-email";
+      sopsFile = relativeRepo.sourcePath "secrets/rotation-notify.yaml";
+      key = "rotation/notify/email";
+    };
+
+    "rotation-notify-portal-domain" = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/rotation-notify-portal-domain";
+      sopsFile = relativeRepo.sourcePath "secrets/rotation-notify.yaml";
+      key = "rotation/notify/portal-domain";
+    };
   };
 }

@@ -125,6 +125,15 @@ def resolve_operator_address(
     )
     if explicit:
         return explicit
+    recipient_file_text = environment.get("SECRET_ALERT_RECIPIENT_FILE", "").strip()
+    if recipient_file_text:
+        recipient_file = Path(recipient_file_text)
+        if not recipient_file.is_file():
+            raise RuntimeError("recipient file is not readable")
+        value = recipient_file.read_text(encoding="utf-8").strip()
+        if not value or "\n" in value or "\r" in value:
+            raise RuntimeError("recipient file has no usable address")
+        return value
     operator_file = Path(
         environment.get("SECRET_ALERT_OPERATOR_FILE", DEFAULT_OPERATOR_FILE)
     )
@@ -324,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--to", default="")
     parser.add_argument("--subject", default="")
     parser.add_argument("--body", default="")
+    parser.add_argument("--body-stdin", action="store_true", help="read the message body from stdin")
+    parser.add_argument("--recipient-file", default="", help="read the recipient address from this runtime file")
     parser.add_argument("--include-infra", action="store_true")
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
@@ -334,6 +345,9 @@ def main(argv: list[str] | None = None) -> int:
     environment = os.environ.copy()
     if args.to:
         environment["SECRET_ALERT_TO"] = args.to
+    if args.recipient_file:
+        environment["SECRET_ALERT_RECIPIENT_FILE"] = args.recipient_file
+    body = sys.stdin.read() if args.body_stdin else args.body
     audit_file = Path(args.audit_file)
     try:
         account = parse_env_file(
@@ -359,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
             repo=args.repo,
             cwd=args.cwd,
             subject=args.subject,
-            body=args.body,
+            body=body,
         )
         send_message(cfg, msg)
         append_audit(

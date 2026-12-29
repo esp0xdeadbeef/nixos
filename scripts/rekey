@@ -43,6 +43,7 @@ import os
 import re
 import secrets as pysecrets
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,18 @@ SOPS_CONFIG = REPO / ".sops.yaml"
 WIFI_SECRET = REPO / "secrets" / "s-router-cobalt-wifi.yaml"
 SSIDS_FILE = REPO / "profiles" / "nixos" / "network" / "ssids.txt"
 AGENT_GIT_SECRET = REPO / "secrets" / "agent-git.yaml"
+ROTATION_NOTIFY_SECRET = REPO / "secrets" / "rotation-notify.yaml"
+MAIL_ACCOUNT_SENDER_SECRET = REPO / "secrets" / "mail-account-001.yaml"
+MAILBOX_SENDER_SECRET = REPO / "secrets" / "mailbox-001.yaml"
+SECRET_ALERT_MAIL_SCRIPT = (
+    REPO
+    / "nixos"
+    / "virtual-machine"
+    / "nixos-shell-vm"
+    / "s-agents"
+    / "secret-alert-mail.py"
+)
+DEFAULT_NOTIFY_AUDIT_FILE = "/persist/agent-queue/rotation-notify-audit.jsonl"
 
 # Must stay in sync with nixos/virtual-machine/nixos-shell-vm/wifi-ssids.nix.
 WIFI_PLANES = [
@@ -895,13 +908,12 @@ def sops_decrypt_json(path: Path) -> dict:
     return data
 
 
-def sops_encrypt_json_as_yaml(path: Path, data: dict) -> None:
+def sops_encrypt_json_as_yaml_bytes(path: Path, data: dict) -> bytes:
     rel = path.relative_to(REPO).as_posix()
     fd, tmp_json_name = tempfile.mkstemp(
         prefix=".rekey-", suffix=".json", dir=str(path.parent)
     )
     tmp_json = Path(tmp_json_name)
-    tmp_out: Path | None = None
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as handle:
@@ -927,20 +939,15 @@ def sops_encrypt_json_as_yaml(path: Path, data: dict) -> None:
         if result.returncode != 0:
             stderr = result.stderr.decode("utf-8", "replace").strip()
             raise RekeyError(f"sops encrypt failed: {stderr}")
-        mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
-        out_fd, tmp_out_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", dir=str(path.parent)
-        )
-        tmp_out = Path(tmp_out_name)
-        os.fchmod(out_fd, mode)
-        with os.fdopen(out_fd, "wb") as handle:
-            handle.write(result.stdout)
-        os.replace(tmp_out, path)
-        tmp_out = None
+        return result.stdout
     finally:
         tmp_json.unlink(missing_ok=True)
-        if tmp_out is not None:
-            tmp_out.unlink(missing_ok=True)
+
+
+def sops_encrypt_json_as_yaml(path: Path, data: dict) -> None:
+    payload = sops_encrypt_json_as_yaml_bytes(path, data)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    atomic_write(path, payload, mode)
 
 
 def validate_wifi_generation(name: str, entry: object) -> tuple[str, dict[str, dict]]:
@@ -1213,6 +1220,309 @@ def cmd_agent_git_rotate(args: argparse.Namespace) -> int:
     return 0
 
 
+MAIL_ACCOUNT_ENV_KEY = "mail/account/env"
+MAILBOX_ENV_KEY = "mailbox/env"
+
+
+def validate_mail_account_data(data: object, path: Path) -> str:
+    if not isinstance(data, dict):
+        raise RekeyError(f"{path.relative_to(REPO)} is not a JSON object")
+    env = data.get(MAIL_ACCOUNT_ENV_KEY)
+    if not isinstance(env, str) or not env:
+        raise RekeyError(f"{path.relative_to(REPO)} has no {MAIL_ACCOUNT_ENV_KEY}")
+    if not re.search(r"(?m)^\s*(?:export\s+)?MAIL_ACCOUNT_PASSWORD\s*=", env):
+        raise RekeyError(f"{path.relative_to(REPO)} has no MAIL_ACCOUNT_PASSWORD")
+    if not re.search(r"(?m)^\s*(?:export\s+)?MAIL_ACCOUNT_LOCALPART\s*=", env):
+        raise RekeyError(f"{path.relative_to(REPO)} has no MAIL_ACCOUNT_LOCALPART")
+    return env
+
+
+def rotate_mail_env_password(env: str, new_password: str) -> str:
+    out: list[str] = []
+    found = False
+    for line in env.splitlines():
+        if re.match(r"^\s*(?:export\s+)?MAIL_ACCOUNT_PASSWORD\s*=", line):
+            out.append(f"MAIL_ACCOUNT_PASSWORD={new_password}")
+            found = True
+        else:
+            out.append(line)
+    if not found:
+        raise RekeyError("mail account env has no MAIL_ACCOUNT_PASSWORD")
+    result = "\n".join(out)
+    if env.endswith("\n"):
+        result += "\n"
+    return result
+
+
+def rotate_mail_account_data(data: dict) -> dict:
+    env = data.get(MAIL_ACCOUNT_ENV_KEY)
+    if not isinstance(env, str):
+        raise RekeyError("mail account env is missing")
+    rotated = dict(data)
+    rotated[MAIL_ACCOUNT_ENV_KEY] = rotate_mail_env_password(
+        env, pysecrets.token_urlsafe(32)
+    )
+    return rotated
+
+
+def mail_account_paths(account_refs: list[str] | None) -> list[Path]:
+    if not account_refs:
+        paths = sorted((REPO / "secrets").glob("mail-account-*.yaml"))
+    else:
+        paths = []
+        for ref in account_refs:
+            name = ref if ref.startswith("mail-account-") else f"mail-account-{ref}"
+            if not name.endswith(".yaml"):
+                name += ".yaml"
+            paths.append(REPO / "secrets" / name)
+    if not paths:
+        raise RekeyError("no mail account secret files found")
+    missing = [str(path.relative_to(REPO)) for path in paths if not path.is_file()]
+    if missing:
+        raise RekeyError("missing mail account secret file(s): " + ", ".join(missing))
+    return paths
+
+
+def rotation_notify_validate(data: object) -> tuple[str, str, str]:
+    if not isinstance(data, dict):
+        raise RekeyError("rotation-notify secret is not a JSON object")
+    email = data.get("rotation/notify/email")
+    domain = data.get("rotation/notify/portal-domain")
+    if not isinstance(email, str) or not email.strip():
+        raise RekeyError("rotation-notify secret has no rotation/notify/email")
+    if not isinstance(domain, str) or not domain.strip():
+        raise RekeyError("rotation-notify secret has no rotation/notify/portal-domain")
+    email = email.strip()
+    domain = domain.strip()
+    if (
+        any(ch.isspace() for ch in email)
+        or "@" not in email
+        or email.startswith("@")
+        or email.endswith("@")
+    ):
+        raise RekeyError("rotation-notify email is not a usable address")
+    if (
+        not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", domain)
+        or "." not in domain
+    ):
+        raise RekeyError("rotation-notify portal domain is not a valid hostname")
+    return email, domain, f"https://{domain}/portal"
+
+
+def build_rotation_notification_body(
+    rotated_refs: list[str], wifi_data: dict, portal_link: str
+) -> str:
+    _seed, planes, _old = validate_wifi_secret(wifi_data)
+    alias_hints = {
+        "cobalt-clients": "access-clients",
+        "cobalt-clients-vpn": "access-clients-vpn",
+        "cobalt-mgmt": "mgmt",
+        "cobalt-unlock": "unlock",
+    }
+    lines = [
+        "Email account credentials were rotated successfully.",
+        "",
+        f"rotated_accounts: {len(rotated_refs)}",
+        f"rotated_at: {dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}",
+        "",
+        f"WiFi enrollment portal: {portal_link}",
+        "",
+        "Current WiFi credentials (from the SOPS SEED generation):",
+    ]
+    for plane in WIFI_PLANES:
+        entry = planes.get(plane)
+        if not isinstance(entry, dict) or not entry.get("ssid") or not entry.get("psk"):
+            raise RekeyError(f"WiFi SEED generation has no usable entry for {plane}")
+        alias = alias_hints.get(plane)
+        label = f"{plane} / {alias}" if alias else plane
+        lines.append(
+            f"- {label}: SSID={entry['ssid']} password={entry['psk']}"
+        )
+    lines.extend(
+        [
+            "",
+            "Use the portal link to view the access-client alias mapping and",
+            "enrollment instructions. Devices can join the SSID directly with",
+            "the password above without a LAN cable.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def send_rotation_notification(
+    *,
+    rotated_refs: list[str],
+    sender_account_data: dict,
+    sender_mailbox_data: dict,
+    rotation_notify_data: dict,
+    wifi_data: dict,
+    environment: dict[str, str] | None = None,
+) -> str:
+    email, _domain, portal_link = rotation_notify_validate(rotation_notify_data)
+    account_env = validate_mail_account_data(sender_account_data, MAIL_ACCOUNT_SENDER_SECRET)
+    mailbox_env = sender_mailbox_data.get(MAILBOX_ENV_KEY)
+    if not isinstance(mailbox_env, str) or not mailbox_env:
+        raise RekeyError("sender mailbox env secret is empty")
+    body = build_rotation_notification_body(rotated_refs, wifi_data, portal_link)
+
+    temp_dir = Path(tempfile.mkdtemp(prefix="rekey-notify-"))
+    try:
+        account_file = temp_dir / "account.env"
+        mailbox_file = temp_dir / "mailbox.env"
+        recipient_file = temp_dir / "recipient"
+        for path, text in (
+            (account_file, account_env),
+            (mailbox_file, mailbox_env),
+            (recipient_file, email + "\n"),
+        ):
+            path.write_text(text, encoding="utf-8")
+            os.chmod(path, 0o600)
+
+        env = os.environ.copy()
+        if environment:
+            env.update(environment)
+        env.pop("SECRET_ALERT_TO", None)
+        env.pop("SECRET_ALERT_OPERATOR_EMAIL", None)
+        env["SECRET_ALERT_ACCOUNT_ENV"] = str(account_file)
+        env["SECRET_ALERT_MAILBOX_ENV"] = str(mailbox_file)
+        env["SECRET_ALERT_RECIPIENT_FILE"] = str(recipient_file)
+        audit_file = env.get("REKEY_NOTIFY_AUDIT_FILE", DEFAULT_NOTIFY_AUDIT_FILE)
+        command = [
+            sys.executable,
+            str(SECRET_ALERT_MAIL_SCRIPT),
+            "--kind",
+            "rotation",
+            "--tool",
+            "rekey",
+            "--target",
+            "email-accounts",
+            "--subject",
+            "Email credentials rotated; WiFi re-enrollment details",
+            "--audit-file",
+            audit_file,
+            "--body-stdin",
+        ]
+        result = subprocess.run(
+            command,
+            input=body.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RekeyError(
+                "operator rotation notification failed "
+                f"(secret-alert-mail exit {result.returncode})"
+            )
+        return portal_link
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def stage_atomic_writes(payloads: dict[Path, bytes]) -> None:
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for path, payload in payloads.items():
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+            tmp = Path(tmp_name)
+            try:
+                os.fchmod(fd, mode)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(payload)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            staged.append((tmp, path))
+        for tmp, path in staged:
+            os.replace(tmp, path)
+        staged = []
+    finally:
+        for tmp, _path in staged:
+            tmp.unlink(missing_ok=True)
+
+
+def cmd_email_status(args: argparse.Namespace) -> int:
+    paths = mail_account_paths(args.account)
+    notify = sops_decrypt_json(ROTATION_NOTIFY_SECRET)
+    _email, _domain, _link = rotation_notify_validate(notify)
+    _seed, _planes, _old = validate_wifi_secret(sops_decrypt_json(WIFI_SECRET))
+    print(
+        f"email-rotation: accounts={len(paths)} notify-email=set "
+        "portal-domain=set wifi-seed=present"
+    )
+    return 0
+
+
+def cmd_email_check(args: argparse.Namespace) -> int:
+    paths = mail_account_paths(args.account)
+    for path in paths:
+        validate_mail_account_data(sops_decrypt_json(path), path)
+    notify = sops_decrypt_json(ROTATION_NOTIFY_SECRET)
+    _email, _domain, _link = rotation_notify_validate(notify)
+    validate_wifi_secret(sops_decrypt_json(WIFI_SECRET))
+    print(
+        f"email-rotation check ok: {len(paths)} mail account secret file(s), "
+        "SOPS recipient/portal domain and WiFi SEED generation valid"
+    )
+    return 0
+
+
+def cmd_email_rotate(args: argparse.Namespace) -> int:
+    paths = mail_account_paths(args.account)
+    original: dict[Path, dict] = {}
+    rotated: dict[Path, dict] = {}
+    for path in paths:
+        data = sops_decrypt_json(path)
+        validate_mail_account_data(data, path)
+        original[path] = data
+        rotated[path] = rotate_mail_account_data(data)
+
+    if args.dry_run:
+        print(
+            f"[dry-run] would rotate email account passwords in {len(paths)} file(s): "
+            + ", ".join(path.name for path in paths)
+            + "; no notification sent"
+        )
+        return 0
+
+    notify_data = sops_decrypt_json(ROTATION_NOTIFY_SECRET)
+    rotation_notify_validate(notify_data)
+    wifi_data = sops_decrypt_json(WIFI_SECRET)
+    validate_wifi_secret(wifi_data)
+    sender_account_path = MAIL_ACCOUNT_SENDER_SECRET
+    if sender_account_path in rotated:
+        sender_account_data = rotated[sender_account_path]
+    elif sender_account_path in original:
+        sender_account_data = original[sender_account_path]
+    else:
+        sender_account_data = sops_decrypt_json(sender_account_path)
+    validate_mail_account_data(sender_account_data, sender_account_path)
+    sender_mailbox_data = sops_decrypt_json(MAILBOX_SENDER_SECRET)
+    if not isinstance(sender_mailbox_data.get(MAILBOX_ENV_KEY), str):
+        raise RekeyError("sender mailbox secret has no mailbox/env")
+
+    payloads = {
+        path: sops_encrypt_json_as_yaml_bytes(path, rotated[path]) for path in paths
+    }
+    stage_atomic_writes(payloads)
+    rotated_refs = [path.name for path in paths]
+    portal_link = send_rotation_notification(
+        rotated_refs=rotated_refs,
+        sender_account_data=sender_account_data,
+        sender_mailbox_data=sender_mailbox_data,
+        rotation_notify_data=notify_data,
+        wifi_data=wifi_data,
+    )
+    print(
+        f"rotated email account secrets in {len(paths)} file(s): "
+        + ", ".join(rotated_refs)
+    )
+    print("operator notification sent; portal link built from the SOPS portal domain")
+    return 0
+
+
 def selftest() -> int:
     try:
         endpoint = "placeholder"
@@ -1250,14 +1560,316 @@ def selftest() -> int:
         assert all(anchor.startswith("s-agents-") for anchor in anchors), (
             "agent-git sops recipients are not restricted to s-agents"
         )
+        _selftest_email_rotation()
         print(
             "rekey self-test passed: agent-git old/new grace, endpoint preserved, "
-            "s-agents-only recipients"
+            "s-agents-only recipients; email rotation success/dry-run/failure, "
+            "exactly-once SOPS-recipient notification, portal link + SSID/PSK, no leakage"
         )
         return 0
     except Exception as exc:
         print(f"rekey self-test FAILED: {exc}", file=sys.stderr)
         return 1
+
+
+def _selftest_email_rotation() -> None:
+    import contextlib
+    import io
+    import socket
+    import threading
+    import time
+
+    global REPO, WIFI_SECRET, ROTATION_NOTIFY_SECRET
+    global MAIL_ACCOUNT_SENDER_SECRET, MAILBOX_SENDER_SECRET, SECRET_ALERT_MAIL_SCRIPT
+    global DEFAULT_NOTIFY_AUDIT_FILE
+    orig = {
+        name: globals()[name]
+        for name in (
+            "REPO",
+            "WIFI_SECRET",
+            "ROTATION_NOTIFY_SECRET",
+            "MAIL_ACCOUNT_SENDER_SECRET",
+            "MAILBOX_SENDER_SECRET",
+            "SECRET_ALERT_MAIL_SCRIPT",
+            "DEFAULT_NOTIFY_AUDIT_FILE",
+            "sops_decrypt_json",
+            "sops_encrypt_json_as_yaml_bytes",
+        )
+    }
+    work = Path(tempfile.mkdtemp(prefix="rekey-email-selftest-"))
+    listener = None
+    stop = threading.Event()
+    thread = None
+    env_backup = os.environ.copy()
+    received: list[dict] = []
+    try:
+        secrets_dir = work / "secrets"
+        secrets_dir.mkdir(parents=True)
+        fixtures = {
+            "mail-account-001.yaml": {
+                "mail/account/env": (
+                    "MAIL_ACCOUNT_LOCALPART=alert\n"
+                    "MAIL_ACCOUNT_SERVER=false\n"
+                    "MAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n"
+                    "MAIL_ACCOUNT_PASSWORD=old-pass-001\n"
+                )
+            },
+            "mail-account-002.yaml": {
+                "mail/account/env": (
+                    "MAIL_ACCOUNT_LOCALPART=second\n"
+                    "MAIL_ACCOUNT_SERVER=false\n"
+                    "MAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n"
+                    "MAIL_ACCOUNT_PASSWORD=old-pass-002\n"
+                )
+            },
+            "mailbox-001.yaml": {"mailbox/env": "MAILBOX_DOMAIN=selftest.localhost\n"},
+            "rotation-notify.yaml": {
+                "rotation/notify/email": "operator@selftest.localhost",
+                "rotation/notify/portal-domain": "portal.selftest.invalid",
+            },
+            "s-router-cobalt-wifi.yaml": {
+                "generations": {
+                    "SEED": {
+                        "seed": "fixture-seed",
+                        "cobalt-clients": {
+                            "ssid": "fixture-ssid-clients",
+                            "psk": "fixture-psk-clients",
+                        },
+                        "cobalt-clients-vpn": {
+                            "ssid": "fixture-ssid-vpn",
+                            "psk": "fixture-psk-vpn",
+                        },
+                        "cobalt-mgmt": {
+                            "ssid": "fixture-ssid-mgmt",
+                            "psk": "fixture-psk-mgmt",
+                        },
+                        "cobalt-unlock": {
+                            "ssid": "fixture-ssid-unlock",
+                            "psk": "fixture-psk-unlock",
+                        },
+                    }
+                }
+            },
+        }
+        for name, data in fixtures.items():
+            (secrets_dir / name).write_text(json.dumps(data))
+
+        REPO = work
+        WIFI_SECRET = secrets_dir / "s-router-cobalt-wifi.yaml"
+        ROTATION_NOTIFY_SECRET = secrets_dir / "rotation-notify.yaml"
+        MAIL_ACCOUNT_SENDER_SECRET = secrets_dir / "mail-account-001.yaml"
+        MAILBOX_SENDER_SECRET = secrets_dir / "mailbox-001.yaml"
+        SECRET_ALERT_MAIL_SCRIPT = orig["SECRET_ALERT_MAIL_SCRIPT"]
+        DEFAULT_NOTIFY_AUDIT_FILE = str(work / "audit.jsonl")
+        fail_on = {"name": None}
+
+        def fake_decrypt(path: Path) -> dict:
+            return json.loads(path.read_text())
+
+        def fake_encrypt(path: Path, data: dict) -> bytes:
+            if fail_on["name"] == path.name:
+                raise RekeyError("simulated sops encrypt failure")
+            return json.dumps(data, sort_keys=True).encode()
+
+        globals()["sops_decrypt_json"] = fake_decrypt
+        globals()["sops_encrypt_json_as_yaml_bytes"] = fake_encrypt
+
+        # Mock SMTP that counts every delivered message.
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(5)
+        listener.settimeout(0.2)
+        smtp_port = listener.getsockname()[1]
+
+        def serve() -> None:
+            while not stop.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                with conn:
+                    f = conn.makefile("rwb", buffering=0)
+                    f.write(b"220 selftest ESMTP\r\n")
+                    data_mode = False
+                    data_lines: list[bytes] = []
+                    meta: dict[str, str] = {}
+                    for raw in f:
+                        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                        if data_mode:
+                            if line == ".":
+                                data_mode = False
+                                received.append(
+                                    {
+                                        "data": b"\n".join(data_lines).decode(
+                                            "utf-8", "replace"
+                                        ),
+                                        **meta,
+                                    }
+                                )
+                                f.write(b"250 OK\r\n")
+                            else:
+                                data_lines.append(raw.rstrip(b"\r\n"))
+                            continue
+                        upper = line.upper()
+                        if upper.startswith(("EHLO", "HELO")):
+                            f.write(
+                                b"250-selftest\r\n250-AUTH PLAIN\r\n250 OK\r\n"
+                            )
+                        elif upper.startswith("AUTH PLAIN"):
+                            f.write(b"235 2.7.0 Authentication successful\r\n")
+                        elif upper.startswith("MAIL FROM"):
+                            meta["mail_from"] = line.split(":", 1)[1].strip()
+                            f.write(b"250 OK\r\n")
+                        elif upper.startswith("RCPT TO"):
+                            meta["rcpt_to"] = line.split(":", 1)[1].strip()
+                            f.write(b"250 OK\r\n")
+                        elif upper == "DATA":
+                            data_mode = True
+                            f.write(b"354 End data with <CR><LF>.<CR><LF>\r\n")
+                        elif upper == "QUIT":
+                            f.write(b"221 Bye\r\n")
+                            break
+                        else:
+                            f.write(b"250 OK\r\n")
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+
+        os.environ["SECRET_ALERT_SMTP_HOST"] = "127.0.0.1"
+        os.environ["SECRET_ALERT_SMTP_PORT"] = str(smtp_port)
+        os.environ["SECRET_ALERT_SMTP_SECURITY"] = "plain"
+        os.environ["REKEY_NOTIFY_AUDIT_FILE"] = str(work / "audit.jsonl")
+        os.environ.pop("SECRET_ALERT_TO", None)
+        os.environ.pop("SECRET_ALERT_OPERATOR_EMAIL", None)
+
+        secrets = [
+            "operator@selftest.localhost",
+            "portal.selftest.invalid",
+            "fixture-ssid-clients",
+            "fixture-psk-clients",
+            "fixture-ssid-vpn",
+            "fixture-psk-vpn",
+            "fixture-ssid-mgmt",
+            "fixture-psk-mgmt",
+            "fixture-ssid-unlock",
+            "fixture-psk-unlock",
+            "old-pass-001",
+            "old-pass-002",
+        ]
+
+        def assert_clean(text: str, label: str) -> None:
+            for value in secrets:
+                assert value not in text, f"{label} leaked a secret value"
+
+        def run_capture(func, args):
+            out, err = io.StringIO(), io.StringIO()
+            rc = 0
+            raised = None
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = func(args)
+            except Exception as exc:  # noqa: BLE001
+                raised = exc
+            return rc, raised, out.getvalue(), err.getvalue()
+
+        original_001 = (secrets_dir / "mail-account-001.yaml").read_text()
+        original_002 = (secrets_dir / "mail-account-002.yaml").read_text()
+
+        # check and dry-run never mutate or notify.
+        rc, raised, out, err = run_capture(
+            cmd_email_check, argparse.Namespace(account=["001", "002"])
+        )
+        assert rc == 0 and raised is None, err
+        assert_clean(out + err, "email check output")
+        assert (secrets_dir / "mail-account-001.yaml").read_text() == original_001
+        assert not received, "check must not send notification"
+
+        rc, raised, out, err = run_capture(
+            cmd_email_rotate, argparse.Namespace(account=None, dry_run=True)
+        )
+        assert rc == 0 and raised is None, err
+        assert_clean(out + err, "email dry-run output")
+        assert (secrets_dir / "mail-account-001.yaml").read_text() == original_001
+        assert (secrets_dir / "mail-account-002.yaml").read_text() == original_002
+        time.sleep(0.1)
+        assert not received, "dry-run must not send notification"
+
+        # Failure while encrypting the second account leaves both files and sends nothing.
+        fail_on["name"] = "mail-account-002.yaml"
+        rc, raised, out, err = run_capture(
+            cmd_email_rotate, argparse.Namespace(account=None, dry_run=False)
+        )
+        assert raised is not None, "encryption failure should fail rotation"
+        assert isinstance(raised, RekeyError)
+        assert_clean(out + err + str(raised), "email failure output")
+        assert (secrets_dir / "mail-account-001.yaml").read_text() == original_001
+        assert (secrets_dir / "mail-account-002.yaml").read_text() == original_002
+        time.sleep(0.1)
+        assert not received, "failed rotation must not send notification"
+        fail_on["name"] = None
+
+        # Successful rotation of two accounts sends exactly one notification.
+        rc, raised, out, err = run_capture(
+            cmd_email_rotate, argparse.Namespace(account=None, dry_run=False)
+        )
+        assert rc == 0 and raised is None, f"{raised!r} {err}"
+        assert_clean(out + err, "email rotate output")
+        deadline = time.time() + 5
+        while not received and time.time() < deadline:
+            time.sleep(0.05)
+        assert len(received) == 1, f"expected exactly one notification, got {len(received)}"
+        message = received[0]
+        assert "operator@selftest.localhost" in message.get("rcpt_to", ""), message
+        import email.parser
+        import email.policy
+
+        parsed = email.parser.Parser(policy=email.policy.default).parsestr(
+            message["data"]
+        )
+        body_text = parsed.get_body(preferencelist=("plain",)).get_content()
+        assert "operator@selftest.localhost" in str(parsed.get("To", ""))
+        assert "https://portal.selftest.invalid/portal" in body_text, body_text
+        for value in (
+            "fixture-ssid-clients",
+            "fixture-psk-clients",
+            "fixture-ssid-vpn",
+            "fixture-psk-vpn",
+            "fixture-ssid-mgmt",
+            "fixture-psk-mgmt",
+            "fixture-ssid-unlock",
+            "fixture-psk-unlock",
+        ):
+            assert value in body_text, f"notification missing {value}"
+
+        rotated_001 = json.loads((secrets_dir / "mail-account-001.yaml").read_text())
+        rotated_002 = json.loads((secrets_dir / "mail-account-002.yaml").read_text())
+        env_001 = rotated_001["mail/account/env"]
+        env_002 = rotated_002["mail/account/env"]
+        assert "old-pass-001" not in env_001 and "MAIL_ACCOUNT_PASSWORD=" in env_001
+        assert "MAIL_ACCOUNT_LOCALPART=alert" in env_001
+        assert "old-pass-002" not in env_002 and "MAIL_ACCOUNT_PASSWORD=" in env_002
+        audit_text = (work / "audit.jsonl").read_text()
+        assert_clean(audit_text, "rotation audit")
+        assert "recipient_roles" in audit_text
+        time.sleep(0.1)
+        assert len(received) == 1, "notification must be exactly once"
+    finally:
+        stop.set()
+        if listener is not None:
+            try:
+                listener.close()
+            except OSError:
+                pass
+        if thread is not None:
+            thread.join(timeout=2)
+        os.environ.clear()
+        os.environ.update(env_backup)
+        for name, value in orig.items():
+            globals()[name] = value
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1354,6 +1966,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent_git_rotate.add_argument("--dry-run", action="store_true")
     agent_git_rotate.set_defaults(func=cmd_agent_git_rotate)
+
+    email = sub.add_parser("email", help="mail account secret rotation and notification")
+    email_sub = email.add_subparsers(dest="email_command", required=True)
+
+    email_status = email_sub.add_parser("status", help="show rotation inputs are present without printing values")
+    email_status.add_argument("--account", action="append")
+    email_status.set_defaults(func=cmd_email_status)
+
+    email_check = email_sub.add_parser("check", help="validate mail account, notification and WiFi secrets")
+    email_check.add_argument("--account", action="append")
+    email_check.set_defaults(func=cmd_email_check)
+
+    email_rotate = email_sub.add_parser(
+        "rotate", help="rotate mail account passwords and notify the SOPS-configured recipient"
+    )
+    email_rotate.add_argument("--account", action="append")
+    email_rotate.add_argument("--dry-run", action="store_true")
+    email_rotate.set_defaults(func=cmd_email_rotate)
 
     return parser
 

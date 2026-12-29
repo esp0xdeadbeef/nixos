@@ -98,6 +98,7 @@
       server = import ./nixos/mail/server;
     };
     web = {
+      portal = import ./nixos/web/portal.nix;
       redirect-domains = import ./nixos/web/redirect-domains.nix;
       server = import ./nixos/web/server;
     };

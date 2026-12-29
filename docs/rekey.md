@@ -163,3 +163,45 @@ secrets/agent-git.yaml`. The worker tries the active PSK and falls back to
 `previous_psk` on authentication failure during the grace period. Rotate again
 to drop the older generation once the service and clients have moved over.
 Keep old values out of commit messages and logs.
+
+## Email account secret rotation and WiFi re-enrollment notification
+
+`scripts/rekey email` rotates `MAIL_ACCOUNT_PASSWORD` in the existing SOPS
+mail account env files without printing plaintext:
+
+```bash
+scripts/rekey email status
+scripts/rekey email check
+scripts/rekey email rotate --dry-run
+scripts/rekey email rotate                 # all secrets/mail-account-*.yaml
+scripts/rekey email rotate --account 001   # one account file
+```
+
+The rotation is atomic across the selected files: all new ciphertexts are
+encrypted before any file is replaced, so a failure leaves the SOPS files
+unchanged and sends no notification. `status`, `check` and `--dry-run` never
+mutate secrets and never send mail. After a successful rotation, exactly one
+notification is sent through the existing `secret-alert-mail` SOPS SMTP path
+to the recipient resolved from `secrets/rotation-notify.yaml`
+(`rotation/notify/email`), containing the current WiFi SSIDs/passwords from
+`secrets/s-router-cobalt-wifi.yaml` SEED generation and a portal enrollment
+link built from `rotation/notify/portal-domain`. No recipient, portal domain,
+SSID, PSK or password is printed to stdout/stderr or written to audit records;
+the audit records only carry recipient roles and outcomes.
+
+Operator-only secret step: set the real notification address and portal domain
+through SOPS, never in a file or argument:
+
+```bash
+sops edit secrets/rotation-notify.yaml
+# set rotation/notify/email to the operator's personal address
+# set rotation/notify/portal-domain to the portal hostname (no scheme/path)
+```
+
+The portal (`profiles.nixos.web.portal`) serves the authenticated alias mapping
+(`access-client`/plane -> SSID, PSK and enrollment instructions) using one-time
+scoped invite links and server-side sessions from the contact-intake model.
+Create an invite with `wifi-portal invite --role family --site cobalt` on the
+enabled portal host. The portal reads the SOPS WiFi secret and portal domain at
+runtime; PSKs/SSIDs are never stored in the Nix store, unauthenticated pages,
+logs, audit records or tests.
