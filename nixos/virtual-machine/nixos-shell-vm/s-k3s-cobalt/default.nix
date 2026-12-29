@@ -15,6 +15,14 @@
   ];
 
   local.nixosShellHost.secrets.enable = false;
+  local.users.primary.name = "deadbeef";
+  users.users.deadbeef = {
+    isNormalUser = true;
+    hashedPassword = "!";
+    extraGroups = [ "wheel" ];
+    shell = pkgs.zsh;
+  };
+  programs.zsh.enable = true;
   networking.hostName = "s-k3s-cobalt";
 
   sops.useSystemdActivation = true;
