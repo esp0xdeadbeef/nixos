@@ -330,6 +330,28 @@ existing wired path:
   `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest`,
   and the queue validator. No whole-repo eval/build/grep or deploy.
 
+## Changes to s-agents itself (self-deployment)
+
+When a change affects `s-agents` itself (its NixOS config, services,
+agent-queue/verifier scripts, watchers, or anything running on it), pushing to
+`main` is not the end of the change. Update the deployment source for wherever
+`s-agents` is actually running at that moment and admit/roll out the new
+revision there, so a later host rebuild, VM restart, or rollout cannot bring
+back the old behavior:
+
+- Currently `s-agents` runs as a nixos-shell VM on `s-sigma`: update the
+  `s-sigma` nixos checkout to the intended `main` revision, activate/build the
+  host generation (or `vm-update s-agents <checkout>`), then roll out with
+  `sudo vm-rollout s-agents` and verify `sudo vm-status s-agents`.
+- Do not assume the host is always `s-sigma`: if `s-agents` later runs
+  elsewhere (for example in k3s), update that deployment source and rollout
+  path instead, using the current deployment docs for that host.
+- Update the deployment source before rolling out; a one-off `vm-update` from a
+  temporary rsynced directory does not keep a future host-generation rollout
+  on the fix.
+- Follow the queue drain/authorization and boot/decryption/fallback gate in
+  `docs/p0xx-breakglass.md`.
+
 ## Checking
 
 - Prefer `rg` (ripgrep) over `grep` for code search — `grep` is slow on this
