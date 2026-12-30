@@ -33,6 +33,17 @@ let
 
   createRoomScript = ./create-meet-room.py;
 
+  galenePackage = pkgs.galene.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ./galene-autorecord.patch ];
+  });
+
+  whisperModel = pkgs.fetchurl {
+    url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin";
+    hash = "sha256-G+OpsgY4Z7k35k4ux0gzZKeZF+FX+pjF2UtcH//qmHs=";
+  };
+
+  recordingRetentionDays = 30;
+
   waitForReadableFiles = label: paths: ''
     for path in ${lib.concatMapStringsSep " " lib.escapeShellArg paths}; do
       until [ -r "$path" ]; do
@@ -120,6 +131,7 @@ in
   # --------------------------------------------------------------------
   services.galene = {
     enable = true;
+    package = galenePackage;
     insecure = true;
     httpAddress = "127.0.0.1";
     httpPort = 8443;
@@ -250,6 +262,7 @@ in
       MEET_GROUPS_DIR = "/persist/srv/galene/groups";
       MEET_RECORDINGS_DIR = "/persist/srv/galene/recordings";
       MEET_DATA_DIR = "/persist/srv/galene/data";
+      MEET_RECORDING_RETENTION_DAYS = toString recordingRetentionDays;
     };
     path = [
       pkgs.jq
@@ -269,6 +282,46 @@ in
     timerConfig = {
       OnBootSec = "1min";
       OnUnitActiveSec = "1h";
+      Persistent = true;
+    };
+  };
+
+  # --------------------------------------------------------------------
+  # Transcription: whisper.cpp turns finished recordings in /persist into
+  # per-participant and per-room transcript.txt files next to them.
+  # --------------------------------------------------------------------
+  systemd.services."${hostName}-meet-transcribe" = {
+    description = "Transcribe finished Galene meeting recordings on ${hostName}";
+    environment = {
+      MEET_RECORDINGS_DIR = "/persist/srv/galene/recordings";
+      MEET_TRANSCRIBE_MODEL = "${whisperModel}";
+      MEET_TRANSCRIBE_LANGUAGE = "auto";
+      MEET_TRANSCRIBE_THREADS = "4";
+    };
+    path = [
+      pkgs.coreutils
+      pkgs.diffutils
+      pkgs.findutils
+      pkgs.ffmpeg-headless
+      pkgs.whisper-cpp
+      pkgs.psmisc
+    ];
+    serviceConfig = {
+      Type = "oneshot";
+      User = "galene";
+      Group = "galene";
+    };
+    script = ''
+      ${pkgs.bash}/bin/bash ${./transcribe-meet-recordings.sh}
+    '';
+  };
+
+  systemd.timers."${hostName}-meet-transcribe" = {
+    description = "Periodically transcribe new Galene meeting recordings";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "1min";
       Persistent = true;
     };
   };
