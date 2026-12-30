@@ -14,20 +14,6 @@
       ]
     },
     {
-      "id": "p2-vm-secret-bootstrap-migration",
-      "repo": "nixos",
-      "priority": "P216",
-      "branch": "testing",
-      "task": "Migrate VM secret ownership to per-VM bootstrap files and VM-owned SOPS identities: replace host-level k3s guest bundles with vm-<vm>-bootstrap files encrypted to hypervisor/operator keys, keep application secrets encrypted to VM identity, one reusable pre-start injection module, extend scripts/rekey with staged vm identity rotate flow, add pre-commit/pre-push checks and clean-persist/migration/rotation tests; never give unrelated guests such as s-agents hypervisor bootstrap secrets.",
-      "acceptance": "Bootstrap files and unified pre-start module wired; migration/rekey test changes only bootstrap recipients and VM still starts/decrypts; checks pass; no host-level guest bundle remains.",
-      "acceptance_checks": [
-        "scripts/rekey self-test",
-        "pre-commit/pre-push bootstrap checks",
-        "migration fixture test",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-home-manager-01-general-split",
       "repo": "nixos",
       "priority": "P218",
