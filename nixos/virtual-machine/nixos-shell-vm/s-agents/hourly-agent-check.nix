@@ -23,10 +23,12 @@ let
         exit 0
       fi
       if [ -r /home/deadbeef/.config/sops-nix/secrets/deepseek-api ]; then
-        export DEEPSEEK_API_KEY="$(tr -d '\r\n' < /home/deadbeef/.config/sops-nix/secrets/deepseek-api)"
+        DEEPSEEK_API_KEY="$(tr -d '\r\n' < /home/deadbeef/.config/sops-nix/secrets/deepseek-api)"
+        export DEEPSEEK_API_KEY
       fi
       if [ -r /home/deadbeef/.config/sops-nix/secrets/xfield-api ]; then
-        export XFIELD_API_KEY="$(tr -d '\r\n' < /home/deadbeef/.config/sops-nix/secrets/xfield-api)"
+        XFIELD_API_KEY="$(tr -d '\r\n' < /home/deadbeef/.config/sops-nix/secrets/xfield-api)"
+        export XFIELD_API_KEY
       fi
       cd /home/deadbeef/github/nixos
       {
