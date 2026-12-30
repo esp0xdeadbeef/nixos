@@ -135,6 +135,7 @@ let
             }
 
             rc=0
+            # shellcheck disable=SC2043
             for guest in ${lib.concatStringsSep " " cfg.guests}; do
               for env in ${lib.concatStringsSep " " envs}; do
                 if ! build_env "$guest" "$env"; then
@@ -143,6 +144,7 @@ let
                 fi
               done
             done
+            # shellcheck disable=SC2043
             for guest in ${lib.concatStringsSep " " cfg.webGuests}; do
               if ! build_web "$guest"; then
                 echo "k3s-image-builder: failed to build web image for $guest" >&2

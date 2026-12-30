@@ -251,12 +251,6 @@ let
       stopGraceSeconds = 30;
     }
     {
-      name = "s-k3s-cobalt";
-      description = "Cobalt-site dedicated isolated k3s cluster VM (own overlay/SOPS/domains; no shared neon etcd/API/L2)";
-      storageSize = "40G";
-      stopGraceSeconds = 30;
-    }
-    {
       name = "s-nebula";
       description = "Nebula VM (nixos-shell)";
     }
