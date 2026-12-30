@@ -91,6 +91,7 @@
       nebula-clusters = import ./nixos/network/nebula-clusters.nix;
       nebula-cluster = import ./nixos/network/nebula-cluster.nix;
       edge-ingress = import ./nixos/network/edge-ingress.nix;
+      edge-egress = import ./nixos/network/edge-egress.nix;
       edge-deploy-target = import ./nixos/network/edge-deploy-target.nix;
       private = import ./nixos/network/private.nix;
       router-vlan2-runtime-contract = import ./nixos/network/router-vlan2-runtime-contract.nix;

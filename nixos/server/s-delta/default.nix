@@ -39,6 +39,7 @@ in
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
     profiles.nixos.network.edge-ingress
+    profiles.nixos.network.edge-egress
 
     ./base.nix
     ./impermanence.nix
@@ -80,6 +81,7 @@ in
     preprod = {
       enable = true;
       isLighthouse = true;
+      edgeEgress = true;
       listenPort = 4242;
       sopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
     };

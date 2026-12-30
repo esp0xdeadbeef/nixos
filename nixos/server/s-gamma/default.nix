@@ -30,6 +30,7 @@ in
     # reach all three cluster ingress endpoints.
     profiles.nixos.network.nebula-cluster
     profiles.nixos.network.edge-ingress
+    profiles.nixos.network.edge-egress
     profiles.nixos.network.edge-deploy-target
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.nix.remote-builder-client
@@ -78,6 +79,7 @@ in
   local.network.nebula-clusters = {
     preprod = {
       enable = true;
+      edgeEgress = true;
       listenPort = 4250;
       sopsFile = relativeRepo.sourcePath "secrets/s-gamma-preprod-nebula.yaml";
     };

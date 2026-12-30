@@ -143,6 +143,12 @@ let
           description = "UDP listen port for this host on the ${name} overlay; distinct per host behind shared NAT.";
         };
 
+        edgeEgress = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Route/SNAT this overlay's traffic to the public internet from the edge host; only preprod may opt in (URS-83 forbids prod egress).";
+        };
+
         runtimeFiles = {
           enable = lib.mkOption {
             type = lib.types.bool;
@@ -284,6 +290,10 @@ in
         {
           assertion = !entry.instance.runtimeFiles.enable || (entry.instance.runtimeFiles.caFile != "" && entry.instance.runtimeFiles.certFile != "" && entry.instance.runtimeFiles.keyFile != "" && entry.instance.runtimeFiles.endpointFile != "");
           message = "local.network.nebula-clusters.${entry.name}: runtimeFiles.enable requires caFile, certFile, keyFile and endpointFile.";
+        }
+        {
+          assertion = !(entry.instance.edgeEgress && entry.name == "prod");
+          message = "local.network.nebula-clusters.${entry.name}: edgeEgress is forbidden for prod (URS-83 / prodOffline); prod must have no internet egress.";
         }
       ])
       perInstance);
