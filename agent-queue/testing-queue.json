@@ -14,20 +14,6 @@
       ]
     },
     {
-      "id": "p2-build-cache-vm-and-cache-service",
-      "repo": "nixos",
-      "priority": "P210",
-      "branch": "testing",
-      "task": "Stand up and activate the fleet build/cache service: decide/record cache server choice (nix-serve/Attic/harmonia), dedicated s-cache guest or approved alternative with measured disk/CPU/memory limits on s-sigma, persistent signing key in SOPS, serving over Nebula, shared client substituter profile with fail-soft fallback, nightly prebuild/warm timer, GC roots/pins, NFS/NAS storage path instead of CIFS, builder offload/substitute settings, and removal of stale nix-ssh backup/duplicate cache sketch.",
-      "acceptance": "Cache VM/service declaratively wired; signing key not regenerated per boot; warm timer and GC pinning tested; clients degrade to local build when cache down; s-sigma/s-tau builder/substitute state verified; restore/recreate test documented.",
-      "acceptance_checks": [
-        "nix eval/build cache profiles",
-        "nix path-info/prebuild smoke test",
-        "client cache-down fallback test",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-cache-hooks-reflectors-multisite",
       "repo": "nixos",
       "priority": "P211",
