@@ -14,19 +14,6 @@
       ]
     },
     {
-      "id": "p2-k3s-dynamic-infra-monitoring",
-      "repo": "nixos",
-      "priority": "P215",
-      "branch": "testing",
-      "task": "Complete the boring dynamic infrastructure layer beyond the base k3s platform: dynamic online-node inventory/labels and cordon/offline handling, zero-token monitoring/self-checking healthchecks across sites/hosts/clusters, delivery/agent-boundary checks, and phased migration of remaining stateless/operator services; document decisions and what remains on NixOS physical roles.",
-      "acceptance": "Inventory/labeler and monitoring checks tested; host/cluster failover and self-check evidence recorded; agent-boundary negative tests pass; open decisions recorded.",
-      "acceptance_checks": [
-        "nix eval monitoring/inventory profiles",
-        "hermetic node-label/liveness tests",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-vm-secret-bootstrap-migration",
       "repo": "nixos",
       "priority": "P216",
