@@ -2,6 +2,8 @@
 {
   imports = [
     (import ../../nixos-shell-vm-inventory.nix {
+      # Keep s-tau's k3s guests out of this host's generation closure.
+      excludeInstances = [ "s-k3s-tau" "s-k3s-tau-prod" "s-k3s-tau-testing" ];
       # Preserve the legacy host's automatic-start authority during migration.
       # Roll out sigma before tau (see s-tau): the one-hour offset keeps the
       # external etcd members from restarting at the same time.

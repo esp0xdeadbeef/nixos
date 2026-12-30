@@ -15,15 +15,26 @@ let
       exec python3 ${./check-k3s-supply.py} --file ${lib.escapeShellArg cfg.contractFile} --environment ${lib.escapeShellArg cfg.environment}
     '';
   };
-  internalCidrs = [
+  internalCidrs4 = [
     "10.0.0.0/8"
     "172.16.0.0/12"
     "192.168.0.0/16"
     "100.64.0.0/10"
-    "fd00::/8"
-    "::1/128"
     "127.0.0.0/8"
   ];
+  internalCidrs6 = [
+    "fd00::/8"
+    "::1/128"
+  ];
+  defaultContract = pkgs.writeText "k3s-supply-${cfg.environment}.json" (builtins.toJSON {
+    mode = "decoupled";
+    registry = cfg.internalRegistry;
+    cache = cfg.internalCache;
+    supplyLayer = cfg.supplyLayer;
+    endpoints = [ cfg.internalRegistry cfg.internalCache ];
+    publicInternet = false;
+    customerProtectedState = false;
+  });
 in
 {
   options.local.k3sSupply = {
@@ -39,8 +50,8 @@ in
     };
     contractFile = lib.mkOption {
       type = lib.types.str;
-      default = "/run/secrets/k3s-supply.json";
-      description = "Runtime SOPS-materialized decoupled supply contract (no secret values in repo).";
+      default = toString defaultContract;
+      description = "Decoupled supply contract; generated from internal options by default, overridable with runtime SOPS material.";
     };
     supplyLayer = lib.mkOption {
       type = lib.types.str;
@@ -112,10 +123,19 @@ in
       iptables -N AUTOPERSIST_OFFLINE_EGRESS 2>/dev/null || iptables -F AUTOPERSIST_OFFLINE_EGRESS
       iptables -A AUTOPERSIST_OFFLINE_EGRESS -o lo -j ACCEPT
       iptables -A AUTOPERSIST_OFFLINE_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-      ${lib.concatMapStringsSep "\n" (cidr: "iptables -A AUTOPERSIST_OFFLINE_EGRESS -d ${cidr} -j ACCEPT") internalCidrs}
+      ${lib.concatMapStringsSep "\n" (cidr: "iptables -A AUTOPERSIST_OFFLINE_EGRESS -d ${cidr} -j ACCEPT") internalCidrs4}
       iptables -A AUTOPERSIST_OFFLINE_EGRESS -j DROP
       iptables -C OUTPUT -j AUTOPERSIST_OFFLINE_EGRESS 2>/dev/null ||
         iptables -I OUTPUT 1 -j AUTOPERSIST_OFFLINE_EGRESS
+      if command -v ip6tables >/dev/null 2>&1; then
+        ip6tables -N AUTOPERSIST_OFFLINE_EGRESS6 2>/dev/null || ip6tables -F AUTOPERSIST_OFFLINE_EGRESS6
+        ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -o lo -j ACCEPT
+        ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+        ${lib.concatMapStringsSep "\n" (cidr: "ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -d ${cidr} -j ACCEPT") internalCidrs6}
+        ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -j DROP
+        ip6tables -C OUTPUT -j AUTOPERSIST_OFFLINE_EGRESS6 2>/dev/null ||
+          ip6tables -I OUTPUT 1 -j AUTOPERSIST_OFFLINE_EGRESS6
+      fi
     '');
   };
 }
