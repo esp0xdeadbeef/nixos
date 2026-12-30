@@ -1,19 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-s-tau-build-missing-cobalt-secret-and-ollama-overlay",
-      "repo": "nixos",
-      "priority": "P000",
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator-session",
-      "task": "Fix the P0 s-tau NixOS build/eval breakage reported by the operator. Building nixosConfigurations.s-tau.config.system.build.toplevel failed first with sops-nix assertions 'Cannot find path .../secrets/k3s-cobalt-cluster.yaml set in sops.secrets.k3s_cobalt_*' because the incomplete isolated s-k3s-cobalt host/VM entry referenced a SOPS file that never existed; the VM entry was already removed from the inventory but the host module, cluster data, testing-lane list, docs, .sops.yaml rule and check script still referenced it. After removing that stale host the next eval error was 'attribute ollamaForHost missing' in the s-llm-inference container because its nested NixOS container config evaluated a fresh nixpkgs without the host overlays. Remove the unprovisioned s-k3s-cobalt host and all stale references, and make the s-llm-inference container inherit the host overlays so ollamaForHost/pkgs.unstable resolve. Validate the exact s-tau build/eval on s-tau (warm cache) and confirm the touched k3s context checks stay consistent.",
-      "acceptance": "Show the root-cause fixes (removed unprovisioned s-k3s-cobalt host/references; container inherits host overlays), run nix eval --no-write-lock-file --raw '.#nixosConfigurations.s-tau.config.system.build.toplevel.drvPath' on s-tau successfully (and/or nix build with the same attribute), verify the ollama package resolves in the container config and no k3s-cobalt-cluster SOPS path assertions remain; show check-k3s-contexts consistency and the queue JSON validator passing.",
-      "verify_hosts": [
-        "s-tau"
-      ]
-    },
-    {
       "id": "p0-infra-service-failure-mail",
       "repo": "nixos",
       "priority": "P000",
