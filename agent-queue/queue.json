@@ -321,6 +321,20 @@
       "acceptance_checks": [
         "concrete infra test run against affected host/service with exact commands and observed output"
       ]
+    },
+    {
+      "id": "p0-meet-gpu-transcription-batch",
+      "repo": "nixos",
+      "priority": "P009",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Finish GPU-backed batch transcription for Galene meet recordings. Current state on s-gamma: rooms with 3+ presenters auto-record via the patched Galene package to /persist/srv/galene/recordings/<room>/; recordings stay downloadable via /recordings/<room>/ with admin Basic auth; cleanup keeps unprocessed recordings until transcript.txt exists; the CPU whisper timer/model was removed on purpose. Do not transcribe on the s-gamma CPU. Add an OpenAI-compatible audio transcription endpoint (/v1/audio/transcriptions) on the GPU inference host (s-llm-inference container on s-tau P100, or the approved GPU backend; verify P100/CUDA support; prefer whisper.cpp CUDA or a backend proven to support sm_60; keep text Ollama separate). Pin/download model files declaratively; never commit large binaries or fetch unpinned weights. Build the batch/queue path so completed recordings (file no longer open) are sent to the transcription endpoint; on success write per-participant .txt and combined transcript.txt in the room directory; retry safely on failure and never delete a recording before a transcript exists. Support pushing from the web host and/or a cluster CronJob/worker; use SOPS/internal auth, no public exposure, and no secrets in logs/tests/repo; document the chosen route and firewall/network allowlist. Validate with hermetic tests (fake endpoint) and a targeted NixOS eval/build; do not touch protected prod-network/prod or prod-network/current paths.",
+      "acceptance": "OpenAI-compatible GPU STT endpoint declared/deployed on the inference host with a pinned model and verified P100/CUDA backend; batch worker/timer or cluster CronJob sends closed recordings, writes per-participant and combined transcript.txt, retries failures, and never deletes pending recordings; network path/auth documented and firewalled; no CPU transcription on s-gamma and no protected prod-network changes. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
+      "acceptance_checks": [
+        "concrete infra test run against affected host/service with exact commands and observed output"
+      ]
     }
   ]
 }
