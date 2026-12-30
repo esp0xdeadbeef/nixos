@@ -13,7 +13,9 @@ grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
 1. **Start at off/none**: every task attempt, translator/segmenter, segment
    executor, post-check and pre-prod validator begins with thinking `off`.
    The whole attempt is retried at the same/lower tier before escalating, so
-   the cheap `off` agents get several tries first.
+   the cheap `off` agents get several tries first; after a deterministic
+   post-change check failure that survives same-level repair, duplicate
+   same-level attempts are skipped and the ladder escalates.
 2. **Translate/segment**: one non-interactive `pi --print` call turns the
    immutable task goal + mandatory P0 context into 1..12 concrete JSON
    segments (ids, instructions, acceptance, `depends_on`, optional per-segment
@@ -38,12 +40,25 @@ grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
    with `fix(parse-selfcheck): ...`, and the worker re-parses before
    continuing. `.githooks/pre-commit` rejects syntax-broken staged Python, so
    relying on this hatch as a shortcut is not allowed.
-5. **Post-check + pre-prod validation**: after segment integration
+5. **Deterministic post-change checks**: before any LLM post-check, the worker
+   runs hard checks over the changed files: `nixpkgs-fmt --check` and
+   `nix-instantiate --parse` for changed `.nix`, `shellcheck --severity=error`
+   for changed `.sh`, and for changed host/config tasks it resolves affected
+   hosts/units (path, task/acceptance hostnames, error unit names, or explicit
+   `verify_hosts`/`verify_units`) and realises only those systemd service
+   script derivations (`nix eval` context -> `nix-store --realise`, never a full
+   host closure or `nixos-rebuild`). On failure it writes `checks.json` and
+   spawns a same-thinking-level repair agent restricted to the changed files,
+   committing `fix(deterministic-check): ...` and re-running the checks before
+   continuing.
+6. **Post-check + pre-prod validation**: after segment integration
    (cherry-pick, dependency waves), the post-check reviews the integrated diff
-   against the parent task/acceptance at the current ladder level. Every
-   `P000`-`P099` item and every post-check that needs runtime validation then
-   runs the read-only validation agent (also on the ladder) before the push.
-6. **Single verified push**: queue consumption and branch pushes are serialized
+   and deterministic check results against the parent task/acceptance at the
+   current ladder level. Every `P000`-`P099` item and every post-check that
+   needs runtime validation then runs the read-only validation agent (also on
+   the ladder) before the push; its `ok=true` requires non-empty evidence and
+   explicit commands with observed results.
+7. **Single verified push**: queue consumption and branch pushes are serialized
    by global gates; before pushing, the task branch is rebased onto the latest
    remote branch. The worker verifies the remote contains the solution commit
    and the working tree is clean, and only then marks the task `done`.
@@ -51,8 +66,9 @@ grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
 For each task the worker still writes `/persist/agent-queue/jobs/<task>/goal.md`
 and a fresh mandatory-doc snapshot at
 `/persist/agent-queue/jobs/<task>/p0-context.md` (outside the repo), plus
-`segments.json`, `postcheck.json`, `validation.json` and per-segment
-`segments/<id>/` artifacts. The mandatory docs are inlined in full for every
+`segments.json`, `checks.json`, `postcheck.json`, `validation.json` and
+per-segment `segments/<id>/` artifacts (plus `deterministic-check.json` when a
+same-level repair was needed). The mandatory docs are inlined in full for every
 segment goal so no agent relies on choosing to read them. The worker timeout
 aligns with the 24 h goal loop cap (default 25 h including grace) and can be
 overridden per task with `timeout_seconds`; one-shot phases and segments have
@@ -154,6 +170,10 @@ they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
   `notify_targets`, string or list). Values are sanitized before logging or
   notifying; task/acceptance text is never copied into notifications.
 - Optional `push` (default `true`).
+- Optional `verify_hosts` / `verify_units` (string or list) declare extra
+  NixOS hosts/service units to include in the deterministic targeted build
+  checks; hostnames and failing unit names mentioned in `task`/`acceptance`
+  are also detected, but explicit fields avoid ambiguity for shared modules.
 - The worker clones fresh under `/persist/agent-queue/jobs/` and pushes the
   result to the target branch. Missing task branches are created locally from
   `main` (`testing` for `P200`-`P999`, `preprod/<id>` or the explicit

@@ -137,6 +137,12 @@ SEGMENT_TIMEOUT_SECONDS = float(
 ONE_SHOT_TIMEOUT_SECONDS = float(
     os.environ.get("AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS", "1800")
 )
+CHECK_COMMAND_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_CHECK_TIMEOUT_SECONDS", "300")
+)
+NIX_CHECK_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_NIX_CHECK_TIMEOUT_SECONDS", "600")
+)
 # The goal extension allows up to 24 h per goal. Give the RPC process a small
 # grace beyond that cap instead of killing a live goal loop after one hour.
 GOAL_LOOP_MAX_SECONDS = 24 * 60 * 60
@@ -206,6 +212,19 @@ P0_MANDATORY_DOCS = (
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 QUERY_RE = re.compile(r"\?[^\s'\"<>]+")
+HOST_PATH_RE = re.compile(
+    r"^nixos/(?:virtual-machine/nixos-shell-vm|server|laptop)/([^/]+)/"
+)
+HOST_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9_])([sl]-[a-z0-9][a-z0-9-]*)")
+UNIT_SCRIPT_DRV_RE = re.compile(
+    r"unit-script-([A-Za-z0-9@_.-]+?)-start(?:\.drv)?\b"
+)
+UNIT_SERVICE_DRV_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])unit-([A-Za-z0-9@_.-]+)\.service(?:\.drv)?\b"
+)
+SERVICE_NAME_RE = re.compile(
+    r'systemd\.services\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*='
+)
 
 ASKPASS_SCRIPT = """#!/bin/sh
 set -eu
@@ -227,6 +246,10 @@ class GoalRejected(ValueError):
 
 class GoalRPCError(RuntimeError):
     """The RPC goal run failed or did not produce a verified escape."""
+
+
+class DeterministicCheckError(GoalRPCError):
+    """A deterministic post-change check still failed after repair."""
 
 
 class GoalTimeoutError(RuntimeError):
@@ -1429,6 +1452,7 @@ def run_post_check(
     askpass: Path,
     *,
     thinking: str = "off",
+    checks: dict | None = None,
 ) -> dict:
     stat_proc = run_git(
         ["diff", "--stat", f"{base_head}..{head}"],
@@ -1448,11 +1472,15 @@ def run_post_check(
     diff = diff_proc.stdout if diff_proc.returncode == 0 else ""
     if len(diff) > 60000:
         diff = diff[:60000] + "\n[diff truncated]\n"
+    checks_json = json.dumps(checks or {}, sort_keys=True)
+    if len(checks_json) > 4000:
+        checks_json = checks_json[:4000] + "\n[checks truncated]"
     prompt = (
         "You are the POST-CHECK reviewer for a completed agent-queue item. "
         f"Current thinking level is `{thinking}`; start with `off` and let the worker escalate "
         "only when repeated failures show it is necessary. "
-        "Review the immutable task and acceptance against the integrated diff. "
+        "Review the immutable task and acceptance against the integrated diff and the "
+        "deterministic check results. "
         "Do not modify files. Return ONLY JSON: "
         '{"ok": true|false, "issues": ["..."], "needs_validation": true|false, "validation_hint": "..."}\n'
         "ok=true only when the diff plausibly satisfies the task and acceptance with no obvious "
@@ -1460,6 +1488,7 @@ def run_post_check(
         "needs_validation=true when runtime tests, builds or acceptance commands must be run "
         "before prod testing.\n\n"
         "## Parent goal (immutable)\n" + goal_text + "\n\n"
+        "## Deterministic checks\n" + checks_json + "\n\n"
         "## Integrated diff stat\n" + stat + "\n\n"
         "## Integrated diff\n" + diff
     )
@@ -1503,17 +1532,25 @@ def run_preprod_validation(
     task_env: dict[str, str],
     *,
     thinking: str = "off",
+    checks: dict | None = None,
 ) -> dict:
     hint = str(postcheck.get("validation_hint") or "")
+    checks_json = json.dumps(checks or {}, sort_keys=True)
+    if len(checks_json) > 4000:
+        checks_json = checks_json[:4000] + "\n[checks truncated]"
     prompt = (
         "You are the pre-prod validation agent for a completed agent-queue item. "
         f"Current thinking level is `{thinking}`; start with `off` and escalate only when needed. "
         "Use bash/read/grep/find/ls only: run the acceptance checks and tests needed before "
-        "the change is pushed/deployed to prod testing. Do not edit files, do not commit, "
-        "do not push, and leave the working tree clean. Return ONLY JSON: "
+        "the change is pushed/deployed to prod testing. The worker already ran the "
+        "deterministic checks below; verify their commands/results and run any remaining "
+        "acceptance checks. Do not edit files, do not commit, do not push, and leave the "
+        "working tree clean. ok=true requires non-empty evidence and explicit commands "
+        "with the observed result. Return ONLY JSON: "
         '{"ok": true|false, "evidence": "...", "commands": ["..."]}\n\n'
         f"Validation hint from max post-check: {hint or '(none)'}\n"
         f"Post-check JSON: {json.dumps(postcheck)}\n\n"
+        "## Deterministic checks\n" + checks_json + "\n\n"
         "## Parent goal (immutable)\n" + goal_text
     )
     output = run_pi_once(
@@ -1529,10 +1566,15 @@ def run_preprod_validation(
     obj = extract_json_object(output)
     if not isinstance(obj, dict) or not isinstance(obj.get("ok"), bool):
         raise GoalRPCError("pre-prod validation returned invalid JSON (missing boolean ok)")
+    commands = [
+        str(item)
+        for item in (obj.get("commands") if isinstance(obj.get("commands"), list) else [])
+        if str(item).strip()
+    ]
     result = {
         "ok": bool(obj["ok"]),
-        "evidence": str(obj.get("evidence") or ""),
-        "commands": obj.get("commands") if isinstance(obj.get("commands"), list) else [],
+        "evidence": str(obj.get("evidence") or "").strip(),
+        "commands": commands,
     }
     (job_dir / "validation.json").write_text(
         json.dumps(result, indent=2) + "\n", encoding="utf-8"
@@ -1540,6 +1582,14 @@ def run_preprod_validation(
     if not result["ok"]:
         detail = result["evidence"][:500] or "validation reported failure"
         raise GoalRPCError(f"pre-prod validation failed: {detail}")
+    if not result["evidence"]:
+        raise GoalRPCError(
+            "pre-prod validation failed: empty evidence without observed result"
+        )
+    if not result["commands"]:
+        raise GoalRPCError(
+            "pre-prod validation failed: no explicit commands/evidence"
+        )
     return result
 
 
@@ -1695,6 +1745,465 @@ def repair_python_parse_errors(
     )
     log.flush()
     return new_head
+
+
+def task_named_list(task: dict, key: str) -> list[str]:
+    raw = task.get(key)
+    values = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
+    out: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        cleaned = value.strip()
+        if cleaned and re.fullmatch(r"[A-Za-z0-9@_.-]{1,120}", cleaned):
+            if cleaned not in out:
+                out.append(cleaned)
+    return out
+
+
+def candidate_check_hosts(task: dict, changed_files: list[str]) -> list[str]:
+    hosts: set[str] = set(task_named_list(task, "verify_hosts"))
+    for rel in changed_files:
+        match = HOST_PATH_RE.match(rel)
+        if match:
+            hosts.add(match.group(1))
+    text = f"{task.get('task', '')}\n{task.get('acceptance', '')}"
+    for match in HOST_CANDIDATE_RE.finditer(text):
+        token = match.group(1)
+        while token:
+            if len(token) >= 3 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", token):
+                hosts.add(token)
+            if "-" not in token:
+                break
+            token = token.rsplit("-", 1)[0]
+            if len(token) < 3:
+                break
+    return sorted(hosts)
+
+
+def candidate_check_units(
+    task: dict, changed_files: list[str], repo_dir: Path
+) -> list[str]:
+    units: set[str] = set(task_named_list(task, "verify_units"))
+    text = f"{task.get('task', '')}\n{task.get('acceptance', '')}"
+    for pattern in (UNIT_SCRIPT_DRV_RE, UNIT_SERVICE_DRV_RE):
+        for match in pattern.finditer(text):
+            units.add(match.group(1))
+    for rel in changed_files:
+        if not rel.endswith(".nix"):
+            continue
+        path = repo_dir / rel
+        try:
+            content = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for match in SERVICE_NAME_RE.finditer(content):
+            name = match.group(1) or match.group(2)
+            if name:
+                units.add(name)
+    return sorted(
+        unit
+        for unit in units
+        if re.fullmatch(r"[A-Za-z0-9@_.-]{1,120}", unit)
+    )
+
+
+def changed_files_between(
+    repo_dir: Path,
+    base_head: str,
+    head: str,
+    cfg: GitConfig,
+    askpass: Path,
+) -> list[str]:
+    proc = run_git(
+        ["diff", "--name-only", "--diff-filter=ACMR", f"{base_head}..{head}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            "failed to list changed files: "
+            + (git_failure_detail(proc, cfg) or "unknown error")
+        )
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def sanitize_check_output(
+    text: object, cfg: GitConfig | None = None, limit: int = 4000
+) -> str:
+    value = str(text or "")
+    if cfg is not None:
+        if cfg.endpoint:
+            value = value.replace(cfg.endpoint, "<internal-git-endpoint>")
+            value = value.replace(
+                cfg.endpoint.rstrip("/"), "<internal-git-endpoint>"
+            )
+        if cfg.psk:
+            value = value.replace(cfg.psk, "<redacted>")
+        if cfg.previous_psk:
+            value = value.replace(cfg.previous_psk, "<redacted>")
+    value = URL_RE.sub("<url>", value)
+    value = QUERY_RE.sub("", value)
+    return value[-limit:] if len(value) > limit else value
+
+
+def run_check_command(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    timeout: float,
+    env_extra: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess:
+    e = env()
+    if env_extra:
+        e.update(env_extra)
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            env=e,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(
+            cmd, 127, "", f"command not found: {cmd[0]}"
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout or ""
+        err = exc.stderr or ""
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", "replace")
+        if isinstance(err, bytes):
+            err = err.decode("utf-8", "replace")
+        return subprocess.CompletedProcess(
+            cmd,
+            124,
+            str(out),
+            f"{err}\ncommand timed out after {timeout:g}s".strip(),
+        )
+
+
+def check_record(
+    name: str,
+    command: list[str],
+    proc: subprocess.CompletedProcess,
+    cfg: GitConfig,
+    *,
+    include_output: bool = True,
+) -> dict:
+    combined = (proc.stdout or "") + (
+        "\n" + proc.stderr if proc.stderr else ""
+    )
+    output = "" if proc.returncode == 0 and not include_output else sanitize_check_output(
+        combined, cfg
+    )
+    return {
+        "name": name,
+        "ok": proc.returncode == 0,
+        "command": list(command),
+        "returncode": proc.returncode,
+        "output": output,
+    }
+
+
+def nix_check_targets_expression(hosts: list[str], units: list[str]) -> str:
+    nix_list = lambda values: "[ " + " ".join(json.dumps(value) for value in values) + " ]"
+    return (
+        "let\n"
+        "  f = builtins.getFlake (toString ./.);\n"
+        f"  hosts = {nix_list(hosts)};\n"
+        f"  units = {nix_list(units)};\n"
+        "  existing = builtins.filter (h: builtins.hasAttr h f.nixosConfigurations) hosts;\n"
+        "  contextDrvs = value: builtins.filter "
+        "(p: builtins.match \".*\\\\.drv\" p != null) "
+        "(builtins.attrNames (builtins.getContext value));\n"
+        "  unitDrvs = h: u: let svc = "
+        "f.nixosConfigurations.${h}.config.systemd.services.${u} or null; "
+        "in if svc == null then [] else contextDrvs (svc.script or \"\");\n"
+        "  perHost = h: builtins.listToAttrs (map "
+        "(u: { name = u; value = unitDrvs h u; }) units);\n"
+        "in builtins.listToAttrs (map "
+        "(h: { name = h; value = perHost h; }) existing)\n"
+    )
+
+
+def format_failed_checks(checks: dict, limit: int = 4000) -> str:
+    lines: list[str] = []
+    for item in checks.get("checks", []):
+        if not isinstance(item, dict) or item.get("ok"):
+            continue
+        command = " ".join(str(part) for part in item.get("command", [])[:6])
+        output = str(item.get("output") or "").strip()
+        lines.append(
+            f"- {item.get('name', 'check')} exit={item.get('returncode')}: {command}"
+            + (f"\n{output}" if output else "")
+        )
+    text = "\n".join(lines)
+    return text[-limit:] if len(text) > limit else text
+
+
+def run_deterministic_checks(
+    task: dict,
+    repo_dir: Path,
+    base_head: str,
+    head: str,
+    job_dir: Path,
+    timeout: float,
+    cfg: GitConfig,
+    askpass: Path,
+    log,
+) -> dict:
+    changed = changed_files_between(
+        repo_dir, base_head, head, cfg, askpass
+    )
+    checks: list[dict] = []
+    nix_files = [
+        rel
+        for rel in changed
+        if rel.endswith(".nix") and (repo_dir / rel).is_file()
+    ]
+    if nix_files:
+        cmd = ["nixpkgs-fmt", "--check", *nix_files]
+        proc = run_check_command(
+            cmd,
+            cwd=repo_dir,
+            timeout=min(timeout, CHECK_COMMAND_TIMEOUT_SECONDS),
+        )
+        checks.append(check_record("nix-format", cmd, proc, cfg))
+        for rel in nix_files:
+            cmd = ["nix-instantiate", "--parse", rel]
+            proc = run_check_command(
+                cmd,
+                cwd=repo_dir,
+                timeout=min(timeout, CHECK_COMMAND_TIMEOUT_SECONDS),
+            )
+            checks.append(
+                check_record(
+                    f"nix-parse:{rel}",
+                    cmd,
+                    proc,
+                    cfg,
+                    include_output=False,
+                )
+            )
+    shell_files = [
+        rel
+        for rel in changed
+        if rel.endswith(".sh") and (repo_dir / rel).is_file()
+    ]
+    if shell_files:
+        cmd = ["shellcheck", "--severity=error", *shell_files]
+        proc = run_check_command(
+            cmd,
+            cwd=repo_dir,
+            timeout=min(timeout, CHECK_COMMAND_TIMEOUT_SECONDS),
+        )
+        checks.append(check_record("shellcheck", cmd, proc, cfg))
+    hosts = candidate_check_hosts(task, changed)
+    units = candidate_check_units(task, changed, repo_dir)
+    targets: dict = {}
+    explicit_verify = bool(
+        task_named_list(task, "verify_hosts")
+        or task_named_list(task, "verify_units")
+    )
+    if (nix_files or explicit_verify) and hosts and units:
+        expr = nix_check_targets_expression(hosts, units)
+        cmd = ["nix", "eval", "--impure", "--json", "--expr", expr]
+        proc = run_check_command(
+            cmd,
+            cwd=repo_dir,
+            timeout=min(timeout, CHECK_COMMAND_TIMEOUT_SECONDS),
+        )
+        checks.append(
+            check_record(
+                "nix-eval-targets",
+                ["nix", "eval", "--impure", "--json", "--expr", "<targets>"],
+                proc,
+                cfg,
+            )
+        )
+        if proc.returncode == 0:
+            try:
+                parsed = json.loads(proc.stdout or "{}")
+                if isinstance(parsed, dict):
+                    targets = parsed
+            except json.JSONDecodeError:
+                checks.append(
+                    {
+                        "name": "nix-eval-targets-json",
+                        "ok": False,
+                        "command": ["nix", "eval", "--json"],
+                        "returncode": 1,
+                        "output": "invalid JSON from nix eval",
+                    }
+                )
+    drvs: list[str] = []
+    for host_map in targets.values():
+        if not isinstance(host_map, dict):
+            continue
+        for drv_list in host_map.values():
+            if not isinstance(drv_list, list):
+                continue
+            for drv in drv_list:
+                if (
+                    isinstance(drv, str)
+                    and drv.startswith("/nix/store/")
+                    and drv.endswith(".drv")
+                    and drv not in drvs
+                ):
+                    drvs.append(drv)
+    if drvs:
+        cmd = ["nix-store", "--realise", *drvs]
+        proc = run_check_command(
+            cmd,
+            cwd=repo_dir,
+            timeout=min(timeout, NIX_CHECK_TIMEOUT_SECONDS),
+        )
+        checks.append(check_record("nix-realise-targets", cmd, proc, cfg))
+    result = {
+        "ok": all(item.get("ok") for item in checks),
+        "checks": checks,
+        "hosts": hosts,
+        "units": units,
+        "changed_files": changed,
+        "targets": targets,
+    }
+    checks_path = job_dir / "checks.json"
+    checks_path.write_text(
+        json.dumps(result, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    failed = [item for item in checks if not item.get("ok")]
+    if failed:
+        log.write(
+            f"[{now()}] deterministic checks failed: "
+            + ", ".join(str(item.get("name")) for item in failed)
+            + f" (hosts={','.join(hosts) or '-'} units={','.join(units) or '-'})\n"
+        )
+    else:
+        log.write(
+            f"[{now()}] deterministic checks ok: {len(checks)} check(s), "
+            f"{len(drvs)} target derivations "
+            f"(hosts={','.join(hosts) or '-'} units={','.join(units) or '-'})\n"
+        )
+    log.flush()
+    return result
+
+
+def repair_deterministic_checks(
+    task: dict,
+    goal_text: str,
+    repo_dir: Path,
+    base_head: str,
+    head: str,
+    checks: dict,
+    job_dir: Path,
+    timeout: float,
+    task_env: dict[str, str],
+    cfg: GitConfig,
+    askpass: Path,
+    log,
+    *,
+    thinking: str,
+) -> tuple[str, dict]:
+    changed = set(checks.get("changed_files") or [])
+    failed_text = format_failed_checks(checks)
+    prompt = (
+        "You are the deterministic self-check repair agent for the agent queue. "
+        f"Current thinking level is `{thinking}`. A hard post-change check failed. "
+        "Fix ONLY the cause of the failing check in the already changed files, "
+        "using the exact command/output evidence below. Do not push, do not touch "
+        "unrelated files, do not touch protected prod-network paths/secrets or the "
+        "queue, and leave the working tree clean. Commit the repair with a subject "
+        "starting `fix(deterministic-check):`. Return ONLY JSON: "
+        '{"fixed": true, "files": ["..."]}.\n\n'
+        f"## Changed files\n{', '.join(sorted(changed)) or '(none)'}\n\n"
+        f"## Failing checks\n{failed_text or '(no details)'}\n\n"
+        "## Parent goal (immutable)\n" + goal_text
+    )
+    output = run_pi_once(
+        "deterministic-repair",
+        prompt,
+        repo_dir,
+        job_dir,
+        thinking=thinking,
+        timeout=min(timeout, ONE_SHOT_TIMEOUT_SECONDS),
+        tools="read,edit,write,bash,grep,find,ls",
+        task_env=task_env,
+    )
+    obj = extract_json_object(output)
+    if not isinstance(obj, dict) or obj.get("fixed") is not True:
+        raise DeterministicCheckError(
+            "deterministic repair agent did not report fixed=true"
+        )
+    ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+    new_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    if new_head == head:
+        raise DeterministicCheckError(
+            "deterministic repair agent did not create a new commit"
+        )
+    touched = set(
+        changed_files_between(repo_dir, head, new_head, cfg, askpass)
+    )
+    unrelated = sorted(touched - changed)
+    if unrelated:
+        raise DeterministicCheckError(
+            "deterministic repair touched unrelated file(s): "
+            + ", ".join(unrelated)
+        )
+    subject_proc = run_git(
+        ["log", "-1", "--format=%s", new_head],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    subject = subject_proc.stdout.strip() if subject_proc.returncode == 0 else ""
+    if not subject.startswith("fix(deterministic-check):"):
+        proc = run_git(
+            [
+                "commit",
+                "--amend",
+                "-m",
+                "fix(deterministic-check): repair failing checks",
+            ],
+            cwd=repo_dir,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "failed to label deterministic repair commit: "
+                + (git_failure_detail(proc, cfg) or "unknown error")
+            )
+        new_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    info = {
+        "deterministic_check": True,
+        "thinking": thinking,
+        "before_commit": head,
+        "after_commit": new_head,
+        "files": sorted(changed),
+        "failed_checks": [
+            item.get("name")
+            for item in checks.get("checks", [])
+            if isinstance(item, dict) and not item.get("ok")
+        ],
+    }
+    (job_dir / "deterministic-check.json").write_text(
+        json.dumps(info, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    log.write(
+        f"[{now()}] deterministic repair commit={new_head} "
+        f"files={','.join(sorted(changed))} thinking={thinking}\n"
+    )
+    log.flush()
+    return new_head, info
 
 
 def add_segment_worktree(
@@ -2895,9 +3404,18 @@ def run_task(
             solution: str | None = None
             postcheck: dict | None = None
             validation: dict | None = None
+            checks: dict | None = None
             feedback = ""
             last_error: Exception | None = None
+            skip_level: str | None = None
             for attempt_index, attempt_level in enumerate(ladder):
+                if skip_level == attempt_level:
+                    log.write(
+                        f"[{now()}] skipping duplicate level={attempt_level} "
+                        "attempt after deterministic check failure\n"
+                    )
+                    log.flush()
+                    continue
                 attempt_job_dir = (
                     job_dir if attempt_index == 0
                     else job_dir / f"attempt-{attempt_index + 1}"
@@ -2980,6 +3498,55 @@ def run_task(
                                     selfcheck_file
                                 )
                                 state["tasks"][task_id]["escape_hatch"] = True
+                        checks = run_deterministic_checks(
+                            task,
+                            repo_dir,
+                            base_head,
+                            solution,
+                            attempt_job_dir,
+                            timeout,
+                            cfg,
+                            askpass,
+                            log,
+                        )
+                        if not checks["ok"]:
+                            solution, _repair_info = repair_deterministic_checks(
+                                task,
+                                goal_text,
+                                repo_dir,
+                                base_head,
+                                solution,
+                                checks,
+                                attempt_job_dir,
+                                timeout,
+                                task_env,
+                                cfg,
+                                askpass,
+                                log,
+                                thinking=attempt_level,
+                            )
+                            checks = run_deterministic_checks(
+                                task,
+                                repo_dir,
+                                base_head,
+                                solution,
+                                attempt_job_dir,
+                                timeout,
+                                cfg,
+                                askpass,
+                                log,
+                            )
+                            if not checks["ok"]:
+                                raise DeterministicCheckError(
+                                    "deterministic check failed: "
+                                    + format_failed_checks(checks, limit=1200)
+                                )
+                        with STATE_LOCK:
+                            state["tasks"][task_id]["checks"] = {
+                                "ok": checks["ok"],
+                                "path": str(attempt_job_dir / "checks.json"),
+                                "count": len(checks.get("checks", [])),
+                            }
                         log.write(
                             f"[{now()}] post-check with model={MODEL} "
                             f"thinking={attempt_level}\n"
@@ -2997,6 +3564,7 @@ def run_task(
                             cfg,
                             askpass,
                             thinking=attempt_level,
+                            checks=checks,
                         )
                         with STATE_LOCK:
                             state["tasks"][task_id]["postcheck"] = postcheck
@@ -3015,11 +3583,28 @@ def run_task(
                                 timeout,
                                 task_env,
                                 thinking=attempt_level,
+                                checks=checks,
                             )
                             with STATE_LOCK:
                                 state["tasks"][task_id]["validation"] = validation
                     last_error = None
                     break
+                except DeterministicCheckError as exc:
+                    last_error = exc
+                    reason = sanitize_reason(str(exc))
+                    feedback += (
+                        f"- attempt {attempt_index + 1} at thinking `{attempt_level}` "
+                        f"failed deterministic checks: {reason}\n"
+                    )
+                    log.write(
+                        f"[{now()}] attempt {attempt_index + 1} level={attempt_level} "
+                        f"failed deterministic checks; skipping duplicate "
+                        f"level={attempt_level} attempts: {reason}\n"
+                    )
+                    log.flush()
+                    skip_level = attempt_level
+                    if attempt_index == len(ladder) - 1:
+                        raise
                 except (GoalRPCError, GoalTimeoutError, RuntimeError) as exc:
                     last_error = exc
                     reason = sanitize_reason(str(exc))
@@ -3034,7 +3619,7 @@ def run_task(
                     log.flush()
                     if attempt_index == len(ladder) - 1:
                         raise
-            if last_error is not None and solution is None:
+            if last_error is not None:
                 raise last_error
 
             if bool(task.get("push", True)) is False:
@@ -3179,6 +3764,8 @@ def selftest() -> int:
         "FAKE_PI_VALIDATE",
         "FAKE_PI_NEEDS_VALIDATION",
         "FAKE_PI_BROKEN_PY",
+        "FAKE_PI_DETERMINISTIC",
+        "FAKE_PI_DETERMINISTIC_STILL_BROKEN",
         "FAKE_NOTIFY_RECORD",
         "FAKE_NOTIFY_EXIT",
         "AGENT_QUEUE_NOTIFY_CMD",
@@ -3444,6 +4031,8 @@ if "--print" in sys.argv:
     elif phase == "validate":
         if os.environ.get("FAKE_PI_VALIDATE") == "reject":
             out = {"ok": False, "evidence": "validation selftest rejection", "commands": []}
+        elif os.environ.get("FAKE_PI_VALIDATE") == "empty":
+            out = {"ok": True, "evidence": "", "commands": []}
         else:
             out = {"ok": True, "evidence": "selftest validation passed", "commands": ["true"]}
     elif phase == "selfcheck":
@@ -3452,6 +4041,20 @@ if "--print" in sys.argv:
         subprocess.run(["git", "commit", "-q", "-m", "fix: repair python parse error"],
                        check=True)
         out = {"fixed": True, "files": ["bad.py"]}
+    elif phase == "deterministic-repair":
+        if os.environ.get("FAKE_PI_DETERMINISTIC") == "1":
+            if os.environ.get("FAKE_PI_DETERMINISTIC_STILL_BROKEN") == "1":
+                content = "{ broken = ; # again\\n"
+            else:
+                content = "{ }\\n"
+            Path("changed.nix").write_text(content, encoding="utf-8")
+            subprocess.run(["git", "add", "-A"], check=True)
+            subprocess.run(["git", "commit", "-q", "-m",
+                            "fix(deterministic-check): repair selftest file"],
+                           check=True)
+            out = {"fixed": True, "files": ["changed.nix"]}
+        else:
+            out = {"fixed": False, "files": []}
     else:
         out = {"ok": True}
     print(json.dumps(out))
@@ -3500,6 +4103,8 @@ if mode in ("success", "blocked"):
     out_file.write_text("work\\n", encoding="utf-8")
     if os.environ.get("FAKE_PI_BROKEN_PY") == "1":
         Path("bad.py").write_text("def broken(:\\n", encoding="utf-8")
+    if os.environ.get("FAKE_PI_DETERMINISTIC") == "1":
+        Path("changed.nix").write_text("{ broken = ;\\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], check=True)
     subject = ("solution: implement goal" if mode == "success"
                else "BLOCKED: upstream is down")
@@ -3838,6 +4443,21 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert clamp_thinking_level("max", "off") == "off"
         assert clamp_thinking_level("low", "high") == "low"
         assert clamp_thinking_level("none", "low") == "off"
+        sample_error = (
+            "error: Cannot build '/nix/store/x-unit-script-autopersist-sync-start.drv' "
+            "for nixos-system-s-k3s-tau-26.11 and nixos-system-s-k3s-sigma-26.11"
+        )
+        sample_task = {
+            "task": sample_error,
+            "acceptance": "verify",
+            "verify_units": ["autopersist-sync"],
+        }
+        sample_hosts = candidate_check_hosts(
+            sample_task,
+            ["nixos/virtual-machine/nixos-shell-vm/s-k3s-tau/autopersist.nix"],
+        )
+        assert "s-k3s-tau" in sample_hosts and "s-k3s-sigma" in sample_hosts, sample_hosts
+        assert "autopersist-sync" in candidate_check_units(sample_task, [], work)
 
         # Success: goal file, RPC dispatch, verified proof, push, queue removal,
         # and at-most-once second invocation. P0 direct-main is the exception.
@@ -3904,8 +4524,12 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert status_ok_local == "", "working tree should be clean after success"
         assert entry_ok.get("segments") == ["s1"]
         assert (job_ok / "segments.json").is_file()
+        assert (job_ok / "checks.json").is_file()
+        assert entry_ok.get("checks", {}).get("ok") is True
         assert (job_ok / "postcheck.json").is_file()
         assert (job_ok / "validation.json").is_file()
+        assert "## Deterministic checks" in (job_ok / "postcheck-prompt.md").read_text(encoding="utf-8")
+        assert "## Deterministic checks" in (job_ok / "validate-prompt.md").read_text(encoding="utf-8")
         worker_log_ok = (job_ok / "worker.log").read_text(encoding="utf-8")
         assert "attempt 1/3 level=off translate/segment" in worker_log_ok
         assert "post-check with model=" in worker_log_ok and "thinking=off" in worker_log_ok
@@ -4431,6 +5055,30 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ).stdout.splitlines()
         assert not any(subj.startswith("solution:") for subj in remote_subjects_vr)
 
+        # Validator ok without observed evidence/commands must not pass.
+        saved_ladder_ve = THINKING_LADDER
+        THINKING_LADDER = ["off"]
+        os.environ["FAKE_PI_VALIDATE"] = "empty"
+        try:
+            bare_ve, task_ve, state_ve, _record_ve, job_ve = run_case(
+                "validate-empty-evidence", "success"
+            )
+        finally:
+            os.environ["FAKE_PI_VALIDATE"] = "0"
+            THINKING_LADDER = saved_ladder_ve
+        entry_ve = state_ve["tasks"][task_ve["id"]]
+        assert entry_ve["status"] == "failed"
+        assert "empty evidence" in entry_ve.get("error", ""), entry_ve
+        assert (job_ve / "validation.json").is_file()
+        remote_subjects_ve = subprocess.run(
+            ["git", "--git-dir", str(bare_ve), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert not any(subj.startswith("solution:") for subj in remote_subjects_ve)
+
         # Segment queue grabber executes multiple segments in parallel lanes and
         # integrates both commits into one verified push.
         saved_ladder = THINKING_LADDER
@@ -4496,6 +5144,113 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout
         assert "fix(parse-selfcheck):" in selfcheck_subject
+
+        # Deterministic Nix checks: fail at off level, repair with exact
+        # evidence at the same level (not high), then verify targeted host
+        # service derivations without building full host closures.
+        original_check_runner = run_check_command
+        check_calls: list[list[str]] = []
+
+        def fake_check_runner(cmd, *, cwd, timeout, env_extra=None):
+            check_calls.append(list(cmd))
+            if cmd and cmd[0] in ("nixpkgs-fmt", "nix-instantiate"):
+                p = Path(cwd) / "changed.nix"
+                if p.is_file() and "broken" in p.read_text(encoding="utf-8"):
+                    return subprocess.CompletedProcess(
+                        cmd, 1, "", "selftest nix syntax failure"
+                    )
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if len(cmd) >= 2 and cmd[0] == "nix" and cmd[1] == "eval":
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    json.dumps(
+                        {
+                            "s-k3s-tau": {
+                                "autopersist-sync": [
+                                    "/nix/store/fake-autopersist-sync.drv"
+                                ]
+                            }
+                        }
+                    ),
+                    "",
+                )
+            if len(cmd) >= 2 and cmd[0] == "nix-store" and cmd[1] == "--realise":
+                return subprocess.CompletedProcess(cmd, 0, "selftest realised\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        globals()["run_check_command"] = fake_check_runner
+        os.environ["FAKE_PI_DETERMINISTIC"] = "1"
+        try:
+            bare_dc, task_dc, state_dc, record_dc, job_dc = run_case(
+                "deterministic-repair",
+                "success",
+                task_patch={
+                    "task": (
+                        "Fix the build failure for s-k3s-tau and s-k3s-sigma "
+                        "reported by unit-script-autopersist-sync-start.drv."
+                    ),
+                    "acceptance": "Show deterministic checks pass and push to main.",
+                    "verify_units": ["autopersist-sync"],
+                },
+            )
+        finally:
+            globals()["run_check_command"] = original_check_runner
+            os.environ.pop("FAKE_PI_DETERMINISTIC", None)
+            os.environ.pop("FAKE_PI_DETERMINISTIC_STILL_BROKEN", None)
+        entry_dc = state_dc["tasks"][task_dc["id"]]
+        assert entry_dc["status"] == "done", f"deterministic repair failed: {entry_dc}"
+        checks_dc = json.loads((job_dc / "checks.json").read_text(encoding="utf-8"))
+        assert checks_dc["ok"] is True, checks_dc
+        assert "s-k3s-tau" in checks_dc["hosts"] and "s-k3s-sigma" in checks_dc["hosts"]
+        assert "autopersist-sync" in checks_dc["units"]
+        assert (job_dc / "deterministic-check.json").is_file()
+        assert (job_dc / "deterministic-repair-prompt.md").is_file()
+        repair_dc = json.loads((job_dc / "deterministic-check.json").read_text(encoding="utf-8"))
+        assert repair_dc["thinking"] == "off"
+        assert read_bare_text(bare_dc, "changed.nix") == "{ }\n"
+        assert any(call[:2] == ["nix", "eval"] for call in check_calls), check_calls
+        assert any(call[:2] == ["nix-store", "--realise"] for call in check_calls), check_calls
+        log_dc = (job_dc / "worker.log").read_text(encoding="utf-8")
+        assert "deterministic checks failed" in log_dc
+        assert "deterministic repair commit=" in log_dc
+
+        # A deterministic failure that survives repair skips duplicate
+        # same-level retries instead of burning the whole off block again.
+        saved_ladder_dc = THINKING_LADDER
+        THINKING_LADDER = ["off", "off", "low"]
+        globals()["run_check_command"] = fake_check_runner
+        os.environ["FAKE_PI_DETERMINISTIC"] = "1"
+        os.environ["FAKE_PI_DETERMINISTIC_STILL_BROKEN"] = "1"
+        try:
+            bare_df, task_df, state_df, record_df, job_df = run_case(
+                "deterministic-failure",
+                "success",
+                task_patch={
+                    "task": "Fix s-k3s-tau unit-script-autopersist-sync-start.drv failure.",
+                    "acceptance": "Show deterministic checks pass and push to main.",
+                    "verify_units": ["autopersist-sync"],
+                },
+            )
+        finally:
+            THINKING_LADDER = saved_ladder_dc
+            globals()["run_check_command"] = original_check_runner
+            os.environ.pop("FAKE_PI_DETERMINISTIC", None)
+            os.environ.pop("FAKE_PI_DETERMINISTIC_STILL_BROKEN", None)
+        entry_df = state_df["tasks"][task_df["id"]]
+        assert entry_df["status"] == "failed"
+        assert "deterministic check failed" in entry_df.get("error", "")
+        assert record_count(record_df) == 2, f"duplicate off retry was not skipped: {record_count(record_df)}"
+        log_df = (job_df / "worker.log").read_text(encoding="utf-8")
+        assert "skipping duplicate level=off" in log_df
+        remote_subjects_df = subprocess.run(
+            ["git", "--git-dir", str(bare_df), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert not any(subj.startswith("solution:") for subj in remote_subjects_df)
 
         # Missing push: task disables push; commit exists locally but not remote.
         bare_mp, task_mp, state_mp, record_mp, job_mp = run_case(
@@ -4725,8 +5480,9 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "P100-P199 preprod/task-branch route, P200-P999 testing-branch route, "
             "short priority forms rejected, cross-band event metadata/dedup/failure isolation, "
             "testing-branch/VM precheck, adaptive off→low→max ladder with retries, "
-            "goal RPC segment dispatch, high python parse self-check, adaptive post-check/validation "
-            "gates, multi-segment queue-grab integration, verified push, missing-push, "
+            "goal RPC segment dispatch, high python parse self-check, deterministic Nix "
+            "parse/format/host-unit check and same-level repair, adaptive post-check/"
+            "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
             "remote-mismatch, timeout, trivial-goal rejection, single-consumption and atomic cleanup"
         )
         return 0
