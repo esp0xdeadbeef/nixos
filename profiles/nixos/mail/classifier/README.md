@@ -56,10 +56,40 @@ Reasons and proposed reply bodies stay inside the mailbox. The journal records
 only generic ids, label, confidence and whether a draft was created; it never
 records message content, reason text or the proposed reply.
 
-Only private `INBOX` and direct shared mailbox roots are sources. Messages in
-`Junk`, `Sorted/*`, `Drafts/*`, and other nested folders are never
-reclassified. Feedback is created for new classifications; already-sorted
+Only private `INBOX` and direct shared mailbox roots are model-classified.
+Messages in `Sorted/*`, `Drafts/*`, and other nested folders are never
+reclassified. Feedback is created for new model classifications; already-sorted
 messages are deliberately not backfilled.
+
+## Trusted senders
+
+A runtime SOPS env file (`secrets/mail-trusted-senders.yaml`, key
+`trusted_senders/env`) carries the trusted sender lists. No sender address or
+domain is stored in the repository or in the generated Nix store config. The
+classifier reads:
+
+- `MAIL_TRUSTED_SERVICE_SENDERS`: comma/whitespace-separated addresses or
+  domains of legitimate services; domain entries also match subdomains.
+- `MAIL_TRUSTED_CUSTOMER_SENDERS`: optional static customer addresses.
+- `AUTHENTIK_API_URL` and `AUTHENTIK_API_TOKEN`: optional prod Authentik API
+  endpoint and read-only token. When both are set, active users in
+  `AUTHENTIK_CLIENT_GROUP` (default `autopersist-clients`) are fetched at run
+  start; use the prod Authentik endpoint only. A configured but incomplete or
+  failing API aborts the run instead of risking customer mail being classified
+  as junk.
+
+Matched service mail is moved to `Sorted/Services`; matched customer mail is
+moved to `Sorted/Customers` (both relative to the inbox or shared root). These
+messages skip Ollama, safety classification, feedback drafts and reply drafts,
+and create/subscribe the destination mailbox like any other classifier move.
+The journal records only the generic category, account, source id and hashed
+mailbox id; it never records the sender address.
+
+Junk is never model-classified, but the deterministic trusted-sender check also
+sweeps `Junk` for allowlisted senders and moves matching messages to their
+trusted destination (newest 1000 messages per run). This rescues legitimate
+service/customer mail that the model previously sorted into junk without ever
+running the model on junk.
 
 IMAP list operations use a literal empty reference name and quote both mailbox
 names and wildcard patterns. This is significant with Python `imaplib`: a

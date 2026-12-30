@@ -2,6 +2,7 @@
 , lib
 , mailboxSets ? null
 , pkgs
+, relativeRepo
 , ...
 }:
 let
@@ -92,6 +93,7 @@ let
       touch "$out"
     '';
 
+  trustedSendersEnvFile = config.sops.secrets.${cfg.trustedSenders.secretName}.path;
   configFile = pkgs.writeText "${serviceName}.json" (builtins.toJSON {
     inherit (cfg)
       destinations
@@ -105,6 +107,13 @@ let
       replyMailbox
       sharedNamespacePrefix
       ;
+    trustedSendersEnvFile = trustedSendersEnvFile;
+    trustedDestinations = {
+      service = cfg.trustedSenders.serviceDestination;
+      customer = cfg.trustedSenders.customerDestination;
+    };
+    authentikTimeoutSeconds = cfg.imapTimeoutSeconds;
+    maxJunkScanMessages = 1000;
     ollama = {
       inherit (cfg.ollama) baseUrl model numCtx timeoutSeconds;
     };
@@ -122,7 +131,10 @@ let
   };
   mailboxSetEnvPathList = mailboxSetEnvPathsConfig.pathList;
   mailAccountEnvPathList = mailAccountEnvPathsConfig.pathList;
-  secretPaths = mailboxSetEnvPathsConfig.paths ++ mailAccountEnvPathsConfig.paths;
+  secretPaths =
+    mailboxSetEnvPathsConfig.paths
+    ++ mailAccountEnvPathsConfig.paths
+    ++ [ trustedSendersEnvFile ];
 
   classifierSecrets = builtins.listToAttrs (
     map
@@ -320,6 +332,38 @@ in
       description = "Generic mailbox-set ids to process. An empty list processes every discovered hosted mailbox set.";
     };
 
+    trustedSenders = {
+      secretName = lib.mkOption {
+        type = lib.types.str;
+        default = "mail/trusted-senders/env";
+        description = "SOPS secret name containing trusted service/customer sender lists and optional prod Authentik API credentials.";
+      };
+
+      sopsFile = lib.mkOption {
+        type = lib.types.path;
+        default = relativeRepo.sourcePath "secrets/mail-trusted-senders.yaml";
+        description = "SOPS file containing the trusted sender environment.";
+      };
+
+      key = lib.mkOption {
+        type = lib.types.str;
+        default = "trusted_senders/env";
+        description = "SOPS key path inside trustedSenders.sopsFile.";
+      };
+
+      serviceDestination = lib.mkOption {
+        type = lib.types.str;
+        default = "Sorted/Services";
+        description = "Destination for mail from trusted service senders; the classifier moves it there without model analysis.";
+      };
+
+      customerDestination = lib.mkOption {
+        type = lib.types.str;
+        default = "Sorted/Customers";
+        description = "Destination for mail from trusted prod-Authentik customer senders; the classifier moves it there without model analysis.";
+      };
+    };
+
     dryRun = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -482,7 +526,16 @@ in
       inherit group;
     };
 
-    sops.secrets = classifierSecrets;
+    sops.secrets = classifierSecrets // {
+      ${cfg.trustedSenders.secretName} = {
+        sopsFile = cfg.trustedSenders.sopsFile;
+        key = cfg.trustedSenders.key;
+        inherit group;
+        owner = user;
+        mode = "0400";
+        restartUnits = [ "${serviceName}.service" ];
+      };
+    };
 
     systemd.services.${serviceName} = {
       description = "Classify IMAP inboxes and move messages to fixed folders";
@@ -492,6 +545,7 @@ in
       ];
       wants = [ "network-online.target" ];
       preStart = requireReadableSecrets;
+      environment.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       serviceConfig = {
         Type = "oneshot";
         User = user;

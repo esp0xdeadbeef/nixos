@@ -11,6 +11,7 @@ import re
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -199,6 +200,211 @@ def valid_message_id(value: str | None) -> str | None:
     if re.fullmatch(r"<[^<>\r\n]+>", candidate):
         return candidate
     return None
+
+
+def load_env_file(path: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    with open(path, encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                quote = value[0]
+                value = value[1:-1]
+                if quote == '"':
+                    value = value.replace(r"\n", "\n").replace(r"\r", "\r").replace(r"\t", "\t")
+                    value = value.replace(r'\"', '"').replace(r"\\", "\\")
+            values[key] = value
+    return values
+
+
+def split_sender_entries(value: str) -> list[str]:
+    entries: list[str] = []
+    for raw in re.split(r"[,\s]+", value):
+        entry = raw.strip().lower().lstrip("@.")
+        if entry:
+            entries.append(entry)
+    return entries
+
+
+def sender_matches(address: str, entries: Iterable[str]) -> bool:
+    candidate = address.strip().lower()
+    local, separator, domain = candidate.rpartition("@")
+    if not separator or not local or not domain:
+        return False
+    for entry in entries:
+        normalized = entry.strip().lower().lstrip("@.")
+        if not normalized:
+            continue
+        if "@" in normalized:
+            if candidate == normalized:
+                return True
+        elif domain == normalized or domain.endswith("." + normalized):
+            return True
+    return False
+
+
+def message_sender_addresses(message: Any) -> set[str]:
+    addresses: set[str] = set()
+    for _display_name, address in getaddresses(
+        [decode_header_value(message.get("From"))]
+    ):
+        candidate = address.strip().lower()
+        if "@" in candidate:
+            addresses.add(candidate)
+    return addresses
+
+
+def sender_category(
+    message: Any,
+    service_entries: set[str],
+    customer_entries: set[str],
+) -> str | None:
+    addresses = message_sender_addresses(message)
+    if not addresses:
+        return None
+    if any(sender_matches(address, customer_entries) for address in addresses):
+        return "customer"
+    if any(sender_matches(address, service_entries) for address in addresses):
+        return "service"
+    return None
+
+
+def fetch_authentik_senders(env: dict[str, str], timeout: int) -> set[str]:
+    base_url = env.get("AUTHENTIK_API_URL", "").strip().rstrip("/")
+    token = env.get("AUTHENTIK_API_TOKEN", "").strip()
+    if not base_url and not token:
+        return set()
+    if not base_url or not token:
+        raise RuntimeError("incomplete Authentik trusted-sender configuration")
+    group = env.get("AUTHENTIK_CLIENT_GROUP", "autopersist-clients").strip() or "autopersist-clients"
+
+    def api_get(path: str) -> Any:
+        request = urllib.request.Request(
+            base_url + path,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+
+    group_payload = api_get(
+        "/core/groups/?" + urllib.parse.urlencode({"name": group})
+    )
+    if isinstance(group_payload, dict):
+        group_results = group_payload.get("results")
+    elif isinstance(group_payload, list):
+        group_results = group_payload
+    else:
+        group_results = None
+    if not isinstance(group_results, list):
+        raise RuntimeError("Authentik returned an invalid group inventory")
+
+    group_pk = ""
+    group_member_pks: set[str] = set()
+    for item in group_results:
+        if not isinstance(item, dict) or item.get("name") != group:
+            continue
+        if item.get("pk") is not None:
+            group_pk = str(item["pk"])
+        for field in ("users", "users_obj", "users_objects"):
+            values = item.get(field)
+            if not isinstance(values, list):
+                continue
+            for value in values:
+                if isinstance(value, dict) and value.get("pk") is not None:
+                    group_member_pks.add(str(value["pk"]))
+                elif not isinstance(value, dict):
+                    group_member_pks.add(str(value))
+        break
+    if not group_pk:
+        raise RuntimeError("Authentik client group is unavailable")
+
+    emails: set[str] = set()
+    page = 1
+    while True:
+        payload = api_get(
+            "/core/users/?"
+            + urllib.parse.urlencode(
+                {"is_active": "true", "page_size": 200, "page": page}
+            )
+        )
+        if isinstance(payload, dict):
+            results = payload.get("results")
+            pagination = payload.get("pagination")
+        elif isinstance(payload, list):
+            results = payload
+            pagination = None
+        else:
+            results = None
+            pagination = None
+        if not isinstance(results, list):
+            raise RuntimeError("Authentik returned an invalid user inventory")
+
+        for user in results:
+            if not isinstance(user, dict) or user.get("is_active") is False:
+                continue
+            pk = str(user.get("pk")) if user.get("pk") is not None else ""
+            member = bool(pk and pk in group_member_pks)
+            for field in ("groups", "groups_obj", "groups_objects"):
+                values = user.get(field)
+                if not isinstance(values, list):
+                    continue
+                for value in values:
+                    if isinstance(value, dict):
+                        if str(value.get("pk") or "") == group_pk or value.get("name") == group:
+                            member = True
+                    elif str(value) == group_pk:
+                        member = True
+            if not member:
+                continue
+            for field in ("email", "username"):
+                candidate = str(user.get(field) or "").strip().lower()
+                if re.fullmatch(r"[^@\s]+@[^@\s]+", candidate):
+                    emails.add(candidate)
+
+        next_page: Any = None
+        if isinstance(pagination, dict):
+            next_page = pagination.get("next")
+        if next_page is None or next_page == "" or next_page is False:
+            break
+        if isinstance(next_page, int):
+            page = next_page
+        elif isinstance(next_page, str) and next_page.isdigit():
+            page = int(next_page)
+        else:
+            page += 1
+        if page > 100:
+            raise RuntimeError("Authentik pagination did not terminate")
+    return emails
+
+
+def load_trusted_senders(config: dict[str, Any]) -> tuple[set[str], set[str]]:
+    path = str(config.get("trustedSendersEnvFile") or "")
+    if not path:
+        return set(), set()
+    if not os.path.isfile(path):
+        raise RuntimeError("trusted sender env file is missing")
+    env = load_env_file(path)
+    services = set(
+        split_sender_entries(env.get("MAIL_TRUSTED_SERVICE_SENDERS", ""))
+    )
+    customers = set(
+        split_sender_entries(env.get("MAIL_TRUSTED_CUSTOMER_SENDERS", ""))
+    )
+    timeout = int(config.get("authentikTimeoutSeconds", 30))
+    customers |= fetch_authentik_senders(env, timeout)
+    return services, customers
 
 
 def reply_recipient(message: Any) -> str | None:
@@ -480,7 +686,13 @@ class OllamaClassifier:
 
 
 class ImapMailbox:
-    def __init__(self, config: dict[str, Any], classifier: OllamaClassifier) -> None:
+    def __init__(
+        self,
+        config: dict[str, Any],
+        classifier: OllamaClassifier,
+        trusted_services: set[str],
+        trusted_customers: set[str],
+    ) -> None:
         self.config = config
         self.classifier = classifier
         self.account_id = os.environ["MAIL_CLASSIFIER_ACCOUNT_ID"]
@@ -488,10 +700,13 @@ class ImapMailbox:
         self.port = int(os.environ.get("MAIL_CLASSIFIER_IMAP_PORT", "993"))
         self.username = os.environ["MAIL_CLASSIFIER_IMAP_USERNAME"]
         self.password = os.environ["MAIL_CLASSIFIER_IMAP_PASSWORD"]
+        self.trusted_services = trusted_services
+        self.trusted_customers = trusted_customers
         self.connection: imaplib.IMAP4_SSL | None = None
         self.failures = 0
         self.processed = 0
         self.quarantined = 0
+        self.rescued = 0
 
     def connect(self) -> None:
         context = ssl.create_default_context()
@@ -573,6 +788,36 @@ class ImapMailbox:
                 return item[1]
         raise RuntimeError("UID FETCH returned no message body")
 
+    def fetch_sender_header(self, uid: bytes) -> bytes:
+        status, data = self.imap.uid(
+            "FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM)])"
+        )
+        if status != "OK":
+            raise RuntimeError("UID FETCH failed for sender header")
+        for item in data:
+            if isinstance(item, tuple) and isinstance(item[1], bytes):
+                return item[1]
+        raise RuntimeError("UID FETCH returned no sender header")
+
+    def trusted_category(self, message: Any) -> str | None:
+        return sender_category(
+            message, self.trusted_services, self.trusted_customers
+        )
+
+    def trusted_destination(self, source: str, category: str) -> str:
+        relative = self.config["trustedDestinations"][category]
+        if source == "INBOX":
+            return relative
+        return f"{source}/{relative}"
+
+    def move_uid(self, source: str, uid: bytes, destination: str) -> None:
+        status, _ = self.imap.select(quote_mailbox(source), readonly=False)
+        if status != "OK":
+            raise RuntimeError("unable to select source mailbox before MOVE")
+        status, _ = self.imap.uid("MOVE", uid, quote_mailbox(destination))
+        if status != "OK":
+            raise RuntimeError("UID MOVE failed")
+
     def destination(self, source: str, label: str) -> str:
         relative = self.config["destinations"][label]
         if source == "INBOX":
@@ -642,6 +887,25 @@ class ImapMailbox:
     def process_message(self, source: str, uid: bytes) -> None:
         raw_message = self.fetch_message(uid)
         original = BytesParser(policy=email.policy.default).parsebytes(raw_message)
+        category = self.trusted_category(original)
+        if category is not None:
+            fields = {
+                "account": self.account_id,
+                "source": "private" if source == "INBOX" else "shared",
+                "source_id": mailbox_hash(source),
+                "category": category,
+                "raw_bytes": len(raw_message),
+            }
+            destination = self.trusted_destination(source, category)
+            if self.config["dryRun"]:
+                emit("trusted_dry_run", **fields)
+                self.processed += 1
+                return
+            self.ensure_destination(destination)
+            self.move_uid(source, uid, destination)
+            emit("trusted_moved", **fields)
+            self.processed += 1
+            return
         model_message = message_for_model(
             raw_message,
             self.config["maximumBodyCharacters"],
@@ -769,6 +1033,58 @@ class ImapMailbox:
         )
         return True
 
+    def rescue_trusted_from_junk(self, sources: list[str]) -> None:
+        if not (self.trusted_services or self.trusted_customers):
+            return
+        max_scan = int(self.config.get("maxJunkScanMessages", 1000))
+        for source in sources:
+            junk = "Junk" if source == "INBOX" else f"{source}/Junk"
+            safe_source = "private" if source == "INBOX" else "shared"
+            try:
+                status, _ = self.imap.select(
+                    quote_mailbox(junk), readonly=self.config["dryRun"]
+                )
+                if status != "OK":
+                    continue
+                status, data = self.imap.uid("SEARCH", None, "ALL")
+                if status != "OK" or not data:
+                    continue
+                uids = data[0].split()
+                if max_scan > 0 and len(uids) > max_scan:
+                    uids = uids[-max_scan:]
+                for uid in uids:
+                    header = self.fetch_sender_header(uid)
+                    original = BytesParser(policy=email.policy.default).parsebytes(
+                        header
+                    )
+                    category = self.trusted_category(original)
+                    if category is None:
+                        continue
+                    fields = {
+                        "account": self.account_id,
+                        "source": safe_source,
+                        "source_id": mailbox_hash(source),
+                        "category": category,
+                        "folder": "junk",
+                    }
+                    destination = self.trusted_destination(source, category)
+                    if self.config["dryRun"]:
+                        emit("trusted_rescue_dry_run", **fields)
+                        continue
+                    self.ensure_destination(destination)
+                    self.move_uid(junk, uid, destination)
+                    self.rescued += 1
+                    emit("trusted_rescued", **fields)
+            except (imaplib.IMAP4.error, RuntimeError) as error:
+                self.failures += 1
+                emit(
+                    "junk_rescue_failed",
+                    account=self.account_id,
+                    source=safe_source,
+                    source_id=mailbox_hash(source),
+                    error=type(error).__name__,
+                )
+
     def run(self) -> None:
         try:
             self.connect()
@@ -850,11 +1166,13 @@ class ImapMailbox:
                         )
                 if abort_account:
                     break
+            self.rescue_trusted_from_junk(sources)
             emit(
                 "account_finished",
                 account=self.account_id,
                 processed=self.processed,
                 quarantined=self.quarantined,
+                rescued=self.rescued,
                 failures=self.failures,
             )
         finally:
@@ -932,6 +1250,17 @@ def self_test() -> None:
         minimum_confidence=0.62,
         recommended=True,
     )
+    parsed_sender = BytesParser(policy=email.policy.default).parsebytes(sample)
+    assert sender_category(parsed_sender, {"example.test"}, set()) == "service"
+    assert sender_category(parsed_sender, {"example.org"}, set()) is None
+    assert sender_category(parsed_sender, set(), {"sender@example.test"}) == "customer"
+    assert sender_matches("billing@mail.pripost.eu", {"pripost.eu"})
+    assert not sender_matches("billing@evilpripost.eu", {"pripost.eu"})
+    assert split_sender_entries("@Example.Test, other@example.test") == [
+        "example.test",
+        "other@example.test",
+    ]
+    assert fetch_authentik_senders({}, 30) == set()
     require_model({"models": [{"name": "expected:test"}]}, "expected:test")
     try:
         require_model({"models": [{"name": "other:test"}]}, "expected:test")
@@ -989,6 +1318,16 @@ def main() -> int:
         parser.error("--config is required")
 
     config = json.loads(args.config.read_text())
+    try:
+        trusted_services, trusted_customers = load_trusted_senders(config)
+    except (
+        json.JSONDecodeError,
+        OSError,
+        RuntimeError,
+        urllib.error.URLError,
+    ) as error:
+        emit("trusted_senders_failed", error=type(error).__name__)
+        return 1
     classifier = OllamaClassifier(config)
     if not args.skip_model_verification:
         try:
@@ -1009,7 +1348,9 @@ def main() -> int:
         emit("ollama_probe_passed", model=classifier.model)
         return 0
 
-    mailbox = ImapMailbox(config, classifier)
+    mailbox = ImapMailbox(
+        config, classifier, trusted_services, trusted_customers
+    )
     mailbox.run()
     return 1 if mailbox.failures else 0
 
