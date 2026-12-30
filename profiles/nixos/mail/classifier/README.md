@@ -96,6 +96,17 @@ names and wildcard patterns. This is significant with Python `imaplib`: a
 Python empty string omits the reference argument, and an unquoted wildcard is
 not a valid Dovecot list pattern.
 
+## Tests
+
+The hermetic test suite uses synthetic addresses and local mock IMAP/HTTP
+servers (including the real Ollama safety-scan and classification HTTP paths)
+and is wired into the classifier Nix validation:
+
+```sh
+python3 profiles/nixos/mail/classifier/classifier.py --self-test
+python3 profiles/nixos/mail/classifier/test_trusted_senders.py
+```
+
 ## Discovery and scheduling
 
 The runner reads protected mailbox-set profiles on every invocation. It

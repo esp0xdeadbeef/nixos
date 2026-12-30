@@ -25,9 +25,11 @@ let
     {
       nativeBuildInputs = [ pkgs.python3 ];
       source = ./classifier.py;
+      trustedSenderTests = ./test_trusted_senders.py;
     }
     ''
       ${lib.getExe classifier} --self-test >/dev/null
+      MAIL_CLASSIFIER_SOURCE="$source" python3 "$trustedSenderTests" >/dev/null
 
       python3 - "$source" <<'PY'
       import ast
