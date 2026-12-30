@@ -29,7 +29,11 @@
   sops.age.sshKeyPaths = [ "/persist/root/.ssh/id_ed25519" ];
 
   # Runtime-only cluster material; operator provisions this SOPS schema. If any
-  # file is absent/empty, k3s-secret-preflight stops before k3s starts.
+  # file is absent/empty, k3s-secret-preflight stops before k3s starts. The
+  # schema file is not committed until the operator provisions it, so skip the
+  # eval-time sops file check only while it is absent; the systemd unit still
+  # fails closed at runtime if the material is absent.
+  sops.validateSopsFiles = relativeRepo.exists "secrets/k3s-cobalt-cluster.yaml";
   sops.secrets = {
     k3s_cobalt_token.sopsFile = relativeRepo.sourcePathMaybeMissing "secrets/k3s-cobalt-cluster.yaml";
     k3s_cobalt_encryption.sopsFile = relativeRepo.sourcePathMaybeMissing "secrets/k3s-cobalt-cluster.yaml";
