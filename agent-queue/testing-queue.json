@@ -1,19 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-repo-hygiene-stash-refs",
-      "repo": "nixos",
-      "priority": "P208",
-      "branch": "testing",
-      "task": "Clean up stale local branches/stashes and residual repo artifacts only with explicit operator instruction naming each stash/branch; preserve unique history and the protected prod-network intent stash until resolved; remove the stale s-tau nix-ssh.bak authorized_keys copy; no force deletion or history rewrite without operator confirmation.",
-      "acceptance": "Inventory of stale branches/stashes and unique-ref check documented; operator-approved cleanup recorded; protected intent stash untouched unless explicitly approved; stale nix-ssh backup removed; no data loss.",
-      "acceptance_checks": [
-        "git branch -a and git stash list reviewed",
-        "unique refs verified before deletion",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-cache-hooks-reflectors-multisite",
       "repo": "nixos",
       "priority": "P211",
