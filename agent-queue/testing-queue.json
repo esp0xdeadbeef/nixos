@@ -14,19 +14,6 @@
       ]
     },
     {
-      "id": "p2-protected-network-single-source-proposal",
-      "repo": "nixos",
-      "priority": "P220",
-      "branch": "testing",
-      "task": "Produce a deliberate, operator-gated proposal for reducing duplication among protected prod-network/prod, testing and current trees without editing protected paths without explicit per-session permission naming exact files; inventory duplication, define trust/provenance boundary, migration/rollback plan and verification; no side-effect changes.",
-      "acceptance": "Design proposal and inventory stored in queue/task artifacts/docs (not protected paths); no protected file changed; rollback and verification plan recorded.",
-      "acceptance_checks": [
-        "git diff -- prod-network/prod prod-network/current is empty",
-        "proposal reviewed against protected path rules",
-        "open decisions recorded"
-      ]
-    },
-    {
       "id": "p2-guardrails-endstate-validation",
       "repo": "nixos",
       "priority": "P221",
