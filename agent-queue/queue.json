@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-infra-service-failure-mail",
-      "repo": "nixos",
-      "priority": "P000",
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "notify": [
-        "operator",
-        "p000-queue"
-      ],
-      "task": "Add a simple P000 infrastructure service-failure email alert: when an infrastructure service fails (failed systemd unit or critical infra service), send one alert email to the operator/PROD_DOMAIN recipient. Reuse the existing mail lane and helper instead of adding a new mail stack: profiles/nixos/mail/lane.nix + profiles/nixos/mail/mail-lane.py infra-check sends via secret-alert-mail, wired in nixos/virtual-machine/nixos-shell-vm/s-agents/default.nix and secret-alert.nix. The recipient is the existing SOPS-resolved operator address from secrets/mailbox-011.yaml key mailbox/env (MAILBOX_CATCHALL + MAILBOX_DOMAIN, materialized as /run/secrets/mail-lane-mailbox-env); never hardcode the email address or domain in repo/docs/tests/queue/logs and do not duplicate it in a new secret. Keep per-check cooldown/dedup and sanitized audit records; only add or adjust the declarative checks needed to detect infrastructure service failures. Add hermetic tests for failure -> mail sent to the SOPS-resolved recipient, recovery/no spam, and missing/decrypt-failed secret fails closed without leaking values.",
-      "acceptance": "Show the existing mail-lane/secret-alert-mail wiring and minimal diff that alerts on infrastructure service failure to the SOPS-resolved operator/PROD_DOMAIN recipient; show hermetic tests (mock SMTP) cover failure mail, cooldown/no spam, missing secret fail-closed and no plaintext address/domain in repo/tests/logs/audit; run python3 profiles/nixos/mail/mail-lane.py --selftest, python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest and scripts/check-agent-queue-json.py; push to main per P000 direct-main rule and confirm protected prod-network paths untouched."
-    },
-    {
       "id": "p0-power-private-energy-interface",
       "repo": "nixos",
       "priority": "P100",
