@@ -287,6 +287,42 @@ Conventional commits: `type(scope): description`
   privacy sources is impossible on this host, the push may proceed on the
   scoped denylist, and the hook must name the sources it could not read.
 
+## Infra service-failure alerts (fast path — do not scan/reverse the repo)
+
+For "if an infrastructure service fails, send mail to the operator/PROD_DOMAIN
+recipient", use the existing wired path instead of searching or evaluating the
+whole tree:
+
+- Infra checks + alert loop: `profiles/nixos/mail/lane.nix`
+  (`local.mail.lane.infraChecks`, `mail-lane-infra.*`) and
+  `profiles/nixos/mail/mail-lane.py` (`infra-check`,
+  `run_declarative_check`, `send_lane_alert`).
+- `s-agents` wiring and checks: `nixos/virtual-machine/nixos-shell-vm/s-agents/default.nix`
+  (the host's actual `local.mail.lane.infraChecks`, already including
+  `failed-systemd-units` and `agent-queue-service`), `secret-alert.nix`
+  (SOPS secret -> `/run/secrets/*` paths) and `secret-alert-mail.py`
+  (`resolve_operator_address`, `resolve_infra_address`, `--include-infra`,
+  sanitized audit).
+- Recipient/domain: already encrypted in `secrets/mailbox-011.yaml` key
+  `mailbox/env` (`MAILBOX_DOMAIN` + `MAILBOX_CATCHALL`), materialized as
+  `/run/secrets/mail-lane-mailbox-env`; `secret-alert-mail.py` resolves the
+  operator/PROD_DOMAIN recipient from it. `secrets/mail-account-006.yaml` is
+  the infra alert account; `secrets/mail-account-001.yaml` +
+  `secrets/mailbox-001.yaml` are the sending account/mailbox. Do not duplicate
+  the address/domain in a new secret or hardcode it in repo/docs/tests/logs.
+- Never print decrypted secret values into context, logs, tests, docs or argv.
+  Inspect key names only when needed. If a new key/file is truly required, use
+  `sops edit`, keep it under an existing `.sops.yaml` rule that includes the
+  `s-agents` recipients (`s-agents.*.yaml`, `mailbox-*`, `mail-account-*`), and
+  run `sops updatekeys -y <file>`.
+- P000 queue tasks go in `agent-queue/queue.json` (`priority: "P000"`,
+  `branch: "main"`, direct-main allowed); validate with
+  `python3 scripts/check-agent-queue-json.py agent-queue/queue.json`. Lane docs
+  live in `docs/agent-watchers.md`.
+- Targeted checks only: `python3 profiles/nixos/mail/mail-lane.py --selftest`,
+  `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest`,
+  and the queue validator. No whole-repo eval/build/grep or deploy.
+
 ## Checking
 
 - Prefer `rg` (ripgrep) over `grep` for code search — `grep` is slow on this
