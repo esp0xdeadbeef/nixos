@@ -92,15 +92,24 @@ def selftest() -> int:
                 args += ["--gate", gate]
             return subprocess.Popen(args)
 
+        def wait_started(tag: str) -> None:
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                p = root / f"{tag}.json"
+                if p.exists() and "start" in p.read_text():
+                    return
+                time.sleep(0.01)
+            raise AssertionError(f"{tag} did not acquire lock")
+
         # Same context serializes.
         a = hold("private", 0.5, "a1")
-        time.sleep(0.05)
+        wait_started("a1")
         b = hold("private", 0.5, "a2")
         for p in (a, b):
             assert p.wait(timeout=10) == 0
         r1 = json.loads((root / "a1.json").read_text())
         r2 = json.loads((root / "a2.json").read_text())
-        assert r2["start"] >= r1["end"] - 0.02, "same-context lanes overlapped"
+        assert r2["start"] >= r1["end"], "same-context lanes overlapped"
 
         # Different contexts run concurrently (wall time below serial sum).
         t0 = time.time()
@@ -116,13 +125,13 @@ def selftest() -> int:
 
         # Shared push gate serializes across contexts.
         e = hold("private", 0.4, "g1", "push")
-        time.sleep(0.05)
+        wait_started("g1")
         f = hold("business", 0.4, "g2", "push")
         for p in (e, f):
             assert p.wait(timeout=10) == 0
         rg1 = json.loads((root / "g1.json").read_text())
         rg2 = json.loads((root / "g2.json").read_text())
-        assert rg2["start"] >= rg1["end"] - 0.02, "global push gate did not serialize"
+        assert rg2["start"] >= rg1["end"], "global push gate did not serialize"
 
         # Scheduler concurrency limit and per-context isolation.
         results = run_parallel(locks, [
