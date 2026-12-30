@@ -208,6 +208,7 @@ in
         environment = "prod";
         prodOffline = true;
         supplyLayer = "s-sigma";
+        overlayBootstrapUdpPorts = [ profiles.nixos.network."nebula-clusters".prod.lighthousePort ];
       };
       services.k3s.nodeLabel = [
         "svccontroller.k3s.cattle.io/enablelb=true"

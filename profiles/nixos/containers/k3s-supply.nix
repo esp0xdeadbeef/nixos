@@ -60,6 +60,11 @@ in
     };
     internalRegistry = lib.mkOption { type = lib.types.str; default = "registry.internal"; };
     internalCache = lib.mkOption { type = lib.types.str; default = "cache.internal"; };
+    overlayBootstrapUdpPorts = lib.mkOption {
+      type = lib.types.listOf lib.types.port;
+      default = [ ];
+      description = "UDP destination ports allowed for Nebula lighthouse bootstrap while public egress stays closed.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -124,6 +129,7 @@ in
       iptables -A AUTOPERSIST_OFFLINE_EGRESS -o lo -j ACCEPT
       iptables -A AUTOPERSIST_OFFLINE_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
       ${lib.concatMapStringsSep "\n" (cidr: "iptables -A AUTOPERSIST_OFFLINE_EGRESS -d ${cidr} -j ACCEPT") internalCidrs4}
+      ${lib.concatMapStringsSep "\n" (port: "iptables -A AUTOPERSIST_OFFLINE_EGRESS -p udp --dport ${toString port} -j ACCEPT") cfg.overlayBootstrapUdpPorts}
       iptables -A AUTOPERSIST_OFFLINE_EGRESS -j DROP
       iptables -C OUTPUT -j AUTOPERSIST_OFFLINE_EGRESS 2>/dev/null ||
         iptables -I OUTPUT 1 -j AUTOPERSIST_OFFLINE_EGRESS
@@ -132,6 +138,7 @@ in
         ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -o lo -j ACCEPT
         ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
         ${lib.concatMapStringsSep "\n" (cidr: "ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -d ${cidr} -j ACCEPT") internalCidrs6}
+        ${lib.concatMapStringsSep "\n" (port: "ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -p udp --dport ${toString port} -j ACCEPT") cfg.overlayBootstrapUdpPorts}
         ip6tables -A AUTOPERSIST_OFFLINE_EGRESS6 -j DROP
         ip6tables -C OUTPUT -j AUTOPERSIST_OFFLINE_EGRESS6 2>/dev/null ||
           ip6tables -I OUTPUT 1 -j AUTOPERSIST_OFFLINE_EGRESS6
