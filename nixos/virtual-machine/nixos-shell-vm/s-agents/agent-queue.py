@@ -198,8 +198,9 @@ GOAL_PROMPT_ID = "goal-prompt-1"
 STATE_LOCK = threading.RLock()
 ACTIVE_LOCK = threading.Lock()
 ACTIVE_TASKS: set[str] = set()
-CONSUME_LOCK = threading.Lock()
-PUSH_LOCK = threading.Lock()
+# One shared gate for every remote queue-consume and branch push, so task
+# consumption and final pushes can never race on the queue branches.
+GIT_REMOTE_LOCK = threading.Lock()
 # Mandatory P0 operating docs copied from the fresh job checkout every run.
 # AGENTS.md is already loaded by pi as project context (system prompt section
 # project_context), so it is not duplicated here. Keep this list in sync with
@@ -2275,6 +2276,20 @@ def integrate_segment_commit(
 def rebase_onto_remote(
     repo_dir: Path, branch: str, cfg: GitConfig, askpass: Path
 ) -> str:
+    probe = run_git(
+        ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
+        cwd=repo_dir,
+        cfg=cfg,
+        askpass=askpass,
+        psk_file=cfg.psk_file,
+    )
+    if probe.returncode == 2:
+        # A new preprod/task branch has no remote tip to rebase onto yet.
+        return rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
+    if probe.returncode != 0:
+        raise RuntimeError(
+            f"remote branch probe failed: {git_failure_detail(probe, cfg) or 'unknown error'}"
+        )
     proc = run_git(
         ["fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
         cwd=repo_dir,
@@ -2978,7 +2993,6 @@ def consume_queue_entry(
     askpass: Path,
     *,
     required: bool,
-    priority: str,
     queue_path: str = QUEUE_PATH,
 ) -> str | None:
     queue_file = queue_repo_dir / queue_path
@@ -3012,7 +3026,10 @@ def consume_queue_entry(
         raise RuntimeError(
             f"git commit queue consumption failed: {git_failure_detail(p, cfg) or 'unknown error'}"
         )
-    push_branch(queue_repo_dir, branch, cfg, askpass, priority=priority)
+    # Queue bookkeeping is pushed to the queue's own branch (main/testing),
+    # under that queue branch's push policy, never onto a task's preprod branch.
+    queue_priority = "P200" if is_testing_branch(branch) else "P000"
+    push_branch(queue_repo_dir, branch, cfg, askpass, priority=queue_priority)
     commit = rev_parse(queue_repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
     verify_remote_branch_contains(queue_repo_dir, branch, commit, cfg, askpass)
     return commit
@@ -3331,26 +3348,29 @@ def run_task(
             )
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
-            # Queue grabs are serialized globally: clone/fetch the latest branch,
-            # consume this task's entry, push that removal, then work on the
-            # fresh checkout. Different tasks can execute their work concurrently
-            # and rebase onto the latest branch at push time.
-            with CONSUME_LOCK:
-                ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
-                queue_repo_name = REPO.partition("/")[2] or task_repo
-                queue_repo_dir = repo_dir
-                if task_repo != queue_repo_name:
+            # Queue grabs are serialized globally: clone/fetch the latest queue
+            # branch, consume this task's entry, push that removal, then work on
+            # the fresh task checkout. P100-P199 task branches are created after
+            # the main queue removal so the main queue never re-polls the task.
+            queue_branch = TESTING_BRANCH if priority_number >= 200 else BRANCH
+            queue_repo_name = REPO.partition("/")[2] or task_repo
+            with GIT_REMOTE_LOCK:
+                if branch == queue_branch and task_repo == queue_repo_name:
+                    queue_repo_dir = repo_dir
+                    ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
+                else:
                     queue_repo_dir = job_dir / "queue-repo"
-                    ensure_clean_repo(queue_repo_name, queue_repo_dir, branch, cfg, askpass)
+                    ensure_clean_repo(
+                        queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
+                    )
                 try:
                     consume_queue_entry(
                         task_id,
                         queue_repo_dir,
-                        branch,
+                        queue_branch,
                         cfg,
                         askpass,
                         required=from_queue,
-                        priority=priority,
                         queue_path=queue_path,
                     )
                 except RuntimeError as exc:
@@ -3361,6 +3381,8 @@ def run_task(
                     ):
                         raise InternalGitError(f"queue consume failed: {msg}") from exc
                     raise
+                if queue_repo_dir != repo_dir:
+                    ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
             log.write(f"[{now()}] consumed task {task_id}\n")
             log.flush()
 
@@ -3422,7 +3444,7 @@ def run_task(
                 )
                 attempt_job_dir.mkdir(parents=True, exist_ok=True)
                 if attempt_index > 0:
-                    with PUSH_LOCK:
+                    with GIT_REMOTE_LOCK:
                         ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
                 base_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
                 task_env = env()
@@ -3624,7 +3646,7 @@ def run_task(
 
             if bool(task.get("push", True)) is False:
                 raise RuntimeError("mandatory git push missing: task disabled push")
-            with PUSH_LOCK:
+            with GIT_REMOTE_LOCK:
                 solution = rebase_onto_remote(repo_dir, branch, cfg, askpass)
                 ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
                 push_branch(repo_dir, branch, cfg, askpass, priority=priority)
@@ -4591,10 +4613,13 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             capture_output=True,
             check=True,
         ).stdout.splitlines()
-        assert main_subjects_p1 == ["seed"], "P100 default route pushed to main"
+        assert main_subjects_p1 == [
+            f"chore(agent-queue): consume {task_p1['id']}",
+            "seed",
+        ], f"P100 default route must only consume its main queue entry: {main_subjects_p1}"
         assert [t["id"] for t in json.loads(read_bare_text(bare_p1, "agent-queue/queue.json"))["tasks"]] == [
-            task_p1["id"], keep_task["id"]
-        ], "P100 default route modified main queue"
+            keep_task["id"]
+        ], "P100 default route did not consume the main queue entry"
         assert [t["id"] for t in json.loads(read_bare_ref_text(bare_p1, default_p1_branch, "agent-queue/queue.json"))["tasks"]] == [
             keep_task["id"]
         ]
@@ -4698,19 +4723,22 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             capture_output=True,
             check=True,
         ).stdout.splitlines()
-        assert main_subjects_p1r == ["seed"], "routed non-P000-P099 task pushed to main"
+        assert main_subjects_p1r == [
+            f"chore(agent-queue): consume {task_p1r['id']}",
+            "seed",
+        ], f"routed non-P000-P099 task pushed code to main: {main_subjects_p1r}"
         remote_main_queue_p1r = json.loads(
             read_bare_text(bare_p1r, "agent-queue/queue.json")
         )
         assert [t["id"] for t in remote_main_queue_p1r["tasks"]] == [
-            task_p1r["id"],
-            keep_task["id"],
+            keep_task["id"]
         ]
         remote_task_queue_p1r = json.loads(
             read_bare_ref_text(bare_p1r, routed_branch, "agent-queue/queue.json")
         )
         assert [t["id"] for t in remote_task_queue_p1r["tasks"]] == [
-            keep_task["id"]
+            task_p1r["id"],
+            keep_task["id"],
         ]
         goal_text_p1r = (job_p1r / "goal.md").read_text(encoding="utf-8")
         assert "must not push directly to `main`" in goal_text_p1r

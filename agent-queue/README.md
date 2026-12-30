@@ -114,9 +114,12 @@ docs, the snapshot, tests or logs.
 
 Tasks are consumed exactly once: a claimed trigger file under
 `/persist/agent-queue/goals/` is atomically moved into the job directory, and the
-consumed task entry is removed from `agent-queue/queue.json` (all other entries
-preserved) and pushed before the goal starts. Cleanup is idempotent and leaves
-no consumed trigger in the watch directory.
+consumed task entry is removed from its queue file (all other entries
+preserved) and pushed before the goal starts. Queue consumption is pushed to
+the queue's own branch (`main` for `agent-queue/queue.json`, `testing` for
+`agent-queue/testing-queue.json`), never onto a `P100`-`P199` preprod/task
+branch, so the main queue cannot re-poll a consumed task. Cleanup is idempotent
+and leaves no consumed trigger in the watch directory.
 
 The internal service endpoint URL and its PSK/token are read only from runtime
 secret files materialized from SOPS (`secrets/agent-git.yaml` ->
@@ -342,8 +345,9 @@ user-mode networking and carries no prod secrets; it is separate from `s-agents`
 
 The worker runs `AGENT_QUEUE_TASK_WORKERS` task workers (default 2) and
 `AGENT_QUEUE_SEGMENT_WORKERS` segment executors (default 4) in one process.
-Queue consumption and final pushes are serialized by global gates; segment
-worktrees are isolated; post-check/validation run before the single push.
+Queue consumption and final pushes share one global gate so they can never race
+on a queue branch; segment worktrees are isolated; post-check/validation run
+before the single push.
 
 `agent-queue/context-lanes.py` also provides the standalone per-context lane
 lock layer: per-context lane locks let different contexts execute in parallel
