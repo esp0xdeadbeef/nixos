@@ -99,7 +99,9 @@ in
     exec_always ${pkgs.bash}/bin/bash -c 'if command -v blueman-applet >/dev/null 2>&1 && ! ${pkgs.procps}/bin/pgrep -u "$USER" -x blueman-applet >/dev/null; then exec blueman-applet; fi'
     exec_always ${pkgs.bash}/bin/bash -c 'if command -v kdeconnectd >/dev/null 2>&1 && ! ( ${pkgs.procps}/bin/pgrep -u "$USER" -x kdeconnectd || ${pkgs.procps}/bin/pgrep -u "$USER" -x .kdeconnectd-wr ) >/dev/null; then exec kdeconnectd; fi'
     exec ${pkgs.bash}/bin/bash -c 'command -v xdg-user-dirs-update >/dev/null 2>&1 && exec xdg-user-dirs-update || true'
-    exec_always ${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/pgrep -u "$USER" -x waybar >/dev/null || ${pkgs.procps}/bin/pgrep -u "$USER" -x .waybar-wrapped >/dev/null || exec ${pkgs.waybar}/bin/waybar'
+    # exec_always also runs on every sway reload, so replace the old Waybar so
+    # a reload (Super+Shift+r/c) picks up the new config instead of keeping it.
+    exec_always ${pkgs.bash}/bin/bash -c '${pkgs.procps}/bin/pkill -u "$USER" -x waybar >/dev/null 2>&1 || true; ${pkgs.procps}/bin/pkill -u "$USER" -x .waybar-wrapped >/dev/null 2>&1 || true; while ${pkgs.procps}/bin/pgrep -u "$USER" -x waybar >/dev/null || ${pkgs.procps}/bin/pgrep -u "$USER" -x .waybar-wrapped >/dev/null; do ${pkgs.coreutils}/bin/sleep 0.05; done; exec ${pkgs.waybar}/bin/waybar'
     ${lib.optionalString onePasswordGuiEnabled (onePasswordAutostart "exec_always" onePasswordSwayCommand)}
     ${lib.optionalString swaySpotifyEnabled (spotifyAutostart "exec_always" swaySpotifyCommand)}
     ${lib.optionalString hasTeams (teamsAutostart "exec_always")}
