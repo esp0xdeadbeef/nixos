@@ -69,18 +69,6 @@
       ]
     },
     {
-      "id": "p0-secret-rotation-notify-wifi-enroll",
-      "repo": "nixos",
-      "priority": "P000",
-      "task": "Implement post-compromise rotation notification and WiFi re-enrollment support: (1) Store the operator-provided personal notification email address only as a SOPS secret (resolve at runtime; never hardcode or print it in repo files, docs, commits, logs, tests, or audit output) and use it only by the email-secret rotation path after email credentials have actually been rotated (no notification on check/dry-run/failure; exactly once on successful rotation). (2) Rotate email account secrets through an explicit rekey/rotation command that updates the existing SOPS mail account files without printing plaintext; after a successful rotation, send the operator notification with the new WiFi SSIDs/passwords (from SOPS) and a portal invite/access link built from the operator portal domain stored in SOPS (never hardcoded), so devices can be re-enrolled easily without a LAN cable. (3) Extend the existing web/portal stack so authorized family members (including the operator's parents) can view an alias mapping from access-client/network plane names to the corresponding SSID and enrollment instructions/link; keep WiFi PSKs/credentials out of unauthenticated pages, Nix store, repo files, logs and tests, and reuse the existing portal/web auth or the scoped invite/session model in docs/s-delta/contact-intake.md rather than inventing a new auth stack. (4) Add hermetic tests with a mock SMTP server and mock portal URL covering: notification only after successful email rotation, SOPS-secret recipient resolution, portal link + new SSID/PSK delivery, alias mapping access-client->SSID, authorized vs unauthorized portal access, and no secret leakage in logs/tests. Run nix eval/flake checks; keep P0 push-first and do not touch protected prod-network surfaces.",
-      "acceptance": "Show the diff for the email rotation command, SOPS secret wiring, post-rotation notification, portal alias mapping/access control and WiFi enrollment link; run hermetic tests (mock SMTP, mock portal, rotation success/dry-run/failure, dedup/exactly-once, authorized parents view, no PSK/recipient leakage) and nix eval/nix flake check; prove the notification is sent only after successful email-secret rotation and contains the portal link plus new SSID/password info resolved at runtime; confirm no personal email, portal domain, SSID/PSK or other private values appear plaintext in git/docs/logs/tests; record any operator-only secret step and push to main. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "subagents": false,
-      "branch": "main",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-stale-queue-remediation-agent",
       "repo": "nixos",
       "priority": "P000",
