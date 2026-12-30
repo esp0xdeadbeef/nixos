@@ -1,11 +1,3 @@
 {
-  "tasks": [
-    {
-      "id": "p1-network-renderer-attrset-cache-randomized-tests",
-      "repo": "nixos",
-      "priority": "P100",
-      "task": "Make network-* rendering/builds fast and prove cache determinism under randomized model inputs. Add hermetic tests that randomize/permute intent/inventory names across render targets (NixOS hosts, VMs, containers, network endpoints/devices; not only hosts) and adjust IPv4/IPv6 ranges, run the full compiler/model/renderer pipeline, and assert: unchanged inputs render identically; cache hits stay fast within a measured bound and do not rerun the whole pipeline; changed names/ranges invalidate only the deterministically affected cache/render entries and rebuild only what changed, never an unrelated whole-router closure. Investigate why a router rebuild is 10-20GB while the fixture is only a few MB; decouple network-* generation from NixOS closure evaluation by emitting a normalized attrset/JSON artifact with schema, hash/provenance and fail-closed stale/missing/mismatch checks that nixos targets (hosts, VMs, containers, etc.) consume without importing/re-evaluating all network-* inputs on every rebuild. Regenerate and pin the artifact only when the owning network-* repo or intent/inventory changes, and verify it matches real renderer output. Preserve FS boundaries (renderer consumes only validated canonical bundle), keep tests hermetic with no secrets/private values, and do not touch protected prod-network paths.",
-      "acceptance": "Randomized name/range test suite (determinism, negative cases, selective invalidation) committed; measured cache-hit latency and proof only affected entries rebuild; normalized artifact schema/provenance/hash and fail-closed stale/missing/mismatch tests; nixos targets (hosts, VMs, containers, etc.) consume the generated artifact without re-evaluating all network-* inputs on rebuild; measured reduction in router rebuild time/closure size/store paths; existing network-* tests and flake checks pass; no secrets/private values and no protected prod-network changes."
-    }
-  ]
+  "tasks": []
 }
