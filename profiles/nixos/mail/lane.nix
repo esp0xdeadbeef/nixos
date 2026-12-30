@@ -138,7 +138,7 @@ in
         {
           id = "p0-queue-paused";
           kind = "file_absent";
-          path = "${cfg.stateDir}/PAUSE";
+          path = "/run/agent-queue/PAUSE";
         }
         {
           id = "failed-systemd-units";

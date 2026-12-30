@@ -129,8 +129,9 @@ docs, tests, git remotes, argv, logs, or audit records. While `endpoint` is
 unset or empty, the worker falls back to GitHub using `/run/secrets/gh-token`
 so pending tasks are still picked up. Endpoint/network errors are logged,
 recorded as a sanitized reason in `state.json`, and retried on the next poll;
-they never create `/persist/agent-queue/PAUSE`. Only an explicit operator
-`agentctl pause` pauses the queue, and `agentctl resume` clears it.
+they never create `/run/agent-queue/PAUSE`. Only an explicit operator
+`agentctl pause` pauses the queue, and `agentctl resume` clears it; the marker
+is on runtime tmpfs so a reboot lifts the pause automatically.
 
 ## Task format
 
@@ -369,6 +370,9 @@ agentctl pause
 agentctl resume
 agentctl kill   # SIGTERM active task and pause the queue
 ```
+
+The pause marker is runtime-only at `/run/agent-queue/PAUSE`, so a reboot
+automatically resumes the queue.
 
 `s-agents` is currently the single trusted `P000`-`P199` privileged worker
 (only `P000`-`P099` has the trusted-worker direct-main exception);

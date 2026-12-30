@@ -10,18 +10,18 @@ let
     text = ''
       set -euo pipefail
       state_dir=/persist/agent-queue
+      pause_file=/run/agent-queue/PAUSE
       case "''${1:-status}" in
         pause)
-          install -d -m 0755 "$state_dir"
-          touch "$state_dir/PAUSE"
+          install -d -m 0755 /run/agent-queue
+          touch "$pause_file"
           echo "agent-queue paused"
           ;;
         resume)
-          rm -f "$state_dir/PAUSE"
+          rm -f "$pause_file"
           echo "agent-queue resumed"
           ;;
         kill)
-          install -d -m 0755 "$state_dir"
           if [ -r "$state_dir/current.pid" ]; then
             pid="$(tr -d '[:space:]' < "$state_dir/current.pid")"
             if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -29,11 +29,12 @@ let
               echo "sent SIGTERM to active task process group $pid"
             fi
           fi
-          touch "$state_dir/PAUSE"
+          install -d -m 0755 /run/agent-queue
+          touch "$pause_file"
           echo "agent-queue paused after interrupt"
           ;;
         status)
-          if [ -e "$state_dir/PAUSE" ]; then
+          if [ -e "$pause_file" ]; then
             echo "state: paused"
           else
             echo "state: running"
@@ -64,6 +65,7 @@ in
   environment.systemPackages = [ agentctl contextLanes ];
 
   systemd.tmpfiles.rules = [
+    "d /run/agent-queue 0755 deadbeef users -"
     "d ${queueStateDir} 0755 deadbeef users -"
     "d ${queueStateDir}/jobs 0755 deadbeef users -"
     "d ${queueStateDir}/sessions 0755 deadbeef users -"
@@ -88,6 +90,7 @@ in
       PI_TELEMETRY = "0";
       PI_SKIP_VERSION_CHECK = "1";
       AGENT_QUEUE_STATE_DIR = queueStateDir;
+      AGENT_QUEUE_PAUSE_FILE = "/run/agent-queue/PAUSE";
       AGENT_QUEUE_REPO = "esp0xdeadbeef/nixos";
       AGENT_QUEUE_PATH = "agent-queue/queue.json";
       AGENT_QUEUE_BRANCH = "main";
@@ -116,6 +119,9 @@ in
       Type = "simple";
       User = "deadbeef";
       Group = "users";
+      RuntimeDirectory = "agent-queue";
+      RuntimeDirectoryMode = "0755";
+      RuntimeDirectoryPreserve = true;
       WorkingDirectory = queueStateDir;
       Restart = "always";
       RestartSec = "10";
@@ -125,11 +131,9 @@ in
     };
     script = ''
       export PATH="/run/current-system/sw/bin:/home/deadbeef/.nix-profile/bin:${lib.makeBinPath [ pkgs.python3 pkgs.git pkgs.coreutils ]}:/usr/bin:/bin"
-      # Remove only the legacy fail-closed auto-pause; operator `agentctl
-      # pause` writes arbitrary text and must still be respected.
-      if [ -f ${queueStateDir}/PAUSE ] && grep -q '^internal git endpoint ' ${queueStateDir}/PAUSE; then
-        rm -f ${queueStateDir}/PAUSE
-      fi
+      # PAUSE lives in /run/agent-queue (cleared on reboot); drop any legacy
+      # persistent marker so only the runtime operator pause remains.
+      rm -f ${queueStateDir}/PAUSE
       exec ${pkgs.python3}/bin/python3 ${./agent-queue.py}
     '';
   };

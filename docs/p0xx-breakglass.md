@@ -81,8 +81,9 @@ until then all paths, hostnames, SOPS files and service names keep the
 ## Services and control paths
 
 - `agent-queue.service`: concurrent P0 queue-grabber worker (adaptive off→low→high→max ladder, retries at off first, no deepseek-v4-pro). State is under
-  `/persist/agent-queue/` (`state.json`, `jobs/`, `sessions/`, `current.pid`,
-  `PAUSE`); operator controls are `agentctl status|pause|resume|kill`.
+  `/persist/agent-queue/` (`state.json`, `jobs/`, `sessions/`, `current.pid`);
+  the pause marker is the runtime file `/run/agent-queue/PAUSE` (tmpfs, so a
+  reboot clears it); operator controls are `agentctl status|pause|resume|kill`.
   The queue file is `agent-queue/queue.json`; queue tasks are consumed when a
   grabber worker pops them and completed via adaptive segment goals plus
   post-check/validation and verified push.

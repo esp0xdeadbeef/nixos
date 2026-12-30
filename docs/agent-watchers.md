@@ -57,8 +57,9 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
   independent of the verifier script) telling the agent-queue to fix the
   verifier/s-agents wiring and deploy s-agents from a rsynced checkout on
   `s-sigma` via `vm-update`/`vm-rollout`. It skips queueing while a repair
-  trigger is already waiting or a repair task is still running. A queue
-  `PAUSE` marker still blocks the worker from launching it.
+  trigger is already waiting or a repair task is still running. A runtime
+  `/run/agent-queue/PAUSE` marker still blocks the worker from launching it;
+  a reboot clears that marker.
 - Repair helper self-test:
   `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/cleanup-verifier-repair.py --selftest`
 - Hermetic self-test (temporary local repos and mock SMTP only):

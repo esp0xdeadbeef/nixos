@@ -34,7 +34,8 @@ Endpoint URL and PSK/token are read only from runtime secret files materialized
 from SOPS. While the internal Git endpoint is unset or empty, the worker falls
 back to GitHub using the existing gh-token secret so pending tasks are still
 picked up. Endpoint/network errors are logged and retried; only an explicit
-operator `agentctl pause` creates /persist/agent-queue/PAUSE.
+operator `agentctl pause` creates /run/agent-queue/PAUSE (runtime tmpfs,
+cleared on reboot).
 """
 
 from __future__ import annotations
@@ -180,7 +181,9 @@ GH_TOKEN_FILE = Path(
     os.environ.get("AGENT_QUEUE_GH_TOKEN_FILE", "/run/secrets/gh-token")
 )
 INTERNAL_GIT_PREFIX = "internal-git://"
-PAUSE_FILE = STATE_DIR / "PAUSE"
+PAUSE_FILE = Path(
+    os.environ.get("AGENT_QUEUE_PAUSE_FILE", "/run/agent-queue/PAUSE")
+)
 STATE_FILE = STATE_DIR / "state.json"
 CURRENT_PID_FILE = STATE_DIR / "current.pid"
 LOCK_FILE = STATE_DIR / ".lock"
@@ -3775,6 +3778,9 @@ def selftest() -> int:
         "MODEL": MODEL,
     }
     saved_model = MODEL
+    assert not str(PAUSE_FILE).startswith("/persist/"), (
+        f"PAUSE_FILE must be runtime, not persistent: {PAUSE_FILE}"
+    )
     git_env_keys = [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
