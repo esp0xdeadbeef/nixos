@@ -98,10 +98,12 @@ rejected fail-closed before `pi` launches.
 
 Every goal run snapshots these files from the fresh job checkout before
 launching `pi`. If a non-main task branch predates a doc that exists on `main`
-(so the doc is missing only on that branch), the worker snapshots it from
-`main` instead of failing the task. It still fails closed (no `pi` launch,
-clear task failure) if any doc is missing on both the checkout and `main`,
-unreadable, or empty:
+(so the doc is missing only on that branch), or the task targets another
+repository and the docs live in the `nixos` queue checkout, the worker
+snapshots the missing docs from the queue checkout/`main` instead of failing
+the task. It still fails closed (no `pi` launch, clear task failure) if any
+doc is missing on the checkout, the queue checkout and `main`, unreadable, or
+empty:
 
 - `docs/p0xx-breakglass.md`
 - `docs/agent-watchers.md`

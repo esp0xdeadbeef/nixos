@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Hermetic test for scripts/audit-p0-tasks.py acceptance/commit evidence."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "audit_p0_tasks", ROOT / "scripts" / "audit-p0-tasks.py"
+)
+assert _spec and _spec.loader
+audit = importlib.util.module_from_spec(_spec)
+sys.modules["audit_p0_tasks"] = audit
+_spec.loader.exec_module(audit)
+
+
+def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    env = {
+        "GIT_AUTHOR_NAME": "audit-test",
+        "GIT_AUTHOR_EMAIL": "audit@test.local",
+        "GIT_COMMITTER_NAME": "audit-test",
+        "GIT_COMMITTER_EMAIL": "audit@test.local",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+    }
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=check,
+    )
+
+
+def main() -> int:
+    work = Path(tempfile.mkdtemp(prefix="audit-p0-test-"))
+    repo = work / "repo"
+    remote = work / "remote.git"
+    jobs = work / "jobs"
+    repo.mkdir()
+    jobs.mkdir()
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    git(repo, "remote", "add", "origin", str(remote))
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "seed")
+    git(repo, "push", "-q", "-u", "origin", "main")
+
+    tasks = []
+    state_tasks = {}
+    for tid, status in (
+        ("p0-failed", "failed"),
+        ("p0-running", "running"),
+        ("p0-done-no-marker", "done"),
+        ("p0-done", "done"),
+    ):
+        tasks.append(
+            {
+                "id": tid,
+                "repo": "nixos",
+                "priority": "P000",
+                "subagents": False,
+                "task": f"Implement {tid}.",
+                "acceptance": "Show test evidence.",
+            }
+        )
+        job_dir = jobs / f"{tid}-1"
+        job_dir.mkdir()
+        if tid == "p0-failed":
+            (job_dir / "worker.log").write_text(
+                "starting task p0-failed\ntask failed: refused\n", encoding="utf-8"
+            )
+        elif tid == "p0-running":
+            (job_dir / "worker.log").write_text(
+                "starting task p0-running\nattempt 1/7 level=off\n", encoding="utf-8"
+            )
+        elif tid == "p0-done-no-marker":
+            (job_dir / "worker.log").write_text(
+                "starting task p0-done-no-marker\ntask failed: pi exited 143\n",
+                encoding="utf-8",
+            )
+        else:
+            (job_dir / "worker.log").write_text(
+                "starting task p0-done\n[2026-01-01T00:00:00+00:00] task done commit=abc\n",
+                encoding="utf-8",
+            )
+        state_tasks[tid] = {
+            "status": status,
+            "job_dir": str(job_dir),
+            "finished_at": "2026-01-01T00:00:00+00:00",
+            "commit": ("HEAD" if tid == "p0-done" else None),
+        }
+
+    # Real solution commit for p0-done, pushed to remote main.
+    (repo / "solution.txt").write_text("done\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "fix: solve p0-done", "-m", "acceptance: tests passed")
+    solution = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "push", "-q", "origin", "main")
+    state_tasks["p0-done"]["commit"] = solution
+
+    # Queue consume/requeue commit referencing p0-failed must not count as
+    # solution evidence for the failed task.
+    (repo / "queue.txt").write_text("requeue\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "chore(agent-queue): consume p0-failed")
+    git(repo, "push", "-q", "origin", "main")
+
+    queue = work / "queue.json"
+    queue.write_text(json.dumps({"tasks": tasks}, indent=2) + "\n", encoding="utf-8")
+    state = work / "state.json"
+    state.write_text(json.dumps({"tasks": state_tasks}, indent=2) + "\n", encoding="utf-8")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "audit-p0-tasks.py"),
+            "--repo",
+            str(repo),
+            "--queue",
+            str(queue),
+            "--state",
+            str(state),
+            "--jobs-dir",
+            str(jobs),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    out = proc.stdout
+    assert proc.returncode == 0, (proc.returncode, out, proc.stderr)
+    blocks = {}
+    for block in out.split("TASK ")[1:]:
+        tid = block.splitlines()[0].strip()
+        blocks[tid] = block
+
+    for tid in ("p0-failed", "p0-running", "p0-done-no-marker"):
+        assert "acceptance: PASS" not in blocks[tid], blocks[tid]
+        assert "acceptance: GAP" in blocks[tid], blocks[tid]
+        assert "commit: GAP" in blocks[tid], blocks[tid]
+        assert "main: PASS" not in blocks[tid], blocks[tid]
+
+    assert "acceptance: PASS" in blocks["p0-done"], blocks["p0-done"]
+    assert "main: PASS" in blocks["p0-done"], blocks["p0-done"]
+    assert "remote: PASS" in blocks["p0-done"], blocks["p0-done"]
+
+    # Unit-level guard: consume commits are filtered from history evidence.
+    history = audit.history_task_ids(repo)
+    assert "p0-failed" not in history, history
+    assert "p0-done" in history, history
+
+    print("audit-p0-tasks test passed: failed/running/no-marker acceptance stay GAP; done evidence passes")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

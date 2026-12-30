@@ -71,6 +71,9 @@ def history_task_ids(repo: Path) -> dict[str, list[str]]:
         commit = commit.strip()
         if not commit:
             continue
+        subject = body.strip().splitlines()[0].strip() if body.strip() else ""
+        if re.match(r"^chore\(agent-queue\): (?:consume|requeue|restore)\b", subject):
+            continue
         for task_id in sorted(set(TASK_ID_RE.findall(body))):
             out.setdefault(task_id, [])
             if commit not in out[task_id]:
@@ -201,6 +204,11 @@ def rpc_path_check(repo: Path, commit: str) -> tuple[bool, str]:
     return True, "pi --mode rpc + /goal @<goal> @<context> + mandatory doc context + spec hash + push verification present"
 
 
+def _worker_log_has_done(log_path: Path) -> bool:
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    return bool(re.search(r"\] task done(?: commit=| spec=|$)", text, re.MULTILINE))
+
+
 def acceptance_evidence(
     task_id: str,
     entry: dict,
@@ -211,36 +219,32 @@ def acceptance_evidence(
 ) -> tuple[bool, str]:
     if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
         return True, f"recorded in {explicit}"
+    status = str(entry.get("status") or "absent")
+    if status != "done":
+        return False, (
+            f"task status={status}; acceptance not verified "
+            "(only done tasks with recorded evidence pass)"
+        )
     job_dir_value = entry.get("job_dir")
     if job_dir_value:
-        job_dir = Path(job_dir_value)
-        log_path = job_dir / "worker.log"
+        log_path = Path(job_dir_value) / "worker.log"
         if log_path.is_file():
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-            non_start = [
-                line
-                for line in text.splitlines()
-                if line.strip() and "starting task " not in line
-            ]
-            if non_start:
-                return True, f"recorded in {log_path} (status={entry.get('status', 'unknown')})"
+            if _worker_log_has_done(log_path):
+                return True, f"recorded in {log_path} (task done)"
+            return False, (
+                f"worker.log has no task-done marker despite status=done: {log_path}"
+            )
     if jobs_dir is not None and jobs_dir.is_dir():
-        for candidate in sorted(jobs_dir.glob(f"{task_id}-*")):
+        candidates = sorted(jobs_dir.glob(f"{task_id}-*"), reverse=True)
+        for candidate in candidates:
             log_path = candidate / "worker.log"
-            if log_path.is_file():
-                text = log_path.read_text(encoding="utf-8", errors="replace")
-                non_start = [
-                    line
-                    for line in text.splitlines()
-                    if line.strip() and "starting task " not in line
-                ]
-                if non_start:
-                    return True, f"recorded in {log_path}"
+            if log_path.is_file() and _worker_log_has_done(log_path):
+                return True, f"recorded in {log_path} (task done)"
     if commit:
         body = commit_body(repo, commit)
         if "acceptance evidence" in body.lower() or "acceptance:" in body.lower():
             return True, f"recorded in commit {commit[:12]} message"
-    return False, "no recorded acceptance evidence found"
+    return False, "no recorded task-done acceptance evidence found"
 
 
 def main(argv: list[str] | None = None) -> int:

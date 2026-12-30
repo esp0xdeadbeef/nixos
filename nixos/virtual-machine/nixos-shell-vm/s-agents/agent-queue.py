@@ -58,6 +58,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1189,6 +1190,22 @@ def load_main_doc_fallbacks(
         if proc.returncode == 0 and proc.stdout.strip():
             fallbacks[rel] = proc.stdout
     return fallbacks
+
+
+def read_available_docs(repo_dir: Path) -> dict[str, str]:
+    """Read present mandatory docs from a checkout for cross-repo fallback."""
+    docs: dict[str, str] = {}
+    for rel in P0_MANDATORY_DOCS:
+        path = repo_dir / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if text.strip():
+            docs[rel] = text
+    return docs
 
 
 def write_p0_context(
@@ -2683,6 +2700,8 @@ def run_goal_rpc(
             try:
                 for raw_line in iter(proc.stdout.readline, b""):
                     line_queue.put(raw_line)
+            except (OSError, ValueError):
+                pass
             finally:
                 line_queue.put(None)
 
@@ -2820,20 +2839,24 @@ def run_goal_rpc(
             try:
                 if proc.stdin is not None:
                     proc.stdin.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
             if proc.poll() is None:
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     terminate_process(proc)
+            thread.join(timeout=5)
             try:
                 if proc.stdout is not None:
                     proc.stdout.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
-        events_file.close()
-        stderr_file.close()
+        for handle in (events_file, stderr_file):
+            try:
+                handle.close()
+            except (OSError, ValueError):
+                pass
 
 
 def queue_file_has_task(path: Path, task_id: str) -> bool:
@@ -3431,10 +3454,29 @@ def run_task(
             doc_fallbacks = load_main_doc_fallbacks(
                 repo_dir, branch, cfg, askpass
             )
+            if queue_repo_dir.is_dir():
+                queue_branch = (
+                    TESTING_BRANCH if priority_number >= 200 else BRANCH
+                )
+                queue_missing = {
+                    rel
+                    for rel in P0_MANDATORY_DOCS
+                    if rel not in doc_fallbacks
+                }
+                if queue_missing:
+                    doc_fallbacks.update(
+                        read_available_docs(queue_repo_dir)
+                    )
+                if queue_missing - set(doc_fallbacks):
+                    doc_fallbacks.update(
+                        load_main_doc_fallbacks(
+                            queue_repo_dir, queue_branch, cfg, askpass
+                        )
+                    )
             if doc_fallbacks:
                 log.write(
-                    f"[{now()}] mandatory doc(s) from {BRANCH} because task "
-                    f"branch {branch} predates them: "
+                    f"[{now()}] mandatory doc fallback loaded for missing "
+                    f"doc(s) in task checkout ({task_repo}@{branch}): "
                     + ",".join(sorted(doc_fallbacks))
                     + "\n"
                 )
@@ -3802,6 +3844,17 @@ def run_task(
                         "error": reason[:1000],
                     }
                 )
+            try:
+                tb = traceback.format_exc()
+                if "cfg" in locals():
+                    tb = sanitize_output(tb, cfg)
+                else:
+                    tb = sanitize_reason(tb)
+                (job_dir / "worker-traceback.log").write_text(
+                    tb, encoding="utf-8"
+                )
+            except OSError:
+                pass
             log.write(f"[{now()}] task failed: {reason}\n")
         finally:
             if trigger_source is not None:
@@ -3888,6 +3941,13 @@ def selftest() -> int:
     phase_record = work / "phases.jsonl"
     os.environ["FAKE_PI_PHASE_RECORD"] = str(phase_record)
     server = None
+    thread_errors: list[str] = []
+    original_thread_hook = threading.excepthook
+
+    def capture_thread_error(args: threading.ExceptHookArgs) -> None:
+        thread_errors.append(sanitize_reason(str(args.exc_value)))
+
+    threading.excepthook = capture_thread_error
     try:
         os.environ["GIT_AUTHOR_NAME"] = "agent-queue-selftest"
         os.environ["GIT_AUTHOR_EMAIL"] = "selftest@127.0.0.1"
@@ -4416,6 +4476,44 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 return 0
             return len([line for line in record_path.read_text(encoding="utf-8").splitlines() if line.strip()])
 
+        def seed_extra_repo(root: Path, repo_name: str) -> None:
+            bare_path = root / "owner" / f"{repo_name}.git"
+            bare_path.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["git", "init", "--bare", "-q", "-b", "main", str(bare_path)],
+                env=bare_env,
+                check=True,
+            )
+            seed_dir = work / f"seed-extra-{root.name}-{repo_name}"
+            subprocess.run(
+                ["git", "clone", "-q", str(bare_path), str(seed_dir)],
+                env=bare_env,
+                check=True,
+                stderr=subprocess.DEVNULL,
+            )
+            (seed_dir / "README.md").write_text("foreign seed\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(seed_dir), "add", "-A"], env=bare_env, check=True)
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "commit", "-q", "-m", "foreign seed"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "branch", "-M", "main"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed_dir), "push", "-q", "-u", "origin", "main"],
+                env=bare_env,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(bare_path), "symbolic-ref", "HEAD", "refs/heads/main"],
+                env=bare_env,
+                check=True,
+            )
+
         def run_case(
             name: str,
             mode: str,
@@ -4427,6 +4525,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             trigger_archive: Path | None = None,
             extra_tasks: list[dict] | None = None,
             docs: dict[str, str] | None = None,
+            extra_repo: str | None = None,
         ):
             task = dict(goal_task_base)
             task["id"] = f"goal-{name}"
@@ -4436,6 +4535,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             if extra_tasks is not None:
                 tasks = [task, *extra_tasks]
             bare_path, _root = make_goal_repo(name, tasks, docs=docs)
+            if extra_repo:
+                seed_extra_repo(_root, extra_repo)
             if setup is not None:
                 setup(bare_path)
             os.environ["FAKE_PI_MODE"] = mode
@@ -4973,7 +5074,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 f"testing branch missing {rel} did not fall back to main doc"
             )
         log_text_p2r = (job_p2r / "worker.log").read_text(encoding="utf-8")
-        assert "mandatory doc(s) from main" in log_text_p2r
+        assert "mandatory doc fallback loaded" in log_text_p2r
         p2_route_events = [
             r for r in (
                 [json.loads(line) for line in Path(os.environ["AGENT_QUEUE_EVENT_LOG"]).read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -5511,6 +5612,15 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert (job_to / "worker.log").is_file()
         assert (job_to / "goal.md").is_file()
         assert (job_to / "segments/s1/rpc-events.jsonl").is_file()
+        leaked_fds = []
+        for fd_path in Path("/proc/self/fd").iterdir():
+            try:
+                target = str(fd_path.resolve())
+            except OSError:
+                continue
+            if str(job_to) in target:
+                leaked_fds.append(target)
+        assert not leaked_fds, f"worker leaked job file descriptors: {leaked_fds}"
         assert record_count(record_to) == len(THINKING_LADDER)
         remote_queue_to = json.loads(
             read_bare_text(bare_to, "agent-queue/queue.json")
@@ -5589,6 +5699,33 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 task_md["id"],
                 keep_task["id"],
             ], "queue task was removed before the mandatory-doc test ran"
+
+        # Non-nixos task repos receive the mandatory P0 docs snapshot from
+        # the nixos queue checkout instead of failing as missing docs.
+        bare_fr, task_fr, state_fr, record_fr, job_fr = run_case(
+            "foreign-repo",
+            "success",
+            task_patch={"repo": "other"},
+            extra_repo="other",
+        )
+        entry_fr = state_fr["tasks"][task_fr["id"]]
+        assert entry_fr["status"] == "done", f"foreign repo task failed: {entry_fr}"
+        context_fr = (job_fr / "p0-context.md").read_text(encoding="utf-8")
+        for rel, text in selftest_docs.items():
+            assert text in context_fr, f"foreign repo context missing {rel}"
+        assert [d["path"] for d in entry_fr.get("context_docs", [])] == list(
+            P0_MANDATORY_DOCS
+        )
+        assert record_count(record_fr) == 1
+        other_bare = job_fr.parent / "goal-remotes-foreign-repo" / "owner" / "other.git"
+        other_subjects = subprocess.run(
+            ["git", "--git-dir", str(other_bare), "log", "--format=%s", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+        assert any(subj.startswith("solution:") for subj in other_subjects)
 
         # Trigger file single-consumption and idempotent atomic cleanup.
         trigger_task = dict(goal_task_base)
@@ -5708,6 +5845,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "off", "off", "off", "low", "low", "high", "max"
         ]
         assert env().get("PYTHONPYCACHEPREFIX") == "/dev/shm"
+        assert not thread_errors, f"unhandled worker thread errors: {thread_errors}"
 
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
@@ -5722,7 +5860,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
             "remote-mismatch, timeout, trivial-goal rejection, single-consumption, "
             "queue-entry retention until post-check/validation and atomic cleanup, "
-            "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene"
+            "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene, "
+            "foreign-repo mandatory doc fallback and RPC fd/thread cleanup"
         )
         return 0
     except Exception as exc:
@@ -5743,6 +5882,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             else:
                 os.environ[key] = value
         globals()["MODEL"] = saved_model
+        threading.excepthook = original_thread_hook
         shutil.rmtree(work, ignore_errors=True)
 
 
