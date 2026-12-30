@@ -1,15 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-agent-queue-model-hygiene-guard",
-      "repo": "nixos",
-      "priority": "P000",
-      "requester": "operator",
-      "origin": "agent-queue",
-      "task": "Add hermetic regression guards for the agent-queue model/thinking/hygiene policy: in nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py --selftest assert that every queue phase uses deepseek-flash and never selects deepseek-v4-pro or deepseek-pro, that the default AGENT_QUEUE_THINKING_LADDER is off,off,off,low,low,high,max, and that the default worker environment sets PYTHONPYCACHEPREFIX=/dev/shm; in scripts/check-agent-queue-json.py assert that nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.nix keeps AGENT_QUEUE_MODEL=deepseek-flash, the adaptive AGENT_QUEUE_THINKING_LADDER, and PYTHONPYCACHEPREFIX=/dev/shm, and rejects any deepseek-v4-pro/deepseek-pro model setting in queue config. Keep changes small and preserve existing behavior.",
-      "acceptance": "Run python3 nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py --selftest, python3 scripts/check-agent-queue-json.py, python3 scripts/test-priority-bands.py, python3 agent-queue/context-lanes.py --selftest, and bash scripts/check-s-agents-migration-gate.sh; all pass. Show the diff and confirm no __pycache__ or pyc files were committed and no deepseek-v4-pro usage exists in agent-queue code/config."
-    },
-    {
       "id": "p0-generic-context-mcp-exec-broker",
       "repo": "nixos",
       "priority": "P100",
