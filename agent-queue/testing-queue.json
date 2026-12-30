@@ -28,19 +28,6 @@
       ]
     },
     {
-      "id": "p2-profile-boundary-cleanup",
-      "repo": "nixos",
-      "priority": "P217",
-      "branch": "testing",
-      "task": "Finish the remaining profile-boundary audit items: extract a reusable NAS/CIFS client storage profile with host-local secrets/endpoints, split or retire profiles/nixos/desktop/packages.nix mixed concerns, keep host-local VM/nixos-shell plumbing in named profiles rather than broad host roots, and enforce Secure Boot/Neovim/Xorg/HM boundaries; remove obsolete duplicate boot bundle paths from server provisioning docs where verified.",
-      "acceptance": "Profiles and host imports cleanly separated; evaluation neutral for affected hosts; no core editor/desktop leakage; docs updated; checks/tests pass.",
-      "acceptance_checks": [
-        "before/after nix eval for affected hosts",
-        "nix flake check --no-build",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-home-manager-01-general-split",
       "repo": "nixos",
       "priority": "P218",
