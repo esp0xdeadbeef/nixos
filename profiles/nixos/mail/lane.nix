@@ -58,7 +58,7 @@ let
     inherit description;
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      inherit onBootSec;
+      OnBootSec = onBootSec;
       OnUnitActiveSec = interval;
       Persistent = true;
     };
