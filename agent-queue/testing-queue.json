@@ -14,19 +14,6 @@
       ]
     },
     {
-      "id": "p2-memory-reclaim-policy",
-      "repo": "nixos",
-      "priority": "P209",
-      "branch": "testing",
-      "task": "Consolidate and document the fleet memory-reclaim policy across l-esp, l-envil, l-portal and s-nodus: shared memory profile for vm.* sysctls, zram sized against RAM minus VM reservation, capped /tmp tmpfs, swapfile policy, watermark_boost_factor=0 on iwlwifi hosts, lower swappiness/raise vfs_cache_pressure, systemd-oomd policy, journald SystemMaxUse, and CPU affinity/weight for the s-nodus router VM. Verify with buddyinfo/vmstat/PSI recipes; no driver-level wifi workarounds.",
-      "acceptance": "Before/after evaluation and measurements documented; memory profile tests/assertions added; no mkForce in -new fixtures; l-esp/s-nodus verification recipe evidence recorded.",
-      "acceptance_checks": [
-        "nix eval checks for memory policy",
-        "buddyinfo/vmstat/PSI verification documented",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-build-cache-vm-and-cache-service",
       "repo": "nixos",
       "priority": "P210",
