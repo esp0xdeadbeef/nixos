@@ -48,9 +48,10 @@ def read_or_create_instance_id(path: Path) -> str:
 class KubectlStore:
     def __init__(self, kubectl: str):
         self.kubectl = kubectl
+        self.prefix = ["kubectl"] if Path(kubectl).name == "k3s" else []
 
     def _run(self, args: list[str], stdin: str | None = None):
-        return subprocess.run([self.kubectl] + args, input=stdin, capture_output=True, text=True)
+        return subprocess.run([self.kubectl] + self.prefix + args, input=stdin, capture_output=True, text=True)
 
     def get(self, namespace: str, name: str) -> dict | None:
         proc = self._run(["-n", namespace, "get", "lease", name, "-o", "json"])

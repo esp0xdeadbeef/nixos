@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-PLACEHOLDER_RE = re.compile(r"__SOPS_CONTEXT_DOMAIN_([A-Z0-9_]+)__")
+PLACEHOLDER_RE = re.compile(r"__SOPS_CONTEXT_DOMAIN_([A-Z0-9_-]+)__")
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
 
 
@@ -100,7 +100,8 @@ def materialize(bundle_path: Path, domains_path: Path, out_dir: Path) -> int:
                 pass
             if not context_name:
                 # Deterministic fallback: compare upper-sanitized name.
-                candidates = [k for k in domains if re.sub(r"[^A-Z0-9]", "_", k.upper()) == sanitized_context]
+                normalized = sanitized_context.replace("-", "_")
+                candidates = [k for k in domains if re.sub(r"[^A-Z0-9]", "_", k.upper()) == normalized]
                 if len(candidates) == 1:
                     context_name = candidates[0]
             if not context_name:
@@ -161,6 +162,15 @@ def selftest() -> int:
             raise AssertionError("missing domain did not fail closed")
         except SystemExit:
             pass
+        # Hyphenated context placeholders are substituted, not leaked.
+        bundle_file.write_text(json.dumps({"x.yaml": json.dumps({
+            "metadata": {"annotations": {"autopersist.io/context": "shared-profiles"}},
+            "spec": {"rules": [{"host": "__SOPS_CONTEXT_DOMAIN_SHARED-PROFILES__"}]},
+        })}))
+        domains.write_text(json.dumps({"shared-profiles": "shared-profiles.one.test"}))
+        materialize(bundle_file, domains, out)
+        text = (out / "x.yaml").read_text()
+        assert "shared-profiles.one.test" in text and "__SOPS_CONTEXT_DOMAIN_" not in text
         # Unresolved placeholder cannot leak through.
         domains.write_text(json.dumps({"private": "one.test", "other": "two.test"}))
         bundle_file.write_text(json.dumps({"x.yaml": json.dumps({"host": "__SOPS_CONTEXT_DOMAIN_UNKNOWN__"})}))
