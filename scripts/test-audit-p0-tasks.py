@@ -117,6 +117,23 @@ def main() -> int:
 
     queue = work / "queue.json"
     queue.write_text(json.dumps({"tasks": tasks}, indent=2) + "\n", encoding="utf-8")
+    (repo / "agent-queue").mkdir(parents=True, exist_ok=True)
+    (repo / "agent-queue" / "queue.json").write_text(
+        queue.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "chore(agent-queue): seed queue fixture")
+    git(repo, "push", "-q", "origin", "main")
+
+    # References to filenames/services (not task IDs) must not invent phantom
+    # P0 tasks in the audit.
+    (repo / "docs").mkdir(parents=True, exist_ok=True)
+    (repo / "docs" / "p0-breakglass.md").write_text("docs\n", encoding="utf-8")
+    (repo / "docs" / "p0-context.md").write_text("context\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "fix: align p0-cleanup-verifier and audit-p0-tasks docs", "-m",
+        "Update docs/p0-breakglass.md, docs/p0-context.md and p0-cleanup-verifier.service notes.")
+    git(repo, "push", "-q", "origin", "main")
     state = work / "state.json"
     state.write_text(json.dumps({"tasks": state_tasks}, indent=2) + "\n", encoding="utf-8")
 
@@ -154,12 +171,53 @@ def main() -> int:
     assert "main: PASS" in blocks["p0-done"], blocks["p0-done"]
     assert "remote: PASS" in blocks["p0-done"], blocks["p0-done"]
 
-    # Unit-level guard: consume commits are filtered from history evidence.
+    for phantom in ("p0-tasks", "p0-breakglass", "p0-context", "p0-cleanup-verifier"):
+        assert phantom not in blocks, f"phantom task {phantom} appeared in audit: {out}"
+
+    # An explicit acceptance file must not turn a failed/running task into PASS.
+    explicit = work / "acceptance-evidence.txt"
+    explicit.write_text("looks green\n", encoding="utf-8")
+    for tid in ("p0-failed", "p0-running"):
+        proc_explicit = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "audit-p0-tasks.py"),
+                "--repo",
+                str(repo),
+                "--queue",
+                str(queue),
+                "--state",
+                str(state),
+                "--jobs-dir",
+                str(jobs),
+                "--task-id",
+                tid,
+                "--acceptance-evidence",
+                str(explicit),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        explicit_block = {
+            block.splitlines()[0].strip(): block
+            for block in proc_explicit.stdout.split("TASK ")[1:]
+        }
+        assert "acceptance: PASS" not in explicit_block[tid], explicit_block[tid]
+        assert "acceptance: GAP" in explicit_block[tid], explicit_block[tid]
+
+    # Unit-level guard: consume commits are filtered from history evidence and
+    # filename-like prose is filtered by the canonical allowed task IDs.
     history = audit.history_task_ids(repo)
     assert "p0-failed" not in history, history
     assert "p0-done" in history, history
+    allowed = set(audit.queue_history_task_ids(repo)) | {t["id"] for t in tasks}
+    filtered = audit.history_task_ids(repo, allowed)
+    assert "p0-done" in filtered, filtered
+    for phantom in ("p0-tasks", "p0-breakglass", "p0-context", "p0-cleanup-verifier"):
+        assert phantom not in filtered, filtered
 
-    print("audit-p0-tasks test passed: failed/running/no-marker acceptance stay GAP; done evidence passes")
+    print("audit-p0-tasks test passed: failed/running/no-marker/explicit-failed acceptance stay GAP; done evidence passes; phantom filename tasks excluded")
     return 0
 
 

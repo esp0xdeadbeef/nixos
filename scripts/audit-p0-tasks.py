@@ -59,7 +59,33 @@ def load_state(path: Path | None) -> dict:
     return tasks if isinstance(tasks, dict) else {}
 
 
-def history_task_ids(repo: Path) -> dict[str, list[str]]:
+def queue_history_task_ids(repo: Path) -> set[str]:
+    """Return task IDs that ever appeared in a committed queue file."""
+    proc = git(
+        repo,
+        [
+            "log",
+            "--all",
+            "-p",
+            "--",
+            "agent-queue/queue.json",
+            "agent-queue/testing-queue.json",
+        ],
+        timeout=120,
+    )
+    ids: set[str] = set()
+    if proc.returncode != 0:
+        return ids
+    for line in proc.stdout.splitlines():
+        match = re.match(r'^\+\s*"id":\s*"([^"]+)"', line)
+        if match and TASK_ID_RE.fullmatch(match.group(1)):
+            ids.add(match.group(1))
+    return ids
+
+
+def history_task_ids(
+    repo: Path, allowed_ids: set[str] | None = None
+) -> dict[str, list[str]]:
     proc = git(repo, ["log", "--all", "--format=%H%x00%B%x01"])
     out: dict[str, list[str]] = {}
     if proc.returncode != 0:
@@ -75,6 +101,8 @@ def history_task_ids(repo: Path) -> dict[str, list[str]]:
         if re.match(r"^chore\(agent-queue\): (?:consume|requeue|restore)\b", subject):
             continue
         for task_id in sorted(set(TASK_ID_RE.findall(body))):
+            if allowed_ids is not None and task_id not in allowed_ids:
+                continue
             out.setdefault(task_id, [])
             if commit not in out[task_id]:
                 out[task_id].append(commit)
@@ -217,14 +245,14 @@ def acceptance_evidence(
     commit: str | None,
     repo: Path,
 ) -> tuple[bool, str]:
-    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
-        return True, f"recorded in {explicit}"
     status = str(entry.get("status") or "absent")
     if status != "done":
         return False, (
             f"task status={status}; acceptance not verified "
             "(only done tasks with recorded evidence pass)"
         )
+    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
+        return True, f"recorded in {explicit}"
     job_dir_value = entry.get("job_dir")
     if job_dir_value:
         log_path = Path(job_dir_value) / "worker.log"
@@ -294,7 +322,11 @@ def main(argv: list[str] | None = None) -> int:
     current_task_id = args.task_id.strip()
     if current_task_id and current_task_id not in task_ids:
         task_ids.append(current_task_id)
-    history = history_task_ids(repo)
+    allowed_history_ids = set(queue_by_id) | set(queue_history_task_ids(repo))
+    allowed_history_ids.update(
+        tid for tid in state if isinstance(tid, str) and tid.startswith("p0-")
+    )
+    history = history_task_ids(repo, allowed_history_ids)
     for tid in history:
         if tid not in task_ids:
             task_ids.append(tid)
