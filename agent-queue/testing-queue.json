@@ -1,19 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-solar-on-demand-builder",
-      "repo": "nixos",
-      "priority": "P212",
-      "branch": "testing",
-      "task": "Implement/validate the on-demand solar-case builder workflow: early-out on flake.lock hash, keep-going build/evaluation with logs on NAS, incremental result publishing, and a separate poweroff unit after build completion so failed builds stay up for diagnosis; document power/environment preconditions and tests for early-out and mid-run loss.",
-      "acceptance": "Script/unit tested with fake flake lock and build fixture; early-out exits before build; failed build does not power off; partial results/logs preserved; docs updated.",
-      "acceptance_checks": [
-        "hermetic prebuild/poweroff test",
-        "nix flake check --no-build",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-home-manager-01-general-split",
       "repo": "nixos",
       "priority": "P218",
