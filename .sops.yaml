@@ -550,6 +550,31 @@ creation_rules:
           - *s-tau
           - *s-tau-5120de99
 
+  # Trusted mail senders (legit services and prod-Authentik customers) are
+  # private data; the classifier VM reads them at runtime from this file.
+  - path_regex: '^(secrets/)*mail-trusted-senders\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
+          - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
+          - *l-esp-root
+          - *l-esp-root-971de738
+          - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
+          - *l-portal-root
+          - *l-portal-root-dc8c31fb
+          - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
+          - *s-mail-classifier
+          - *s-agents-u
+          - *s-agents-u-73f990a8
+          - *s-agents-r
+          - *s-agents-r-596a8803
+
   # Production mailbox sets are readable by the production k3s mail servers
   # (and keep the existing operator/s-gamma/s-agents readers). Preprod/testing
   # sets stay out of the production servers' reach.
@@ -786,6 +811,8 @@ creation_rules:
           - *s-agents-r-596a8803
           - *s-sigma
           - *s-sigma-c59acfbf
+          - *s-k3s-sigma-prod
+          - *s-k3s-tau-prod
 
   - path_regex: '^(secrets/)*mail-account-s-tau\.(env|ya?ml)$'
     encrypted_regex: ".*"
@@ -813,6 +840,35 @@ creation_rules:
           - *s-agents-r-596a8803
           - *s-tau
           - *s-tau-5120de99
+          - *s-k3s-sigma-prod
+          - *s-k3s-tau-prod
+
+  - path_regex: '^(secrets/)*mail-account-s-agents\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *l-envil-root-e4d7460b
+          - *l-envil-root-e4d7460b-b3b32b44
+          - *l-envil-deadbeef
+          - *l-envil-deadbeef-698d1871
+          - *l-envil-deadbeef-698d1871-1e5d4463
+          - *l-esp-root
+          - *l-esp-root-971de738
+          - *l-esp-deadbeef
+          - *l-esp-deadbeef-27bf57e2
+          - *l-portal-root
+          - *l-portal-root-dc8c31fb
+          - *l-portal-deadbeef
+          - *l-portal-deadbeef-5ce9cd91
+          - *s-gamma
+          - *s-gamma-31835aac
+          - *s-mail-classifier
+          - *s-agents-u
+          - *s-agents-u-73f990a8
+          - *s-agents-r
+          - *s-agents-r-596a8803
+          - *s-k3s-sigma-prod
+          - *s-k3s-tau-prod
 
   - path_regex: '^(secrets/)*mail-account-[A-Za-z0-9_-]+\.(env|ya?ml)$'
     encrypted_regex: ".*"
