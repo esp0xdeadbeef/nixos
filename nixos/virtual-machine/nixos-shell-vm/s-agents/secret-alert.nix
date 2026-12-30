@@ -24,7 +24,7 @@ in
       group = "users";
       mode = "0400";
       path = "/run/secrets/secret-alert-mail-account-env";
-      sopsFile = relativeRepo.sourcePath "secrets/mail-account-001.yaml";
+      sopsFile = relativeRepo.sourcePath "secrets/mail-account-005.yaml";
       key = "mail/account/env";
     };
 
@@ -33,7 +33,7 @@ in
       group = "users";
       mode = "0400";
       path = "/run/secrets/secret-alert-mailbox-env";
-      sopsFile = relativeRepo.sourcePath "secrets/mailbox-001.yaml";
+      sopsFile = relativeRepo.sourcePath "secrets/mailbox-011.yaml";
       key = "mailbox/env";
     };
 

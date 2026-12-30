@@ -83,11 +83,11 @@ secret reads. `secret-alert-mail` remains available for other watchers.
 
 ### Mail/SOPS contract
 
-- Sender credentials are the existing testing-mailbox secrets already encrypted
-  to `s-agents` in SOPS:
-  - `secrets/mail-account-001.yaml` key `mail/account/env` ->
+- Sender credentials are the active hosted mail-lane secrets encrypted to
+  `s-agents` in SOPS:
+  - `secrets/mail-account-005.yaml` key `mail/account/env` ->
     `/run/secrets/secret-alert-mail-account-env`
-  - `secrets/mailbox-001.yaml` key `mailbox/env` ->
+  - `secrets/mailbox-011.yaml` key `mailbox/env` ->
     `/run/secrets/secret-alert-mailbox-env`
 - Operator recipient: resolved at runtime from the decrypted hosted mailbox env
   (`secrets/mailbox-011.yaml` -> `/run/secrets/mail-lane-mailbox-env`, catchall

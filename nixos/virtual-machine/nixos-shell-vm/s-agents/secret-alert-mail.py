@@ -3,8 +3,8 @@
 
 SMTP credentials are read from the decrypted SOPS env files installed at
 runtime:
-  /run/secrets/secret-alert-mail-account-env  (secrets/mail-account-001.yaml)
-  /run/secrets/secret-alert-mailbox-env      (secrets/mailbox-001.yaml)
+  /run/secrets/secret-alert-mail-account-env  (secrets/mail-account-005.yaml)
+  /run/secrets/secret-alert-mailbox-env      (secrets/mailbox-011.yaml)
 Recipients are resolved at runtime from decrypted mailbox/account env files:
 the operator from the operator mailbox catchall/domain (or SECRET_ALERT_TO /
 /run/secrets/operator-email), and optionally the infra alert account localpart
