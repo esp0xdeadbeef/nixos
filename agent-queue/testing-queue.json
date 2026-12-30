@@ -1,19 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-overlays-packages-host-layout-cleanup",
-      "repo": "nixos",
-      "priority": "P219",
-      "branch": "testing",
-      "task": "Finish remaining structure/convention cleanup: overlay comments/removal condition for the libvirt workaround, enforce pkgs.unstable/stable choice conventions, split local packages from host modules (including burp-fix if reusable), keep host hardware/identity local while moving reusable service stacks to profiles/modules, and apply secret helper/age-path conventions only where repeated; do not churn aggregator profiles with mkEnableOption.",
-      "acceptance": "Overlay/package/host-layout rules documented and checked; affected hosts evaluate identically or with intentional change; no mkForce in -new fixtures; tests pass.",
-      "acceptance_checks": [
-        "nix eval before/after",
-        "nix flake check --no-build",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-guardrails-endstate-validation",
       "repo": "nixos",
       "priority": "P221",
