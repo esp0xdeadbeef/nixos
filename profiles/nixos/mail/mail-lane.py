@@ -1134,6 +1134,60 @@ def selftest() -> int:
         assert rc == 0
         assert len(received) == before + 1
 
+        # Missing/decrypt-failed operator secret: infra-check fails closed (no send,
+        # sanitized error, no address/domain leak), and recovery still works.
+        fail_checks = work / "fail-checks.json"
+        fail_checks.write_text(
+            json.dumps(
+                {
+                    "checks": [
+                        {
+                            "id": "failed-unit",
+                            "kind": "command_output_empty",
+                            "command": ["sh", "-c", "echo failed.service"],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        operators = [
+            name
+            for name in (
+                "SECRET_ALERT_OPERATOR_MAILBOX_ENV",
+                "SECRET_ALERT_OPERATOR_EMAIL",
+                "SECRET_ALERT_TO",
+                "SECRET_ALERT_OPERATOR_FILE",
+                "SECRET_ALERT_RECIPIENT_FILE",
+                "SECRET_ALERT_MAILBOX_ENV",
+            )
+            if name in env
+        ]
+        saved_operator = {name: env.pop(name) for name in operators}
+        saved_infra = env.pop("SECRET_ALERT_INFRA_ACCOUNT_ENV", None)
+        cold_env = dict(env)
+        cold_env["MAIL_LANE_STATE_DIR"] = str(work / "state-missing-secret")
+        cold_env["SECRET_ALERT_OPERATOR_MAILBOX_ENV"] = str(work / "absent-operator-mailbox")
+        cold_env["SECRET_ALERT_MAILBOX_ENV"] = str(work / "absent-sender-mailbox")
+        Path(cold_env["MAIL_LANE_STATE_DIR"]).mkdir(parents=True, exist_ok=True)
+        before_secret = len(received)
+        rc = infra_check(cold_env, checks_file=str(fail_checks), now=base_time + timedelta(minutes=20))
+        assert rc == 1, f"infra check should fail closed when operator secret missing, got {rc}"
+        assert len(received) == before_secret, "infra alert sent despite missing operator secret"
+        failed_audit = (
+            Path(cold_env["MAIL_LANE_STATE_DIR"]) / "mail-lane.jsonl"
+        ).read_text(encoding="utf-8")
+        for forbidden in ("operator@selftest.localhost", "selftest.localhost", "infra-role@"):
+            assert forbidden not in failed_audit, f"fail-closed audit leaked {forbidden!r}"
+        env.update(saved_operator)
+        if saved_infra is not None:
+            env["SECRET_ALERT_INFRA_ACCOUNT_ENV"] = saved_infra
+        recovery_env = dict(env)
+        recovery_env["MAIL_LANE_STATE_DIR"] = str(work / "state-missing-secret")
+        rc = infra_check(recovery_env, checks_file=str(fail_checks), now=base_time + timedelta(minutes=30))
+        assert rc == 0, "recovery after secret restore failed"
+        assert len(received) == before_secret + 1, "recovery after secret restore sent no alert"
+
         audit_text = (state_dir / "mail-lane.jsonl").read_text(encoding="utf-8")
         all_text = ledger_path.read_text(encoding="utf-8") + "\n" + audit_text
         for forbidden in (
@@ -1150,7 +1204,8 @@ def selftest() -> int:
         print(
             "mail-lane self-test passed: mock IMAP issue parsing/classification, "
             "dedup/no secret leakage, 24h aging alert with cooldown, declarative "
-            "infra checks routed to operator+infra runtime SOPS recipients, no spam"
+            "infra checks routed to operator+infra runtime SOPS recipients, no spam, "
+            "missing operator secret fails closed without value leakage and recovers"
         )
         return 0
     except Exception as exc:
