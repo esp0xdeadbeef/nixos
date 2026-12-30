@@ -27,7 +27,8 @@ in
     pavucontrol
     polkit_gnome
     slurp
-    sway
+    # system programs.sway wrapper carries --unsupported-gpu; a HM sway package
+    # would shadow it on PATH and bring back the proprietary-GPU swaynag banner
     sway-contrib.grimshot
     swayidle
     swaylock
