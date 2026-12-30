@@ -270,15 +270,17 @@ in
   # decrypted and nebula-mesh has no config to start with.
   profiles.impermanence.minimal.enable = true;
 
-  # Serial console + SSH (password-login profile enables sshd with
-  # PermitRootLogin = "no"). sshd/gssapi/key-auth all off, so this is key-only
-  # for deadbeef, using the explicit operator key list below.
+  # Serial console + SSH (password-login profile enables sshd).
+  # sshd/gssapi/key-auth all off, so this is key-only for deadbeef, using the
+  # explicit operator key list below. Root login is key-only and limited to
+  # s-agents.
   services.getty.autologinUser = "root";
   users.users.root.initialPassword = "changeme"; # change on first login
 
-  # No root keys and no PermitRootLogin override: root SSH stays disabled
-  # (password-login profile) by design -- deadbeef is in wheel with NOPASSWD
-  # sudo below, so root access is unnecessary.
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysFor "s-agents";
+
   # Operator laptops plus the declared autonomous s-agents worker may log in.
   # Other agent hosts must not add themselves; keep this list explicit so a
   # shared profile cannot silently re-grant another host.
