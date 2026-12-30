@@ -205,6 +205,7 @@ let
             export GIT_TERMINAL_PROMPT=0
 
             rc=0
+            # shellcheck disable=SC2043
             for env in ${envOrderString}; do
               if ! deploy_environment "$env"; then
                 echo "autopersist: deployment failed for $env" >&2
