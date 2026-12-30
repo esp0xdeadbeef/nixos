@@ -41,5 +41,8 @@
     "mail-account-004"
     "mail-account-005"
     "mail-account-006"
+    "mail-account-s-agents"
+    "mail-account-s-sigma"
+    "mail-account-s-tau"
   ];
 }

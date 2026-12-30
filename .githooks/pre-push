@@ -75,6 +75,11 @@ IGNORED_VALUES = {
     "null",
     "postmaster",
     "root",
+    # Public fleet hostnames are identifiers already present throughout the
+    # repository; they are also used as per-host status mailbox localparts.
+    "s-agents",
+    "s-sigma",
+    "s-tau",
     "server",
     "true",
 }

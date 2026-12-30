@@ -28,6 +28,7 @@ in
     profiles.nixos.nix.remote-builder-server
     profiles.nixos.backup.nas-mirror
     profiles.nixos.backup.offsite-push
+    profiles.nixos.mail.status-report
 
     ./libvirt.nix
     ./k3s-guest-identity.nix
@@ -52,6 +53,26 @@ in
     owner = "root";
     group = "root";
     mode = "0400";
+  };
+
+  # Per-machine status updates go from this host's own mailbox to the
+  # SOPS-resolved issue inbox; no central SSH/root probe from s-agents.
+  local.mail.statusReport = {
+    enable = true;
+    checks = [
+      {
+        id = "failed-systemd-units";
+        kind = "command_output_empty";
+        command = [ "systemctl" "--failed" "--no-legend" "--plain" ];
+        timeout = 30;
+      }
+      {
+        id = "vm-fleet";
+        kind = "command_output_empty";
+        command = [ "/run/current-system/sw/bin/nixos-shell-vm-fleet-check" ];
+        timeout = 120;
+      }
+    ];
   };
 
   local.k3sGuestImageBuilder = {

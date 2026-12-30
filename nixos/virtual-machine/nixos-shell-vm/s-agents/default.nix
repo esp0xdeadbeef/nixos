@@ -23,6 +23,7 @@ in
     ./repo-watch.nix
     ./secret-alert.nix
     profiles.nixos.mail.lane
+    profiles.nixos.mail.status-report
     profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
@@ -122,7 +123,12 @@ in
   # secret-alert.nix; no concrete address is stored in Nix.
   local.mail.lane = {
     enable = true;
-    infraChecks = [
+    infraChecks = [ ];
+  };
+
+  local.mail.statusReport = {
+    enable = true;
+    checks = [
       {
         id = "p0-queue-paused";
         kind = "file_absent";
@@ -167,38 +173,6 @@ in
         field = "errors";
         expected = 0;
         missing_ok = true;
-      }
-      {
-        id = "vm-fleet-s-sigma";
-        kind = "command_output_empty";
-        command = [
-          "ssh"
-          "-o"
-          "BatchMode=yes"
-          "-o"
-          "ConnectTimeout=10"
-          "deadbeef@s-sigma"
-          "sudo"
-          "-n"
-          "/run/current-system/sw/bin/nixos-shell-vm-fleet-check"
-        ];
-        timeout = 120;
-      }
-      {
-        id = "vm-fleet-s-tau";
-        kind = "command_output_empty";
-        command = [
-          "ssh"
-          "-o"
-          "BatchMode=yes"
-          "-o"
-          "ConnectTimeout=10"
-          "deadbeef@s-tau"
-          "sudo"
-          "-n"
-          "/run/current-system/sw/bin/nixos-shell-vm-fleet-check"
-        ];
-        timeout = 120;
       }
     ];
   };

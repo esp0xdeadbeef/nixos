@@ -304,19 +304,19 @@ existing wired path:
   (`local.mail.lane.infraChecks`, `mail-lane-infra.*`) and
   `profiles/nixos/mail/mail-lane.py` (`infra-check`,
   `run_declarative_check`, `send_lane_alert`).
-- `s-agents` wiring and checks: `nixos/virtual-machine/nixos-shell-vm/s-agents/default.nix`
-  (the host's actual `local.mail.lane.infraChecks`, already including
-  `failed-systemd-units` and `agent-queue-service`), `secret-alert.nix`
-  (SOPS secret -> `/run/secrets/*` paths) and `secret-alert-mail.py`
-  (`resolve_operator_address`, `resolve_infra_address`, `--include-infra`,
-  sanitized audit).
+- Per-machine status updates: `profiles/nixos/mail/status-report.nix`
+  (`local.mail.statusReport`), wired on `s-sigma`, `s-tau` (including the local
+  `nixos-shell-vm-fleet-check`) and `s-agents`. Each host runs its checks
+  locally and mails from its own SOPS mailbox account
+  (`secrets/mail-account-<hostname>.yaml`) to the issue inbox resolved at
+  runtime (`--issue-mailbox-only`); no central SSH probe or hardcoded address.
 - Recipient/domain: already encrypted in `secrets/mailbox-011.yaml` key
-  `mailbox/env` (`MAILBOX_DOMAIN` + `MAILBOX_CATCHALL`), materialized as
-  `/run/secrets/mail-lane-mailbox-env`; `secret-alert-mail.py` resolves the
-  operator/PROD_DOMAIN recipient from it. `secrets/mail-account-006.yaml` is
-  the infra alert account; `secrets/mail-account-001.yaml` +
-  `secrets/mailbox-001.yaml` are the sending account/mailbox. Do not duplicate
-  the address/domain in a new secret or hardcode it in repo/docs/tests/logs.
+  `mailbox/env` (`MAILBOX_DOMAIN`, `MAILBOX_CATCHALL`,
+  `MAILBOX_STATUS_REPORT_LOCALPART`), materialized as
+  `/run/secrets/mail-lane-mailbox-env` or `/run/secrets/mail-status-mailbox-env`;
+  `secret-alert-mail.py` resolves the operator/infra/issue recipients from it.
+  Do not duplicate the address/domain in a new secret or hardcode it in
+  repo/docs/tests/logs.
 - Never print decrypted secret values into context, logs, tests, docs or argv.
   Inspect key names only when needed. If a new key/file is truly required, use
   `sops edit`, keep it under an existing `.sops.yaml` rule that includes the

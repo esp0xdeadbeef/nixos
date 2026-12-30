@@ -381,7 +381,9 @@ def send_lane_alert(
             body,
         ]
     )
-    if include_infra:
+    if environment.get("MAIL_LANE_RECIPIENT_MODE", "") == "issue-mailbox":
+        command.append("--issue-mailbox-only")
+    elif include_infra:
         command.append("--include-infra")
     try:
         proc = subprocess.run(command, text=True, capture_output=True, timeout=60, env=environment)
@@ -678,9 +680,10 @@ def infra_check(environment: dict[str, str], *, checks_file: str | None = None, 
     alert_note = ""
     if due:
         failed_ids = [row[0] for row in failures]
-        subject = f"[s-agents][infra] critical infrastructure check failure ({len(failures)})"
+        context = environment.get("MAIL_LANE_CONTEXT", "s-agents")
+        subject = f"[{context}][infra] critical infrastructure check failure ({len(failures)})"
         lines = [
-            "Critical infrastructure checks on s-agents failed.",
+            f"Critical infrastructure checks on {context} failed.",
             "",
             f"time: {iso(now)}",
             f"failed_count: {len(failures)}",

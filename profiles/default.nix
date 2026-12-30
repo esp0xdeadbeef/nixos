@@ -102,6 +102,7 @@
       lane = import ./nixos/mail/lane.nix;
       mailbox-sets = import ./nixos/mail/mailbox-sets.nix;
       server = import ./nixos/mail/server;
+      status-report = import ./nixos/mail/status-report.nix;
     };
     web = {
       portal = import ./nixos/web/portal.nix;

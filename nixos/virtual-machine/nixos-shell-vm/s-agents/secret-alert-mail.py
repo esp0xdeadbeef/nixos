@@ -170,12 +170,24 @@ def resolve_infra_address(environment: dict[str, str]) -> str:
     return f"{localpart}@{domain}"
 
 
+def resolve_issue_inbox_address(mailbox: dict[str, str]) -> str:
+    localpart = (
+        mailbox.get("MAILBOX_STATUS_REPORT_LOCALPART", "").strip()
+        or mailbox.get("MAILBOX_ISSUE_INBOX_LOCALPART", "").strip()
+    )
+    domain = mailbox.get("MAILBOX_DOMAIN", "").strip()
+    if not localpart or not domain:
+        raise RuntimeError("issue inbox recipient is not configured in runtime SOPS env")
+    return f"{localpart}@{domain}"
+
+
 def resolve_config(
     account: dict[str, str],
     mailbox: dict[str, str],
     environment: dict[str, str],
     *,
     include_infra: bool = False,
+    issue_inbox_only: bool = False,
 ) -> SmtpConfig:
     outgoing = (
         environment.get("SECRET_ALERT_SMTP_URL", "").strip()
@@ -227,11 +239,14 @@ def resolve_config(
     from_addr = resolve_from_address(account, mailbox)
     if not username:
         username = from_addr
-    to_addrs = [resolve_operator_address(account, mailbox, environment)]
-    if include_infra:
-        infra = resolve_infra_address(environment)
-        if infra not in to_addrs:
-            to_addrs.append(infra)
+    if issue_inbox_only:
+        to_addrs = [resolve_issue_inbox_address(mailbox)]
+    else:
+        to_addrs = [resolve_operator_address(account, mailbox, environment)]
+        if include_infra:
+            infra = resolve_infra_address(environment)
+            if infra not in to_addrs:
+                to_addrs.append(infra)
 
     return SmtpConfig(
         host=host,
@@ -336,6 +351,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--body-stdin", action="store_true", help="read the message body from stdin")
     parser.add_argument("--recipient-file", default="", help="read the recipient address from this runtime file")
     parser.add_argument("--include-infra", action="store_true")
+    parser.add_argument(
+        "--issue-mailbox-only",
+        action="store_true",
+        help="send only to the issue mailbox address resolved from the mailbox SOPS env",
+    )
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
 
@@ -359,8 +379,15 @@ def main(argv: list[str] | None = None) -> int:
         include_infra = args.include_infra or bool_true(
             environment.get("SECRET_ALERT_INCLUDE_INFRA", "")
         )
+        issue_inbox_only = args.issue_mailbox_only or bool_true(
+            environment.get("SECRET_ALERT_ISSUE_INBOX_ONLY", "")
+        )
         cfg = resolve_config(
-            account, mailbox, environment, include_infra=include_infra
+            account,
+            mailbox,
+            environment,
+            include_infra=include_infra,
+            issue_inbox_only=issue_inbox_only,
         )
         msg = build_message(
             cfg,
@@ -383,7 +410,11 @@ def main(argv: list[str] | None = None) -> int:
                 "event": "email_delivery",
                 "status": "sent",
                 "kind": args.kind,
-                "recipient_roles": ["operator"] + (["infra"] if include_infra else []),
+                "recipient_roles": (
+                    ["issue-mailbox"]
+                    if issue_inbox_only
+                    else ["operator"] + (["infra"] if include_infra else [])
+                ),
                 "task_id": args.task_id or None,
                 "tool": args.tool,
                 "target": args.target,
@@ -467,7 +498,11 @@ def selftest() -> int:
             "MAIL_ACCOUNT_LOCALPART=alert\nMAIL_ACCOUNT_SERVER=false\nMAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n",
             encoding="utf-8",
         )
-        mailbox_env.write_text("MAILBOX_DOMAIN=selftest.localhost\n", encoding="utf-8")
+        mailbox_env.write_text(
+            "MAILBOX_DOMAIN=selftest.localhost\n"
+            "MAILBOX_STATUS_REPORT_LOCALPART=status-inbox\n",
+            encoding="utf-8",
+        )
         environment = {
             "SECRET_ALERT_ACCOUNT_ENV": str(account_env),
             "SECRET_ALERT_MAILBOX_ENV": str(mailbox_env),
@@ -481,6 +516,10 @@ def selftest() -> int:
         cfg = resolve_config(account, mailbox, environment)
         assert cfg.host == "127.0.0.1" and cfg.port == port and cfg.security == "plain"
         assert cfg.from_addr == "alert@selftest.localhost" and cfg.to_addr == "operator@selftest.localhost"
+        issue_cfg = resolve_config(
+            account, mailbox, environment, issue_inbox_only=True
+        )
+        assert issue_cfg.to_addrs == ["status-inbox@selftest.localhost"], issue_cfg.to_addrs
         msg = build_message(
             cfg,
             kind="error",

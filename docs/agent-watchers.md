@@ -83,12 +83,12 @@ secret reads. `secret-alert-mail` remains available for other watchers.
 
 ### Mail/SOPS contract
 
-- Sender credentials are the active hosted mail-lane secrets encrypted to
-  `s-agents` in SOPS:
-  - `secrets/mail-account-005.yaml` key `mail/account/env` ->
-    `/run/secrets/secret-alert-mail-account-env`
-  - `secrets/mailbox-011.yaml` key `mailbox/env` ->
-    `/run/secrets/secret-alert-mailbox-env`
+- Sender credentials are each host's own hosted mailbox account encrypted in
+  SOPS (for `s-agents`: `secrets/mail-account-s-agents.yaml` key
+  `mail/account/env` -> `/run/secrets/secret-alert-mail-account-env`), with the
+  shared hosted mailbox env from `secrets/mailbox-011.yaml` key `mailbox/env` ->
+  `/run/secrets/secret-alert-mailbox-env`. The inbound issue mailbox account
+  (`secrets/mail-account-005.yaml`) is used only for `mail-lane-issue-sync`.
 - Operator recipient: resolved at runtime from the decrypted hosted mailbox env
   (`secrets/mailbox-011.yaml` -> `/run/secrets/mail-lane-mailbox-env`, catchall
   localpart plus domain). `SECRET_ALERT_TO` and `/run/secrets/operator-email`
@@ -97,6 +97,10 @@ secret reads. `secret-alert-mail` remains available for other watchers.
   localpart from `secrets/mail-account-006.yaml` ->
   `/run/secrets/mail-lane-infra-account-env` and the domain from
   `/run/secrets/mail-lane-mailbox-env`; no localpart or domain is hardcoded.
+- Issue mailbox status recipient: `--issue-mailbox-only` resolves the localpart from
+  the mailbox env key `MAILBOX_STATUS_REPORT_LOCALPART` and the domain from
+  `MAILBOX_DOMAIN`; the host's sender address is its own account localpart plus
+  that domain. No concrete mailbox address is stored in the repo.
 - Helper logs `email_delivery` (`sent`/`failed`) records to the audit JSONL with
   recipient roles only; addresses and credentials never enter audit records.
 - Optional SMTP overrides (for testing): `SECRET_ALERT_SMTP_URL`,
@@ -133,29 +137,35 @@ message headers/body, and delivery.
     had no progress for more than 24 h. A per-issue cooldown (24 h default)
     prevents alert spam; accepted/progressed issues are never alerted.
   - `mail-lane-infra.service` + `.timer` (boot + every 2 min): runs the
-    declarative checks from `local.mail.lane.infraChecks` (failed systemd units,
-    queue PAUSE marker, `agent-queue.service`, queue endpoint/auth check,
-    cleanup-verifier and repo-watch audit states, and the hypervisor VM fleet
-    checks). The VM checks SSH to `s-sigma`/`s-tau` and run
-    `nixos-shell-vm-fleet-check`, which reports running guests whose systemd
-    state is degraded or whose current image differs from the host generation's
-    expected image. Any failure sends one alert
-    to both the operator and the dedicated infra alert recipient via
-    `secret-alert-mail --include-infra`, with a per-check cooldown.
+    declarative checks from `local.mail.lane.infraChecks` (on `s-agents` empty
+    because status updates moved to the per-machine report below). Any failure
+    sends one alert to both the operator and the dedicated infra alert recipient
+    via `secret-alert-mail --include-infra`, with a per-check cooldown.
+  - Per-machine status report: `local.mail.statusReport` in
+    `profiles/nixos/mail/status-report.nix` installs
+    `mail-status-report.service` + `.timer` on each machine. The machine runs
+    its own declarative checks locally (including `nixos-shell-vm-fleet-check`
+    on the hypervisors, which reports running guests whose systemd state is
+    degraded or whose current image differs from the host generation's expected
+    image) and mails a status update from its own mailbox account to the
+    SOPS-resolved issue inbox via `secret-alert-mail --issue-mailbox-only`, with a
+    per-check cooldown. Wired on `s-sigma`, `s-tau` and `s-agents`.
 - Profile/script: `profiles/nixos/mail/lane.nix` and
   `profiles/nixos/mail/mail-lane.py`, wired on `s-agents` in `default.nix` and
   `secret-alert.nix`. Runtime env files are materialized from decrypted SOPS:
   `/run/secrets/mail-lane-mailbox-env` (mailbox-011),
   `/run/secrets/mail-lane-issue-account-env` (mail-account-005) and
   `/run/secrets/mail-lane-infra-account-env` (mail-account-006).
-- SOPS provisioning: `secrets/mailbox-011.yaml` includes `mail-account-005` and
-  `mail-account-006` in `MAILBOX_ACCOUNTS`; the two new account files follow the
-  hosted account env contract and are included in
-  `profiles/mail/inventory.nix` `hostedMailAccounts`. Recipients were refreshed
-  with `sops updatekeys -y`; the generic mailbox/account rules already include
-  the `s-agents` age recipients. No operator-only value editing is required for
-  roll-out; future credential or localpart changes are made operator-side with
-  `sops edit` (never print or commit plaintext values).
+- SOPS provisioning: `secrets/mailbox-011.yaml` includes `mail-account-005`,
+  `mail-account-006`, `mail-account-s-agents`, `mail-account-s-sigma` and
+  `mail-account-s-tau` in `MAILBOX_ACCOUNTS` plus the issue mailbox localpart
+  metadata key; the per-machine account files follow the hosted account env
+  contract and are included in `profiles/mail/inventory.nix`
+  `hostedMailAccounts`. `.sops.yaml` grants each host only its own account file
+  (and the mailbox metadata it needs), while `s-gamma`/`s-mail-classifier` and
+  operator keys retain mail-server access. Future credential or localpart
+  changes are made operator-side with `sops edit` (never print or commit
+  plaintext values).
 - Hermetic self-test (mock IMAP + mock SMTP, no real domain or address):
 
 ```sh
@@ -169,6 +179,7 @@ python3 nixos/server/vm-fleet-check.py --selftest
 systemctl start mail-lane-issue-sync.service
 systemctl start mail-lane-aging.service
 systemctl start mail-lane-infra.service
+systemctl start mail-status-report.service
 jq . /persist/agent-queue/p-issues.json
 jq . /persist/agent-queue/infra-check-state.json
 ```
