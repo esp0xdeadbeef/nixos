@@ -2073,7 +2073,7 @@ creation_rules:
           - *s-agents-r
           - *s-agents-r-596a8803
 
-  - path_regex: '^(secrets/)*cobalt-switch-.*\.(env|ya?ml)$'
+  - path_regex: '^(secrets/)*(cobalt-)?switch-.*\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:
       - age:
