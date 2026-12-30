@@ -204,8 +204,8 @@ PY
 
 # Ensure every k3s server enables the context platform, node identity comes
 # from inventory/hostname, join-key/CA preflight+fencing are present, prod is
-# offline via the decoupled supply layer, and cobalt is isolated.
-for host in s-k3s-sigma s-k3s-tau s-k3s-sigma-prod s-k3s-tau-prod s-k3s-sigma-testing s-k3s-tau-testing s-k3s-cobalt; do
+# offline via the decoupled supply layer.
+for host in s-k3s-sigma s-k3s-tau s-k3s-sigma-prod s-k3s-tau-prod s-k3s-sigma-testing s-k3s-tau-testing; do
   nix eval --no-write-lock-file --json ".#nixosConfigurations.${host}.config" --apply '
     c: {
       summary = c.local.k3sContexts.renderedSummary;
@@ -237,12 +237,6 @@ if host.endswith("-prod"):
     assert "AUTOPERSIST_OFFLINE_EGRESS" in d["extraCommands"], host
     assert d["supplyManifest"]["data"]["mode"] == "decoupled", host
     assert d["supplyManifest"]["data"]["publicInternet"] == "false", host
-if host == "s-k3s-cobalt":
-    assert d["datastore"] == "embedded", host
-    assert d["environment"] == "prod", host
-    assert "nebula-prod-ca-crt" not in d["sopsSecrets"], host
-    assert "etcd_ca_crt" not in d["sopsSecrets"], host
-    assert d["supplyOffline"] is True, host
 ' "$host" || { echo "check-k3s-contexts: FAIL: $host platform/preflight/fence/offline check" >&2; exit 1; }
 done
 nix eval --no-write-lock-file --json '.#nixosConfigurations.s-sigma.config' --apply '
@@ -251,4 +245,4 @@ import json,sys
 d=json.load(sys.stdin)
 assert d["enable"] and "k3s-supply-publish" in d["services"] and "k3s-supply-publish" in d["timers"], d
 ' || { echo "check-k3s-contexts: FAIL: operator supply layer missing on s-sigma" >&2; exit 1; }
-echo "check-k3s-contexts: PASS (all k3s servers render context platform; node preflight/fence; offline prod supply; isolated cobalt)"
+echo "check-k3s-contexts: PASS (all k3s servers render context platform; node preflight/fence; offline prod supply)"

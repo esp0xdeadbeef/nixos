@@ -50,8 +50,7 @@ hostnames or secret values.
   `profiles/nixos/containers/k3s-fence.py --selftest` proves the lease logic.
 - Runtime cluster material paths (SOPS-materialized, fail-closed): token,
   encryption config, CA, overlay CA/cert/key/endpoint, context domains, backup
-  policy, egress allowlist and supply contract. `secrets/k3s-cobalt-cluster.yaml`
-  is the declared schema for the isolated cobalt-site cluster.
+  policy, egress allowlist and supply contract.
 
 ## Offline production supply and explicit egress (URS-83)
 

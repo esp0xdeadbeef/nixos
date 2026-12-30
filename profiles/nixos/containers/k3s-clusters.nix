@@ -95,24 +95,4 @@
       }
     ];
   };
-
-  # Cobalt-site dedicated isolated k3s node. Embedded datastore (no shared etcd),
-  # own overlay/subnet/SOPS/domains; never shares neon etcd/API/L2.
-  cobalt = {
-    name = "cobalt";
-    initialClusterToken = "autopersist-etcd-cobalt";
-    sopsFile = "secrets/etcd-cobalt-cluster.yaml";
-    secretPrefix = "cobalt_";
-    nebulaService = "nebula-cobalt.service";
-    flannelInterface = "nebula.cobalt";
-    datastoreMember = "s-k3s-cobalt";
-    members = [
-      {
-        name = "s-k3s-cobalt";
-        ip = "100.69.0.21";
-        clientPort = 2379;
-        peerPort = 2380;
-      }
-    ];
-  };
 }

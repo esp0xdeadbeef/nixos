@@ -100,7 +100,6 @@ in
         "s-k3s-tau"
         "s-k3s-sigma-testing"
         "s-k3s-tau-testing"
-        "s-k3s-cobalt"
         # legacy lab/test helper VMs
         "s-router-clab"
         "s-router-nixos"
