@@ -20,6 +20,7 @@ in
     ./agent-chat.nix
     ./agent-queue.nix
     ./cleanup-verifier.nix
+    ./hourly-agent-check.nix
     ./repo-watch.nix
     ./secret-alert.nix
     profiles.nixos.mail.lane
@@ -125,6 +126,8 @@ in
     enable = true;
     infraChecks = [ ];
   };
+
+  local.hourlyAgentCheck.enable = true;
 
   local.mail.statusReport = {
     enable = true;
