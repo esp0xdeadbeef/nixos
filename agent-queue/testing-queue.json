@@ -28,19 +28,6 @@
       ]
     },
     {
-      "id": "p2-self-hosted-ci-runners",
-      "repo": "nixos",
-      "priority": "P214",
-      "branch": "testing",
-      "task": "Deploy self-hosted CI runners for the forge: declarative NixOS/profile configuration, ephemeral/isolated pr/test and build runner classes, separately protected deploy runner/label, SOPS-scoped registration/cache credentials, no production secrets/SSH/SOPS keys/routes in untrusted jobs, migrate GitHub Actions workflows to local/self-hosted checks, optional read-only GitHub status reporting, runner rebuild/register/backup/restore tests.",
-      "acceptance": "Clean runner can register and run checks/builds without GitHub; untrusted job isolation tests pass; deploy path protected; secrets/log hygiene verified; runner backup/restore documented.",
-      "acceptance_checks": [
-        "hermetic runner registration/isolation test",
-        "nix flake check --no-build",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-k3s-dynamic-infra-monitoring",
       "repo": "nixos",
       "priority": "P215",
