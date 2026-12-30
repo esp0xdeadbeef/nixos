@@ -23,11 +23,14 @@ grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
    the worker clamps each segment to the planner's current level; max is only
    reached after repeated failures and can re-segment the complex item over
    `low`/`off` subagents.
-   A clear, self-contained task should stay one segment; if the first `off`
-   attempt comes back over-split into multiple segments, the worker collapses
-   it to a single `off` segment (keeping the original plan in
-   `segments-planned.json`), while retry attempts and escalated levels may
-   still split when repeated failures show it is needed.
+   Whether subagent segments are allowed is an explicit required boolean per
+   task, `subagents`: `false` always forces one single segment (ignoring any
+   multi-segment planner output, which is kept in `segments-planned.json`),
+   while `true` is best-effort: the planner may split into parallel segments
+   where genuinely useful on the first attempt too, but keeping a clear task as
+   one segment remains valid. The commit hook
+   `scripts/check-agent-queue-json.py` rejects queue tasks that omit or
+   mistype `subagents`.
 3. **Segment execution**: each segment runs in its own git worktree via
    `pi --mode rpc --approve` with `/goal @<segment-goal> @<p0-context>` at its
    chosen/clamped thinking level; multiple segments and tasks run concurrently.
@@ -142,6 +145,7 @@ is on runtime tmpfs so a reboot lifts the pause automatically.
       "id": "2026-12-27-task",
       "repo": "nixos",
       "priority": "P000",
+      "subagents": false,
       "branch": "main",
       "requester": "operator",
       "origin": "mail-lane",
@@ -162,6 +166,9 @@ is on runtime tmpfs so a reboot lifts the pause automatically.
   current priority/push policy is valid, so stale failure state from old
   malformed priorities does not skip a fixed queued item; tasks whose current
   policy is still invalid are skipped until the operator re-routes them.
+- `subagents` is required and must be boolean: `false` forces a single segment,
+  `true` lets the planner best-effort split into parallel subagent segments
+  (one segment is still valid).
 - Optional `timeout_seconds` overrides the worker timeout for one task.
 - `repo` is a repository name under the configured owner.
 - `priority` is canonical `PXXX` in `P000`-`P999`; see the table above.
@@ -186,11 +193,11 @@ is on runtime tmpfs so a reboot lifts the pause automatically.
 ### Queue examples for each band
 
 ```json
-{"id": "p099-hotfix", "repo": "nixos", "priority": "P099", "task": "Urgent prod fix.", "acceptance": "Show the fix and check output."}
-{"id": "p100-preprod", "repo": "nixos", "priority": "P100", "requester": "operator", "origin": "mail-lane", "linked_issue": "issue-100", "notify": ["p000-queue"], "task": "Urgent pre-prod fix.", "acceptance": "Show the PR and check output."}
-{"id": "p199-preprod-branch", "repo": "nixos", "priority": "P199", "branch": "agent/p199-pr", "task": "Upper pre-prod band fix.", "acceptance": "Show the PR and check output."}
-{"id": "p200-testing", "repo": "nixos", "priority": "P200", "branch": "testing", "linked_issue": "issue-200", "notify": ["p100-task"], "task": "Nice-to-have testing feature.", "acceptance": "Show the testing branch result."}
-{"id": "p999-wishlist", "repo": "nixos", "priority": "P999", "branch": "testing", "task": "Future wishlist item.", "acceptance": "Show it on the testing branch."}
+{"id": "p099-hotfix", "repo": "nixos", "priority": "P099", "subagents": false, "task": "Urgent prod fix.", "acceptance": "Show the fix and check output."}
+{"id": "p100-preprod", "repo": "nixos", "priority": "P100", "subagents": false, "requester": "operator", "origin": "mail-lane", "linked_issue": "issue-100", "notify": ["p000-queue"], "task": "Urgent pre-prod fix.", "acceptance": "Show the PR and check output."}
+{"id": "p199-preprod-branch", "repo": "nixos", "priority": "P199", "subagents": false, "branch": "agent/p199-pr", "task": "Upper pre-prod band fix.", "acceptance": "Show the PR and check output."}
+{"id": "p200-testing", "repo": "nixos", "priority": "P200", "subagents": false, "branch": "testing", "linked_issue": "issue-200", "notify": ["p100-task"], "task": "Nice-to-have testing feature.", "acceptance": "Show the testing branch result."}
+{"id": "p999-wishlist", "repo": "nixos", "priority": "P999", "subagents": false, "branch": "testing", "task": "Future wishlist item.", "acceptance": "Show it on the testing branch."}
 ```
 
 Boundary meanings:

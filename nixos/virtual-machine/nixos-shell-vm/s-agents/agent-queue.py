@@ -1382,6 +1382,15 @@ def run_pi_once(
     return proc.stdout
 
 
+def task_allows_subagents(task: dict) -> bool:
+    raw = task.get("subagents")
+    if not isinstance(raw, bool):
+        raise GoalRejected(
+            "task must set boolean 'subagents' (true allows parallel segments, false forces one segment)"
+        )
+    return raw
+
+
 def translate_task_segments(
     task: dict,
     goal_text: str,
@@ -1396,6 +1405,7 @@ def translate_task_segments(
     attempt: int = 1,
 ) -> list[dict]:
     thinking = normalize_thinking_level(thinking, "off")
+    allow_subagents = task_allows_subagents(task)
     prompt = (
         "You are the PXXX translator/segmenter for the agent queue. "
         f"This is attempt {attempt} with thinking level `{thinking}`. "
@@ -1412,7 +1422,14 @@ def translate_task_segments(
         "never include secrets or credentials. Start subagents at thinking `off`; you may set a "
         f"segment's `thinking` to off/low/high/max, but the worker clamps it to your current `{thinking}` "
         "level. Only escalate segments when the task genuinely needs it (max may redistribute over "
-        "low/off agents).\n\n"
+        "low/off agents).\n"
+        + (
+            "The operator allowed subagents for this task: split into parallel independent "
+            "segments only where genuinely useful; keep a clear self-contained task as one segment.\n"
+            if allow_subagents
+            else ""
+        )
+        + "\n"
         + (f"## Previous failed attempts (feedback)\n{feedback}\n\n" if feedback.strip() else "")
         + "## Parent goal (immutable)\n" + goal_text + "\n\n"
         "## Mandatory P0 context\n" + context_text
@@ -1428,10 +1445,7 @@ def translate_task_segments(
         task_env=task_env,
     )
     segments = parse_segments(output)
-    if attempt <= 1 and thinking == "off" and len(segments) > 1:
-        # Splitting clear work across several off agents multiplies
-        # setup/verification per tiny piece; retry attempts and escalated
-        # levels may still split when repeated failures show it is needed.
+    if not allow_subagents and len(segments) > 1:
         merged = single_segment(task, goal_text)
         (job_dir / "segments-planned.json").write_text(
             json.dumps(segments, indent=2) + "\n", encoding="utf-8"
@@ -4221,6 +4235,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "id": "goal-selftest-task",
             "repo": "nixos",
             "priority": "P000",
+            "subagents": False,
             "task": "Implement the deterministic goal runner with verified push enforcement and tests.",
             "acceptance": "Show the diff, run py_compile and hermetic tests, then push to main.",
         }
@@ -4228,6 +4243,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "id": "operator-owned-keep-task",
             "repo": "nixos",
             "priority": "P000",
+            "subagents": False,
             "task": "Operator-owned task that must remain in the queue verbatim.",
             "acceptance": "Do not remove or rewrite this task entry when consuming another task.",
         }
@@ -5138,7 +5154,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         os.environ["FAKE_PI_SEGMENTS"] = "2"
         try:
             bare_ms, task_ms, state_ms, record_ms, job_ms = run_case(
-                "multi-segment", "success"
+                "multi-segment", "success", task_patch={"subagents": True}
             )
         finally:
             os.environ["FAKE_PI_SEGMENTS"] = "1"
@@ -5151,8 +5167,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert read_bare_text(bare_ms, "solution-s1.txt") == "work\n"
         assert read_bare_text(bare_ms, "solution-s2.txt") == "work\n"
 
-        # Over-split clear work is collapsed to one off segment on the first
-        # attempt; the original plan stays in segments-planned.json.
+        # subagents=false collapses planner output to exactly one segment even
+        # on retries; the original plan stays in segments-planned.json.
         os.environ["FAKE_PI_SEGMENTS"] = "3"
         try:
             bare_sc, task_sc, state_sc, record_sc, job_sc = run_case(
@@ -5166,6 +5182,28 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert record_count(record_sc) == 1
         planned = json.loads((job_sc / "segments-planned.json").read_text(encoding="utf-8"))
         assert len(planned) == 3
+
+        # subagents=true lets the planner split on the first off attempt;
+        # missing or non-boolean subagents fails closed.
+        assert task_allows_subagents({"subagents": True}) is True
+        assert task_allows_subagents({"subagents": False}) is False
+        for bad_task in ({}, {"subagents": "true"}, {"subagents": 1}):
+            try:
+                task_allows_subagents(bad_task)
+                raise AssertionError(f"invalid subagents accepted: {bad_task}")
+            except GoalRejected:
+                pass
+        os.environ["FAKE_PI_SEGMENTS"] = "2"
+        try:
+            bare_sm, task_sm, state_sm, record_sm, job_sm = run_case(
+                "explicit-subagents", "success", task_patch={"subagents": True}
+            )
+        finally:
+            os.environ["FAKE_PI_SEGMENTS"] = "1"
+        entry_sm = state_sm["tasks"][task_sm["id"]]
+        assert entry_sm["status"] == "done", f"explicit subagents failed: {entry_sm}"
+        assert entry_sm.get("segments") == ["s1", "s2"], entry_sm.get("segments")
+        assert record_count(record_sm) == 2
 
         # Python parse errors in changed files spawn a high self-check agent.
         os.environ["FAKE_PI_BROKEN_PY"] = "1"

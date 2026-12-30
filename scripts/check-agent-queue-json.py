@@ -9,6 +9,7 @@ Required task schema:
     "id": "unique-lowercase-id",
     "repo": "nixos",
     "priority": "P000" | "P100" | "P200" (P000-P999),
+    "subagents": true | false (required; whether parallel subagent segments are allowed),
     "task": "non-empty task description",
     "acceptance": "non-empty acceptance criteria",
     "branch": "optional non-empty target branch",
@@ -49,6 +50,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 MAX_RECOMMENDED_CHARS = 3000
 REQUIRED = ("id", "repo", "priority", "task", "acceptance")
+REQUIRED_BOOL = ("subagents",)
 
 
 def fail(path: str, errors: list[str]) -> int:
@@ -57,7 +59,7 @@ def fail(path: str, errors: list[str]) -> int:
         print(f"  - {error}", file=sys.stderr)
     print(
         "\nRequired schema for each task: id, repo, priority (P000-P999: P000-P099 prod/direct-main, "
-        "P100-P199 preprod/task-branch, P200-P999 testing/wishlist), "
+        "P100-P199 preprod/task-branch, P200-P999 testing/wishlist), required boolean subagents, "
         "non-empty task, non-empty acceptance; optional non-empty branch and safe metadata. "
         "Keep task/acceptance concise (acceptance is the testable contract).",
         file=sys.stderr,
@@ -88,6 +90,13 @@ def validate(path: str, raw: str) -> int:
             value = task.get(field)
             if not isinstance(value, str) or not value.strip():
                 errors.append(f"{label}: missing or empty required field '{field}'")
+        for field in REQUIRED_BOOL:
+            value = task.get(field)
+            if not isinstance(value, bool):
+                errors.append(
+                    f"{label}: missing or non-boolean required field '{field}' "
+                    "(must be explicitly true or false)"
+                )
         if isinstance(task_id, str):
             if not TASK_ID_RE.match(task_id):
                 errors.append(f"{label}: id must match {TASK_ID_RE.pattern}")

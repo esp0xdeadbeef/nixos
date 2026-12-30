@@ -91,6 +91,7 @@ def enqueue_repair(
         "repo": "nixos",
         "priority": "P000",
         "branch": "main",
+        "subagents": False,
         "requester": "p0-cleanup-verifier",
         "origin": "cleanup-verifier",
         "notify": ["operator", "p000-queue"],
@@ -125,7 +126,7 @@ def selftest() -> int:
         assert task["id"] == f"{PREFIX}-20261230T120000Z"
         assert TASK_ID_RE.match(task["id"])
         assert task["priority"] == "P000" and task["repo"] == "nixos"
-        assert task["branch"] == "main"
+        assert task["branch"] == "main" and task["subagents"] is False
         assert len(task["task"]) > 80 and len(task["acceptance"]) > 80
         assert "vm-update s-agents" in task["task"]
 

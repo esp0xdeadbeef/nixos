@@ -463,6 +463,7 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                 "id": "operator-keep-task",
                 "repo": "nixos",
                 "priority": "P000",
+                "subagents": False,
                 "task": "Operator-owned task that must remain verbatim.",
                 "acceptance": "Do not rewrite this entry.",
             }
@@ -470,6 +471,7 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                 "id": "probe-task",
                 "repo": "nixos",
                 "priority": "P000",
+                "subagents": False,
                 "task": "Implement deterministic cleanup in the probe repository.",
                 "acceptance": "Run the probe checks and push to main.",
             }
@@ -1026,6 +1028,7 @@ def selftest() -> int:
             "id": "operator-active-task",
             "repo": "nixos",
             "priority": "P000",
+            "subagents": False,
             "task": "Operator task still pending.",
             "acceptance": "None yet.",
         }
@@ -1134,6 +1137,7 @@ def selftest() -> int:
             "id": "stale-done-task",
             "repo": "nixos",
             "priority": "P000",
+            "subagents": False,
             "task": "Already completed task left in queue.",
             "acceptance": "Should have been deleted when consumed.",
         }
@@ -1196,6 +1200,7 @@ def selftest() -> int:
             "id": "policy-rejected-task",
             "repo": "nixos",
             "priority": "P100",
+            "subagents": False,
             "task": "P100 task awaiting routing to a preprod/task branch.",
             "acceptance": "Route via branch/PR and re-queue.",
         }

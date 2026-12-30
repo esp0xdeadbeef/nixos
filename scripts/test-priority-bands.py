@@ -73,6 +73,7 @@ def main() -> int:
     base = {
         "id": "example-task",
         "repo": "nixos",
+        "subagents": False,
         "task": "Do something useful.",
         "acceptance": "Show the check output.",
     }
@@ -92,6 +93,9 @@ def main() -> int:
     )) == 0
     for bad in (
         dict(base, priority="P0"),
+        {k: v for k, v in base.items() if k != "subagents"} | {"priority": "P000"},
+        dict(base, priority="P000", subagents="false"),
+        dict(base, priority="P000", subagents=None),
         dict(base, priority="P100", branch="main"),
         dict(base, priority="P199", branch="testing"),
         dict(base, priority="P200", branch="agent/p2"),
