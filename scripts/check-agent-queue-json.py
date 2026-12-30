@@ -39,6 +39,11 @@ QUEUE_FILES = (
     "agent-queue/queue.json",
     "agent-queue/testing-queue.json",
 )
+QUEUE_CONFIG = "nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.nix"
+QUEUE_MODEL = "deepseek-flash"
+ADAPTIVE_LADDER = "off,off,off,low,low,high,max"
+FORBIDDEN_MODELS = ("deepseek-v4-pro", "deepseek-pro")
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / QUEUE_CONFIG
 PRIORITY_RE = re.compile(r"^[Pp]\d{3}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
@@ -155,6 +160,76 @@ def validate(path: str, raw: str) -> int:
     return 0
 
 
+def validate_config(raw: str, path: str = QUEUE_CONFIG, *, quiet: bool = False) -> int:
+    """Assert the queue Nix config keeps the flash model, adaptive ladder and
+    python bytecode hygiene, and never selects a legacy pro model."""
+    errors: list[str] = []
+    assignments = dict(
+        re.findall(
+            r'^\s*([A-Z][A-Z0-9_]+)\s*=\s*"([^"]*)";', raw, re.MULTILINE
+        )
+    )
+    if assignments.get("AGENT_QUEUE_MODEL") != QUEUE_MODEL:
+        errors.append(
+            f"AGENT_QUEUE_MODEL must be {QUEUE_MODEL!r}, "
+            f"got {assignments.get('AGENT_QUEUE_MODEL')!r}"
+        )
+    if assignments.get("AGENT_QUEUE_THINKING_LADDER") != ADAPTIVE_LADDER:
+        errors.append(
+            f"AGENT_QUEUE_THINKING_LADDER must be {ADAPTIVE_LADDER!r}, "
+            f"got {assignments.get('AGENT_QUEUE_THINKING_LADDER')!r}"
+        )
+    if assignments.get("PYTHONPYCACHEPREFIX") != "/dev/shm":
+        errors.append(
+            "PYTHONPYCACHEPREFIX must be '/dev/shm', "
+            f"got {assignments.get('PYTHONPYCACHEPREFIX')!r}"
+        )
+    for line_no, line in enumerate(raw.splitlines(), start=1):
+        code = line.split("#", 1)[0]
+        for model in FORBIDDEN_MODELS:
+            if re.search(rf'"{re.escape(model)}', code):
+                errors.append(
+                    f"line {line_no}: forbidden model setting {model!r} in queue config"
+                )
+    if errors:
+        if not quiet:
+            print(f"{path}: invalid agent-queue config:", file=sys.stderr)
+            for error in errors:
+                print(f"  - {error}", file=sys.stderr)
+        return 1
+    if not quiet:
+        print(f"{path}: agent-queue config ok ({QUEUE_MODEL}, adaptive ladder, /dev/shm pycache)")
+    return 0
+
+
+def selftest_config(config_path: Path | None = None) -> int:
+    """Prove the checker rejects any deepseek-v4-pro/deepseek-pro queue model."""
+    path = config_path or DEFAULT_CONFIG_PATH
+    raw = path.read_text(encoding="utf-8")
+    status = validate_config(raw, str(path))
+    for bad_model in FORBIDDEN_MODELS:
+        tampered = re.sub(
+            r'AGENT_QUEUE_MODEL\s*=\s*"[^"]*"',
+            f'AGENT_QUEUE_MODEL = "{bad_model}"',
+            raw,
+        )
+        assert tampered != raw, "config has no AGENT_QUEUE_MODEL assignment"
+        if validate_config(tampered, f"selftest({bad_model})", quiet=True) == 0:
+            print(
+                f"selftest: checker accepted forbidden model {bad_model!r}",
+                file=sys.stderr,
+            )
+            return 1
+        extra = raw + f'\nAGENT_QUEUE_MODEL = "{bad_model}";\n'
+        if validate_config(extra, f"selftest-extra({bad_model})", quiet=True) == 0:
+            print(
+                f"selftest: checker accepted extra forbidden model setting {bad_model!r}",
+                file=sys.stderr,
+            )
+            return 1
+    return status
+
+
 def read_staged(path: str) -> str | None:
     result = subprocess.run(
         ["git", "show", f":{path}"],
@@ -175,9 +250,34 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="validate staged versions of known queue files (pre-commit mode)",
     )
+    parser.add_argument(
+        "--config",
+        action="store_true",
+        help="validate the agent-queue Nix config (model/ladder/pycache policy)",
+    )
+    parser.add_argument(
+        "--config-selftest",
+        action="store_true",
+        help="prove the config checker rejects deepseek-v4-pro/deepseek-pro",
+    )
     args = parser.parse_args(argv)
 
+    if args.config_selftest:
+        return selftest_config(Path(args.files[0]) if args.files else None)
+
     paths = args.files
+    status = 0
+    if args.config:
+        config_path = Path(paths[0]) if paths else DEFAULT_CONFIG_PATH
+        try:
+            raw_config = config_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"{config_path}: cannot read: {exc}", file=sys.stderr)
+            return 1
+        status |= validate_config(raw_config, str(config_path))
+        paths = paths[1:]
+        if not paths:
+            return status
     if args.staged:
         staged = subprocess.run(
             ["git", "diff", "--cached", "--name-only", "--", *QUEUE_FILES],
@@ -198,7 +298,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if not paths:
         paths = [path for path in QUEUE_FILES if Path(path).is_file()]
-    status = 0
     for path in paths:
         try:
             raw = Path(path).read_text(encoding="utf-8")
@@ -207,6 +306,12 @@ def main(argv: list[str] | None = None) -> int:
             status = 1
             continue
         status |= validate(path, raw)
+    # Default run also guards the queue config: model, adaptive ladder,
+    # PYTHONPYCACHEPREFIX, and rejection of any pro model setting.
+    if not args.files:
+        status |= validate_config(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+        if status == 0:
+            status |= selftest_config(DEFAULT_CONFIG_PATH)
     return status
 
 

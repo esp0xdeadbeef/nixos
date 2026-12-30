@@ -3772,7 +3772,9 @@ def selftest() -> int:
         "PI": PI,
         "TIMEOUT_SECONDS": TIMEOUT_SECONDS,
         "THINKING_LADDER": THINKING_LADDER,
+        "MODEL": MODEL,
     }
+    saved_model = MODEL
     git_env_keys = [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
@@ -3794,7 +3796,23 @@ def selftest() -> int:
         "AGENT_QUEUE_EVENT_LOG",
     ]
     saved_git_env = {key: os.environ.get(key) for key in git_env_keys}
+    # Model/thinking/hygiene policy: every queue phase runs deepseek-flash and
+    # never selects deepseek-v4-pro/deepseek-pro; the default ladder starts at
+    # off; worker environments keep Python bytecode out of the checkouts.
+    assert MODEL == "deepseek-flash", f"unexpected queue model: {MODEL!r}"
+    for banned in ("deepseek-v4-pro", "deepseek-pro"):
+        assert banned not in MODEL, f"banned queue model: {MODEL!r}"
+    assert THINKING_LADDER == ["off", "off", "off", "low", "low", "high", "max"], (
+        f"unexpected default thinking ladder: {THINKING_LADDER!r}"
+    )
+    assert env().get("PYTHONPYCACHEPREFIX") == "/dev/shm", (
+        f"worker env lost PYTHONPYCACHEPREFIX: {env().get('PYTHONPYCACHEPREFIX')!r}"
+    )
     work = Path(tempfile.mkdtemp(prefix="agent-queue-selftest-"))
+    # Phase recording proves every pi call (translate, segment, post-check,
+    # validation, parse self-check, deterministic repair) used deepseek-flash.
+    phase_record = work / "phases.jsonl"
+    os.environ["FAKE_PI_PHASE_RECORD"] = str(phase_record)
     server = None
     try:
         os.environ["GIT_AUTHOR_NAME"] = "agent-queue-selftest"
@@ -5500,6 +5518,42 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert not list(trigger_dir3.iterdir())
         assert record_count(record_bl) == 1
 
+        # Every queue phase selected deepseek-flash and the default ladder used
+        # deepseek-flash only; reject any legacy pro model setting.
+        phase_entries = [
+            json.loads(line)
+            for line in phase_record.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        phases_seen = {entry["phase"] for entry in phase_entries}
+        assert {"translate", "postcheck", "validate"} <= phases_seen, (
+            f"selftest did not record all one-shot phases: {sorted(phases_seen)}"
+        )
+        for entry in phase_entries:
+            argv = entry["argv"]
+            assert argv[argv.index("--provider") + 1] == "deepseek", argv
+            model_arg = argv[argv.index("--model") + 1]
+            assert model_arg == "deepseek-flash", (
+                f"phase {entry['phase']} ran non-flash model {model_arg!r}"
+            )
+        rpc_entries = [
+            json.loads(line)
+            for line in record_ok.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert rpc_entries, "no segment RPC record for model check"
+        for entry in rpc_entries:
+            argv = entry["argv"]
+            assert argv[argv.index("--provider") + 1] == "deepseek", argv
+            assert argv[argv.index("--model") + 1] == "deepseek-flash", argv
+        recorded = json.dumps(phase_entries) + record_ok.read_text(encoding="utf-8")
+        assert "deepseek-v4-pro" not in recorded and "deepseek-pro" not in recorded
+        # The default ladder and worker environment are the adaptive ones.
+        assert parse_thinking_ladder(None) == [
+            "off", "off", "off", "low", "low", "high", "max"
+        ]
+        assert env().get("PYTHONPYCACHEPREFIX") == "/dev/shm"
+
         print(
             "agent-queue self-test passed: mock queue, old/new PSK grace, "
             "local bare git, unreachable retry/no-pause, GitHub fallback, mandatory P0 doc context "
@@ -5511,7 +5565,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "goal RPC segment dispatch, high python parse self-check, deterministic Nix "
             "parse/format/host-unit check and same-level repair, adaptive post-check/"
             "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
-            "remote-mismatch, timeout, trivial-goal rejection, single-consumption and atomic cleanup"
+            "remote-mismatch, timeout, trivial-goal rejection, single-consumption and atomic cleanup, "
+            "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene"
         )
         return 0
     except Exception as exc:
@@ -5531,6 +5586,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        globals()["MODEL"] = saved_model
         shutil.rmtree(work, ignore_errors=True)
 
 
