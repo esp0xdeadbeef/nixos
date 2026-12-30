@@ -26,7 +26,8 @@ for group_file in "$groups_dir"/*.json; do
     rm -rf "${data_dir:?}/$name"
   fi
 
-  if [ "$now" -ge "$((expires_epoch + retention_seconds))" ]; then
+  if [ "$now" -ge "$((expires_epoch + retention_seconds))" ] \
+    && { [ -e "$recordings_dir/$name/transcript.txt" ] || [ ! -d "$recordings_dir/$name" ]; }; then
     echo "removing expired room after retention: $name (expired $(date -u -d "@$expires_epoch" +%FT%TZ))"
     rm -f "$group_file" "$groups_dir/$name.ics"
     rm -rf "${recordings_dir:?}/$name"

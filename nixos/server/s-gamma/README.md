@@ -484,13 +484,12 @@ Cutover checklist:
 - publish DS data only through the registrar or registry path
 - verify DNSSEC with external resolvers after the parent DS is visible
 
-## Meet recordings and transcripts
+## Meet recordings
 
 Galene rooms with three or more presenters record automatically to
 `/persist/srv/galene/recordings/<room>/`; recordings stop when fewer than
-three presenters remain. A timer runs `whisper-cli` (model `ggml-small.bin`,
-pinned by hash in `meet.nix`) over completed recordings and writes both a
-per-recording `<name>.txt` and a combined `transcript.txt` in the room
-directory. Recordings and transcripts stay downloadable through Galene's
-`/recordings/<room>/` page with the room admin credentials, and are kept for
-30 days after the room expires.
+three presenters remain. Recordings stay downloadable through Galene's
+`/recordings/<room>/` page with the room admin credentials. Cleanup removes a
+room and its recordings 30 days after the room expires, but only once a
+`transcript.txt` exists; recordings without a transcript are kept for a GPU
+processing batch instead of being transcribed on the web host's CPU.
