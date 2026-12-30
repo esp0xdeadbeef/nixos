@@ -219,20 +219,6 @@
       ]
     },
     {
-      "id": "p0-tax-portal-rollout-verification",
-      "repo": "nixos",
-      "priority": "P006",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Rehearse and roll out the tax-document portal to the business context only after the foundation and PSK/share work are green: deploy to preprod first, prove owner login via Authentik, document upload/download/archive/retention, accountant share via SMS-delivered PSK with expiry, negative access tests, malware/type/size handling, backup and restore test, and monitoring/audit without document contents or secrets. After preprod evidence, perform the operator-visible production rollout with rollback ready; keep the workload least-privilege and outside s-agents/breakglass god-mode. Verify no public unauthenticated listing/upload and no sensitive data in logs/queue/tests; clean up temporary test documents and record evidence. Use the separate business root domain from SOPS (never hardcode the domain) under its business service host, with the central environment Authentik issuer auth.<domains-prod> and a business/accountant OIDC client/groups separate from the private client; same credentials authenticate both contexts via the central Authentik, with separate client secrets/redirect URIs/claims and server-side context authorization.",
-      "acceptance": "Preprod end-to-end rehearsal with owner/accountant/PSK/expiry/restore/negative tests; prod rollout evidence and rollback/restore status; monitoring/audit configured; no breakglass/host credentials in workload; no secrets/document contents in logs/repo; protected prod-network paths untouched. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-qnap-node-usage-cache-cluster-box",
       "repo": "nixos",
       "priority": "P007",
