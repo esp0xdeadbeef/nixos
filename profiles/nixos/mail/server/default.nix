@@ -628,14 +628,24 @@ in
       wants = [
         "network-online.target"
         mailRuntimeConfigUnit
+        "redis-rspamd.service"
       ];
       requires = [ mailRuntimeConfigUnit ];
       after = [
         "network-online.target"
         "dhcpcd.service"
         mailRuntimeConfigUnit
+        "redis-rspamd.service"
       ];
       environment.CATCHALL_PUBLISHED_LOCALPARTS_FILE = publishedLocalpartsFile;
+    };
+
+    # Rspamd 4.3 defaults classifier bayes and the fuzzy worker to Redis; without
+    # a local Redis they log classifier/redis errors for every message.
+    services.redis.servers.rspamd = {
+      enable = true;
+      bind = "127.0.0.1";
+      port = 6379;
     };
 
     services.rspamd = {
@@ -691,6 +701,26 @@ in
 
       locals."spf.conf".text = ''
         spf_cache_size = 2k;
+      '';
+
+      locals."redis.conf".text = ''
+        servers = "127.0.0.1:6379";
+      '';
+
+      # URIBL blocks queries from our resolvers with 127.0.0.1, and DNSWL's
+      # wildcard responses trip Rspamd's health monitor with false warnings.
+      locals."rbl.conf".text = ''
+        rbls {
+          dnswl {
+            disable_monitoring = true;
+          }
+          dnswl_dwl {
+            disable_monitoring = true;
+          }
+          URIBL_MULTI {
+            disabled = true;
+          }
+        }
       '';
 
       locals."milter_headers.conf".text = ''
