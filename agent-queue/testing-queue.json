@@ -1,19 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-cache-hooks-reflectors-multisite",
-      "repo": "nixos",
-      "priority": "P211",
-      "branch": "testing",
-      "task": "Implement safe cache hooks and infrastructure cache reflectors: async/non-blocking post-build upload queue (never slow the build loop), per-site/cluster cache reflectors with refresh, signature verification, GC/pinning and retention, single build authority plus mirror/fallback coordination across s-sigma/s-tau, local-first substituter ordering, fallback builders-use-substitutes, and documented Hydra/coordinator decision for race elimination.",
-      "acceptance": "Build-loop latency test proves hook non-blocking; reflector refresh/signature/GC tests pass; mirror outage/failover documented; authority/mirror topology and coordination checks recorded.",
-      "acceptance_checks": [
-        "hermetic cache-hook/reflector tests",
-        "nix evaluation of substiter/authority profiles",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-solar-on-demand-builder",
       "repo": "nixos",
       "priority": "P212",
