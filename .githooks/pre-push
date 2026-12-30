@@ -285,6 +285,15 @@ ROLE_MAILBOX_LABELS = {
 
 
 def add_domain_pattern(patterns: set[str], domain: str) -> None:
+    # A domain whose labels are all generic/placeholder is not identity, e.g.
+    # example.invalid from a SOPS metadata field. Skip the whole domain too,
+    # not just its labels, or the full string still blocks test fixtures.
+    labels = domain.casefold().split(".")
+    if all(
+        label in IGNORED_VALUES or label in GENERIC_DOMAIN_LABELS
+        for label in labels
+    ):
+        return
     add_pattern(patterns, domain)
     for label in domain.split("."):
         folded = label.casefold()
