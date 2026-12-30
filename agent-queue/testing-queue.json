@@ -14,20 +14,6 @@
       ]
     },
     {
-      "id": "p2-own-git-forge-mirrors",
-      "repo": "nixos",
-      "priority": "P213",
-      "branch": "testing",
-      "task": "Replace public-GitHub-in-prod with an owned canonical Git forge and one-way GitHub mirrors: Forgejo/Gitea decision, private Nebula/HTTPS access on owned infrastructure, encrypted pull-based backup/restore test, repository/ref/LFS import inventory, branch protection/signing/review rules, dedicated one-way mirror host credential in SOPS, disable GitHub Actions/secrets/webhooks/human write, move auto-upgrade/prebuild/www/runtime/tenant fetch paths internal, third-party flake/container input mirrors or accepted-exception list, and alerting without blocking deployments.",
-      "acceptance": "Forge backup/restore test on clean host; ref/commit/LFS comparison evidence; GitHub unreachable deploy/build proof; mirror one-way/read-only and failure alert tested; no production credentials on GitHub; open decisions recorded.",
-      "acceptance_checks": [
-        "forge backup/restore test",
-        "ref/commit comparison script",
-        "GitHub-blocked deployment proof",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-k3s-dynamic-infra-monitoring",
       "repo": "nixos",
       "priority": "P215",
