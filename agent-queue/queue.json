@@ -6,19 +6,6 @@
       "priority": "P100",
       "task": "Make network-* rendering/builds fast and prove cache determinism under randomized model inputs. Add hermetic tests that randomize/permute intent/inventory names across render targets (NixOS hosts, VMs, containers, network endpoints/devices; not only hosts) and adjust IPv4/IPv6 ranges, run the full compiler/model/renderer pipeline, and assert: unchanged inputs render identically; cache hits stay fast within a measured bound and do not rerun the whole pipeline; changed names/ranges invalidate only the deterministically affected cache/render entries and rebuild only what changed, never an unrelated whole-router closure. Investigate why a router rebuild is 10-20GB while the fixture is only a few MB; decouple network-* generation from NixOS closure evaluation by emitting a normalized attrset/JSON artifact with schema, hash/provenance and fail-closed stale/missing/mismatch checks that nixos targets (hosts, VMs, containers, etc.) consume without importing/re-evaluating all network-* inputs on every rebuild. Regenerate and pin the artifact only when the owning network-* repo or intent/inventory changes, and verify it matches real renderer output. Preserve FS boundaries (renderer consumes only validated canonical bundle), keep tests hermetic with no secrets/private values, and do not touch protected prod-network paths.",
       "acceptance": "Randomized name/range test suite (determinism, negative cases, selective invalidation) committed; measured cache-hit latency and proof only affected entries rebuild; normalized artifact schema/provenance/hash and fail-closed stale/missing/mismatch tests; nixos targets (hosts, VMs, containers, etc.) consume the generated artifact without re-evaluating all network-* inputs on rebuild; measured reduction in router rebuild time/closure size/store paths; existing network-* tests and flake checks pass; no secrets/private values and no protected prod-network changes."
-    },
-    {
-      "id": "p100-nebula-edge-egress-option",
-      "repo": "nixos",
-      "priority": "P100",
-      "requester": "operator",
-      "origin": "operator-session",
-      "notify": [
-        "operator",
-        "p000-queue"
-      ],
-      "task": "Replace the hardcoded edge egress wiring on the s-delta/s-gamma edge with a per-zone option on the nebula cluster registry, e.g. local.network.nebula-clusters.preprod.edgeEgress = true, instead of hardcoding internalInterfaces = [ \"nebula.preprod\" ] in nixos/server/s-delta/network.nix. Keep the default false/fail-closed, derive networking.nat.internalInterfaces and the related POSTROUTING MASQUERADE port rules (25,465,587,993,143 and 5353) from the enabled zone's tunDevice, and keep prod explicit no-internet-egress (URS-83 / prodOffline) enforced by the host firewall so enabling edgeEgress for prod is rejected or blocked. Preprod is the only zone enabled for now; testing and prod stay off. This is a declarative cleanup so renaming/moving zones cannot silently leave stale interface names; do not move NAT/routing policy into Nebula itself.",
-      "acceptance": "Show the new typed option in the nebula-clusters registry/module (default false), s-delta/s-gamma deriving internalInterfaces and masquerade rules from enabled zones rather than a hardcoded interface string, and preprod-only evaluation output matching today's runtime behavior (prod/testing absent, prod egress policy still fail-closed). Show hermetic/eval checks for: all zones off yields no masquerade; preprod enabled yields nebula.preprod rules; prod enabled is rejected or blocked by the URS-83 no-egress guard. Run python3 scripts/check-agent-queue-json.py agent-queue/queue.json, format touched Nix files with nix fmt, and verify s-delta/s-gamma eval; open a preprod/task branch PR only (no main/testing push, no protected prod-network changes)."
     }
   ]
 }
