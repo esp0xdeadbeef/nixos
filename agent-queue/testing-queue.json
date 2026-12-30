@@ -15,20 +15,6 @@
       ]
     },
     {
-      "id": "p2-agent-browser-access-leak-logging",
-      "repo": "nixos",
-      "priority": "P207",
-      "branch": "testing",
-      "task": "Give agents in the k3s cluster safe browser access through a context-scoped browser service/proxy and log that access outside the agent's own context so leaked credentials/tokens/passwords can be detected and surfaced in the future management/status interface. Provide a browser-access capability per context (e.g. headless Chromium/Playwright sidecar or browser service exposed through the generic async MCP/capability broker) with per-context network/egress proxy, ephemeral browser profiles/cookies/storage, download policy, and context-scoped auth; agents must not bypass the browser proxy with direct egress where policy forbids it. Implement an independent, append-only browser audit/egress log that the agent cannot read, alter, or suppress: record sanitized URL/query/header/body metadata, destination, context/task identity, timestamp and detected secret/token/password patterns or known-secret matches; redact/hash all secret values so the audit/status UI never stores or shows plaintext credentials. Detect when a model/agent (for example an abliterated model trying to search the web) sends tokens/passwords/keys to search engines or any external site, generate an alert/status event for the management interface (and operator notification per policy), and preserve evidence metadata without payload secrets. Breakglass/operator god-mode is explicitly exempt from this logging restriction, but normal private/business/testing/pentest contexts are not. Respect URS privacy/record/egress/scope rules (no client payloads in central logs except sanitized metadata, no secrets in logs, fail-closed egress, no protected prod-network changes); add hermetic mock-browser/mock-egress tests for normal browsing, URL/query/header/body token/password detection, redaction, external-log tamper resistance, context isolation, direct-egress bypass denial, breakglass exemption, and status/alert integration.",
-      "acceptance": "Show the context-scoped browser service/proxy + MCP integration, per-context egress/NetworkPolicy isolation and ephemeral profile behavior; show the independent browser/leak audit log schema and tamper-resistance/retention, status/alert integration and sanitized management-interface events; run hermetic tests with fake browser traffic and fake tokens/passwords proving detection of leaked credentials in search/query/header/body, redaction (no plaintext values stored/logged/shown), context isolation, direct-egress bypass denial, breakglass exemption, and alert/status delivery; run nix flake check/existing checks and confirm protected prod-network paths/secrets untouched.",
-      "acceptance_checks": [
-        "nix flake check --no-build",
-        "hermetic browser/leak-logging tests pass (redaction, context isolation, bypass denial)",
-        "status/alert integration documented",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-repo-hygiene-stash-refs",
       "repo": "nixos",
       "priority": "P208",
