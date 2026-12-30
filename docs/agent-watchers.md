@@ -135,7 +135,11 @@ message headers/body, and delivery.
   - `mail-lane-infra.service` + `.timer` (boot + every 2 min): runs the
     declarative checks from `local.mail.lane.infraChecks` (failed systemd units,
     queue PAUSE marker, `agent-queue.service`, queue endpoint/auth check,
-    cleanup-verifier and repo-watch audit states). Any failure sends one alert
+    cleanup-verifier and repo-watch audit states, and the hypervisor VM fleet
+    checks). The VM checks SSH to `s-sigma`/`s-tau` and run
+    `nixos-shell-vm-fleet-check`, which reports running guests whose systemd
+    state is degraded or whose current image differs from the host generation's
+    expected image. Any failure sends one alert
     to both the operator and the dedicated infra alert recipient via
     `secret-alert-mail --include-infra`, with a per-check cooldown.
 - Profile/script: `profiles/nixos/mail/lane.nix` and
@@ -156,6 +160,7 @@ message headers/body, and delivery.
 
 ```sh
 python3 profiles/nixos/mail/mail-lane.py --selftest
+python3 nixos/server/vm-fleet-check.py --selftest
 ```
 
 - Manual one-shot runs (match the timer services):

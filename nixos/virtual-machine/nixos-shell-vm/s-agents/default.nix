@@ -168,6 +168,38 @@ in
         expected = 0;
         missing_ok = true;
       }
+      {
+        id = "vm-fleet-s-sigma";
+        kind = "command_output_empty";
+        command = [
+          "ssh"
+          "-o"
+          "BatchMode=yes"
+          "-o"
+          "ConnectTimeout=10"
+          "deadbeef@s-sigma"
+          "sudo"
+          "-n"
+          "/run/current-system/sw/bin/nixos-shell-vm-fleet-check"
+        ];
+        timeout = 120;
+      }
+      {
+        id = "vm-fleet-s-tau";
+        kind = "command_output_empty";
+        command = [
+          "ssh"
+          "-o"
+          "BatchMode=yes"
+          "-o"
+          "ConnectTimeout=10"
+          "deadbeef@s-tau"
+          "sudo"
+          "-n"
+          "/run/current-system/sw/bin/nixos-shell-vm-fleet-check"
+        ];
+        timeout = 120;
+      }
     ];
   };
 

@@ -9,6 +9,7 @@ let
       pkgs.coreutils
       pkgs.systemd
       pkgs.git
+      pkgs.openssh
     ];
     text = ''
       exec python3 ${./mail-lane.py} "$@"
@@ -40,6 +41,7 @@ let
       pkgs.coreutils
       pkgs.systemd
       pkgs.git
+      pkgs.openssh
     ];
     environment = commonEnvironment;
     serviceConfig = {

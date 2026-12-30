@@ -24,6 +24,14 @@ let
   guestAgentHealth =
     inputs.nixos-shell-vm-manager.packages.${pkgs.stdenv.hostPlatform.system}."qga-systemd-health";
 
+  vmFleetCheck = pkgs.writeShellApplication {
+    name = "nixos-shell-vm-fleet-check";
+    runtimeInputs = [ pkgs.python3 ];
+    text = ''
+      exec python3 ${./vm-fleet-check.py} "$@"
+    '';
+  };
+
   qgaSocketFor = vmName: "/run/nixos-shell-vm-manager/${vmName}/qga.sock";
 
   qgaHealthCommandFor =
@@ -484,6 +492,17 @@ in
       message = "Non-prod/test VM instances must not be in startOnBootInstances (start them on demand with testing-lane): ${lib.concatStringsSep ", " startOnBootInstances}";
     }
   ];
+
+  environment.systemPackages = [ vmFleetCheck ];
+
+  # Expected image per managed VM from this host generation, so the fleet check
+  # can detect a running guest that was left on an older image.
+  environment.etc."nixos-shell-vm-manager/expected-images.json".text =
+    builtins.toJSON (
+      lib.mapAttrs
+        (_: instance: toString instance.image)
+        (lib.filterAttrs (_: instance: instance.enable) config.services.nixosShellVmManager.instances)
+    );
 
   systemd.services.vhost-tap-attach = {
     description = "Enslave vhost-net tap devices of router VMs to their bridges";
