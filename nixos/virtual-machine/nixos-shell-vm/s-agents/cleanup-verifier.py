@@ -123,6 +123,16 @@ def calls_in(node: ast.AST) -> list[tuple[int, str]]:
     return found
 
 
+def call_attr_bases(node: ast.AST) -> set[str]:
+    bases: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute):
+            base = child.func.value
+            if isinstance(base, ast.Name):
+                bases.add(base.id)
+    return bases
+
+
 def static_review(source_text: str) -> list[str]:
     findings: list[str] = []
     try:
@@ -148,32 +158,71 @@ def static_review(source_text: str) -> list[str]:
             "review: missing required cleanup/RPC functions: " + ", ".join(missing)
         )
 
+    def reachable(start: str, targets: set[str]) -> dict[str, int]:
+        """Line numbers of the first call path from start to each target."""
+        found: dict[str, int] = {}
+        seen: set[str] = set()
+        frontier = [start]
+        while frontier:
+            fn_name = frontier.pop()
+            fn = functions.get(fn_name)
+            if fn is None or fn_name in seen:
+                continue
+            seen.add(fn_name)
+            for line, name in calls_in(fn):
+                if name in targets:
+                    found.setdefault(name, line)
+                if name in functions and name not in seen:
+                    frontier.append(name)
+                # Segment workers launch goals off a queue: follow the worker
+                # loop and its execute_segment call so the queued path counts.
+                if (
+                    (name == "put" and "SEGMENT_QUEUE" in call_attr_bases(fn))
+                    or name == "segment_worker_loop"
+                ) and "execute_segment" in functions:
+                    found.setdefault("execute_segment", line)
+                    if "segment_worker_loop" in functions and "segment_worker_loop" not in seen:
+                        frontier.append("segment_worker_loop")
+        return found
+
     run_task = functions.get("run_task")
     if run_task is not None:
         calls = calls_in(run_task)
         lines: dict[str, int] = {}
         for line, name in calls:
             lines.setdefault(name, line)
+        # The worker launches goals through a segment worker (run_segments ->
+        # execute_segment -> run_goal_rpc) or, on older revisions, directly via
+        # run_goal_rpc. Resolve either path transitively.
+        launch_lines = reachable("run_task", {"run_goal_rpc", "execute_segment"})
+        if "run_goal_rpc" not in launch_lines and "execute_segment" not in launch_lines:
+            findings.append("review: run_task does not call run_goal_rpc")
+        # Ordering must be compared at run_task's own launch call site, not at
+        # the transitive callee's line elsewhere in the file.
+        direct_launch = [
+            line
+            for line, name in calls
+            if name in {"run_goal_rpc", "run_segments", "translate_task_segments", "execute_segment"}
+        ]
+        launch_line = min(direct_launch) if direct_launch else None
         if "consume_queue_entry" not in lines:
             findings.append("review: run_task does not call consume_queue_entry")
-        if "run_goal_rpc" not in lines:
-            findings.append("review: run_task does not call run_goal_rpc")
         if "write_p0_context" not in lines:
             findings.append(
                 "review: run_task does not load the mandatory P0 doc context"
             )
         if (
             "consume_queue_entry" in lines
-            and "run_goal_rpc" in lines
-            and lines["consume_queue_entry"] > lines["run_goal_rpc"]
+            and launch_line is not None
+            and lines["consume_queue_entry"] > launch_line
         ):
             findings.append(
                 "review: run_task consumes queue entry after launching the goal"
             )
         if (
             "write_p0_context" in lines
-            and "run_goal_rpc" in lines
-            and lines["write_p0_context"] > lines["run_goal_rpc"]
+            and launch_line is not None
+            and lines["write_p0_context"] > launch_line
         ):
             findings.append(
                 "review: run_task renders P0 doc context after launching the goal"
@@ -257,6 +306,26 @@ mode = os.environ.get("FAKE_PI_MODE", "success")
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\\n")
     sys.stdout.flush()
+
+
+if "--print" in sys.argv:
+    phase = os.environ.get("AGENT_QUEUE_PHASE", "unknown")
+    if phase == "translate":
+        out = {"summary": "1 segment", "segments": [{
+            "id": "s1",
+            "instruction": "Implement segment 1 of the parent task.",
+            "acceptance": "Commit the segment change and show verification output.",
+            "depends_on": [],
+        }]}
+    elif phase == "postcheck":
+        out = {"ok": True, "issues": [], "needs_validation": False,
+               "validation_hint": "run the acceptance checks"}
+    elif phase == "validate":
+        out = {"ok": True, "evidence": "probe validation passed", "commands": ["true"]}
+    else:
+        out = {"ok": True}
+    print(json.dumps(out))
+    sys.exit(0)
 
 
 line = sys.stdin.readline()
