@@ -121,6 +121,9 @@ in
   # supports the host's cgroup v1 layout and is within the kubelet skew of the
   # 1.36 testing control plane.
   services.k3s.package = k3sPackage;
+  # QTS' unprivileged LXC kernel rejects overlayfs mounts; containerd's native
+  # snapshotter works inside the container without host overlay privileges.
+  services.k3s.extraFlags = [ "--snapshotter=native" ];
   # The private cgroup-v1 layout is cgroupfs-managed; container systemd stays
   # on the host's cgroup2 namespace.
   services.k3s.extraKubeletConfig = {
