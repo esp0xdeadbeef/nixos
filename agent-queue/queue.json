@@ -1,3 +1,25 @@
 {
-  "tasks": []
+  "tasks": [
+    {
+      "id": "p0-mail-classifier-trusted-sender-tests",
+      "repo": "nixos",
+      "priority": "P001",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "notify": [
+        "operator",
+        "p000-queue"
+      ],
+      "task": "Add hermetic, non-destructive tests for the mail classifier trusted-sender feature on main: service/domain allowlist matching, prod-Authentik customer matching, dedicated Sorted/Services and Sorted/Customers destinations, skipping Ollama and feedback/reply drafts for trusted mail, Junk rescue of trusted senders without touching non-trusted Junk, dry-run no-move behavior, and fail-closed handling of incomplete/failed Authentik configuration. Use mock IMAP/HTTP fixtures only and synthetic addresses; never use real minted secrets, real customer addresses, real domains, or private SOPS values in tests, docs, logs, or fixtures. Wire the test execution into the existing classifier Nix validation or a documented reproducible test command so the build/test path actually runs it. Do not touch protected prod-network paths or run real mailbox/Ollama operations.",
+      "acceptance": "Show the new tests failing before or with a deliberately broken matcher and passing on main; prove trusted service and customer mail is moved to the dedicated folders without model calls or drafts, trusted Junk is rescued while non-trusted Junk stays put, dry-run performs no move, and incomplete/failing Authentik sync fails closed. Show the test command runs from the documented/validation path, all fixtures are synthetic with no secrets/real addresses/domains, run python3 profiles/nixos/mail/classifier/classifier.py --self-test and the new test command, and push to main per P000-P099 rule.",
+      "acceptance_checks": [
+        "python3 profiles/nixos/mail/classifier/classifier.py --self-test",
+        "new hermetic trusted-sender classifier tests pass with mock IMAP/HTTP and fail on a broken matcher",
+        "nix eval targeted s-mail-classifier/classifier validation evidence",
+        "git diff -- prod-network/prod prod-network/current is empty"
+      ]
+    }
+  ]
 }
