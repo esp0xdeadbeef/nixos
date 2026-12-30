@@ -307,6 +307,20 @@
       "acceptance_checks": [
         "concrete infra test run against affected host/service with exact commands and observed output"
       ]
+    },
+    {
+      "id": "p0-nebula-fleet-overlay-mail-ha",
+      "repo": "nixos",
+      "priority": "P008",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Proposal-first design for a fleet Nebula overlay independent of the neon site and cobalt, plus mail HA on s-delta/s-gamma. Current nebula.mesh (100.64.0.0/24) statically anchors lighthouses on the neon-site s-nebula host and cobalt, but cobalt has no fixed IP and the neon site/overlay can be unavailable; do not rely on either for bootstrap. New overlay: choose a fresh non-overlapping subnet in 100.64.0.0/10 (100.64/100.66/100.67/100.68 are taken; propose 100.69.0.0/24 or verify a free one), own CA/certs/SOPS and lighthouses/relays on fixed-endpoint s-gamma and s-delta, with s-sigma/s-tau joining as additional lighthouse/relay nodes when reachable (prefer a redundant clustered set). Keep this separate from the prod k3s cluster overlay 100.67.0.0/24 (that is backbone for the cluster itself, not the fleet overlay). New overlay must bootstrap only from fixed underlay endpoints and work with neon/cobalt absent. Migration: keep the old 100.64 overlay running unchanged and run the new overlay in parallel with dual membership; first test everything from the old overlay (all-device reachability, lighthouse/relay failover with one member or neon/cobalt absent), then migrate device-by-device and keep the old overlay until every device has moved and the operator approves retirement. Mail: move mail to small resource-bounded containers that can roam between s-delta and s-gamma, with single-writer/no-dual-writer ownership, mutual backup between the two hosts, and the real NAS backup resuming when the neon site/NAS is online again (NAS is tertiary backup, not HA dependency). Think HA/failover, preserve TLS/SPKI/DANE TLSA/DKIM/DNS contracts, coordinate with p0-prod-mail-website-migration, measure s-gamma/s-delta 1GB resource fit. Write the proposal/decision and phased rollout/rollback plan before any cutover; no protected prod-network/prod or prod-network/current changes; never print secrets.",
+      "acceptance": "Proposal/decision doc committed before implementation: new overlay subnet/CA/cert/SOPS plan, lighthouse/relay topology on s-gamma+s-delta (and s-sigma/s-tau if reachable), proof of no neon/cobalt bootstrap dependency, dual-overlay migration and rollback keeping 100.64 until all devices migrated, and mail HA/roaming + mutual backup + deferred NAS backup design. Implementation evidence: new overlay renders and passes hermetic checks plus live/HAT tests and lighthouse failover initiated from the old overlay; old overlay stays operational throughout; mail containers run bounded on s-delta/s-gamma with no dual writer, tested mutual backup/restore and failover, NAS backup path documented/tested when reachable; TLS/SPKI/DANE/DKIM/DNS invariants preserved; no protected prod-network changes. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
+      "acceptance_checks": [
+        "concrete infra test run against affected host/service with exact commands and observed output"
+      ]
     }
   ]
 }
