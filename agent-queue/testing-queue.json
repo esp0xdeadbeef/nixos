@@ -1,18 +1,3 @@
 {
-  "tasks": [
-    {
-      "id": "p2-guardrails-endstate-validation",
-      "repo": "nixos",
-      "priority": "P221",
-      "branch": "testing",
-      "task": "Turn the improvement plan's validation strategy, 'What Not To Do Yet' guardrails and desired end-state questions into durable docs/checks: host-discovery/profile/overlay/module/local-package inventory checks, memory/wifi verification recipe, protected-path/no-mkForce/prebuild-cache tests, and remove all remaining references to the retired improvement backlog.",
-      "acceptance": "Guardrail checks avoid slow full-fleet eval where documented; desired end-state queries documented/tested; no references to retired improvement backlog remain in repo; checks pass.",
-      "acceptance_checks": [
-        "rg retired improvement backlog returns no repo references",
-        "nix flake check --no-build",
-        "guardrail test script passes",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    }
-  ]
+  "tasks": []
 }
