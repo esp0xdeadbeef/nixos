@@ -83,6 +83,10 @@ in
         ../ollama-state.nix
       ];
 
+      # Container configs get a fresh nixpkgs instance without the host
+      # overlays; inherit them so `pkgs.unstable` / `pkgs.ollamaForHost`
+      # resolve the same way as on the host.
+      nixpkgs.overlays = config.nixpkgs.overlays;
       nixpkgs.config = {
         inherit (config.nixpkgs.config) cudaCapabilities cudaForwardCompat;
       };
