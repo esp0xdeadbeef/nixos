@@ -84,6 +84,9 @@ in
 
   users.users.deadbeef.openssh.authorizedKeys.keys =
     sshKeys.trustedKeysForAll [ "s-agents" "l-portal" "l-esp" "l-envil" ];
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysFor "s-agents";
 
   # Signed Nix binary cache used by Autopersist sandbox targets over Nebula.
   # The per-client gateway forwards 100.65.1.1:5001 to this host; harmonia

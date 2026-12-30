@@ -116,6 +116,7 @@ in
   users.users = {
     root = {
       hashedPassword = "!";
+      openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "s-agents";
     };
 
     deadbeef = {

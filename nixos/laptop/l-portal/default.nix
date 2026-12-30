@@ -183,6 +183,10 @@ in
 
   users.mutableUsers = false;
 
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysFor "s-agents";
+
   users.users.deadbeef = {
     openssh.authorizedKeys.keys =
       sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-alt" "l-esp-root" "s-agents" ];

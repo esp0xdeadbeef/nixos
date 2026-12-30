@@ -10,4 +10,7 @@ in
   # deadbeef-authorized-keys.nix, which is imported by protected prod shapes.
   users.users.deadbeef.openssh.authorizedKeys.keys =
     sshKeys.trustedKeysFor "s-agents";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysFor "s-agents";
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
 }
