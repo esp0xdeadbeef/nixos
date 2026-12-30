@@ -115,14 +115,21 @@ snapshot. The snapshot is rebuilt per run from the new job checkout; it is not
 cached across tasks, and no private URLs or credentials may be placed in these
 docs, the snapshot, tests or logs.
 
-Tasks are consumed exactly once: a claimed trigger file under
-`/persist/agent-queue/goals/` is atomically moved into the job directory, and the
-consumed task entry is removed from its queue file (all other entries
-preserved) and pushed before the goal starts. Queue consumption is pushed to
-the queue's own branch (`main` for `agent-queue/queue.json`, `testing` for
-`agent-queue/testing-queue.json`), never onto a `P100`-`P199` preprod/task
-branch, so the main queue cannot re-poll a consumed task. Cleanup is idempotent
-and leaves no consumed trigger in the watch directory.
+A claimed trigger file under `/persist/agent-queue/goals/` is atomically
+moved into the job directory and cleaned up idempotently, leaving no consumed
+trigger in the watch directory.
+
+Queue tasks are **not** removed from their queue file before the goal starts.
+The worker verifies the entry is still present before launching, keeps it in
+the queue while the goal runs, and consumes it (removing only that entry, all
+other entries preserved and pushed to the queue's own branch: `main` for
+`agent-queue/queue.json`, `testing` for `agent-queue/testing-queue.json`) only
+after the deterministic checks, post-check, pre-prod validation and verified
+task push have succeeded. A consumed task cannot be relaunched. Failed, rejected, timed-out
+or test-rejected tasks remain in the queue with `status: failed` in
+`state.json` and are retried after a cooldown (`AGENT_QUEUE_FAILED_RETRY_SECONDS`,
+default 300s) while their current priority/push policy is valid; permanently
+invalid policy tasks remain visible for operator re-routing.
 
 The internal service endpoint URL and its PSK/token are read only from runtime
 secret files materialized from SOPS (`secrets/agent-git.yaml` ->
@@ -159,13 +166,14 @@ is on runtime tmpfs so a reboot lifts the pause automatically.
 }
 ```
 
-- `id` is unique and immutable; the task is removed from its queue as soon as
-  it is consumed, and results/artifacts are recorded under
-  `/persist/agent-queue/jobs/` and the local ledger at
-  `/persist/agent-queue/state.json`. Failed entries are retried while their
-  current priority/push policy is valid, so stale failure state from old
-  malformed priorities does not skip a fixed queued item; tasks whose current
-  policy is still invalid are skipped until the operator re-routes them.
+- `id` is unique and immutable; the task stays in its queue until its test
+  gates and verified push complete, then the entry is consumed and results/artifacts are recorded
+  under `/persist/agent-queue/jobs/` and the local ledger at
+  `/persist/agent-queue/state.json`. Failed entries remain queued and are
+  retried after the retry cooldown while their current priority/push policy is
+  valid, so stale failure state from old malformed priorities does not skip a
+  fixed queued item; tasks whose current policy is still invalid stay queued
+  and are skipped until the operator re-routes them.
 - `subagents` is required and must be boolean: `false` forces a single segment,
   `true` lets the planner best-effort split into parallel subagent segments
   (one segment is still valid).

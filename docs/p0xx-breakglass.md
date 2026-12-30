@@ -84,9 +84,11 @@ until then all paths, hostnames, SOPS files and service names keep the
   `/persist/agent-queue/` (`state.json`, `jobs/`, `sessions/`, `current.pid`);
   the pause marker is the runtime file `/run/agent-queue/PAUSE` (tmpfs, so a
   reboot clears it); operator controls are `agentctl status|pause|resume|kill`.
-  The queue file is `agent-queue/queue.json`; queue tasks are consumed when a
-  grabber worker pops them and completed via adaptive segment goals plus
-  post-check/validation and verified push.
+  The queue file is `agent-queue/queue.json`; queue tasks stay in the queue
+  while a grabber worker runs them and are consumed only after post-check,
+  pre-prod validation and the verified push complete. Failed test gates or
+  unverified pushes leave the entry queued for a cooldown retry instead of
+  deleting it.
 - `agent-chat` + `agent-chrome`: persistent Pi tmux chat and headless
   Chromium debugging endpoint on loopback.
 - `repo-watch.timer`: periodic fetch/sync of the owner's repositories into

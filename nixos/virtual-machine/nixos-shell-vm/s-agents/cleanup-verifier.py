@@ -58,6 +58,7 @@ CREDENTIAL_RE = re.compile(
     r"(?i)\b(psk|token|password|passwd|secret|api[_-]?key)\s*[:=]\s*\S+"
 )
 TERMINAL_STATUSES = {"done", "failed", "blocked", "completed"}
+STALE_QUEUE_STATUSES = {"done", "completed"}
 
 
 def now() -> str:
@@ -205,19 +206,25 @@ def static_review(source_text: str) -> list[str]:
             if name in {"run_goal_rpc", "run_segments", "translate_task_segments", "execute_segment"}
         ]
         launch_line = min(direct_launch) if direct_launch else None
+        test_lines = [
+            line
+            for line, name in calls
+            if name in {"run_post_check", "run_preprod_validation"}
+        ]
         if "consume_queue_entry" not in lines:
             findings.append("review: run_task does not call consume_queue_entry")
         if "write_p0_context" not in lines:
             findings.append(
                 "review: run_task does not load the mandatory P0 doc context"
             )
-        if (
-            "consume_queue_entry" in lines
-            and launch_line is not None
-            and lines["consume_queue_entry"] > launch_line
-        ):
+        consume_line = lines.get("consume_queue_entry")
+        if consume_line is not None and launch_line is not None and consume_line <= launch_line:
             findings.append(
-                "review: run_task consumes queue entry after launching the goal"
+                "review: run_task consumes queue entry before launching the goal"
+            )
+        if consume_line is not None and any(consume_line <= line for line in test_lines):
+            findings.append(
+                "review: run_task consumes queue entry before post-check/validation"
             )
         if (
             "write_p0_context" in lines
@@ -617,26 +624,34 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                     remote = remote_queue(bare)
                     remote_tasks = remote.get("tasks", []) if isinstance(remote, dict) else remote
                     ids = [t.get("id") for t in remote_tasks if isinstance(t, dict)]
-                    assert ids == [keep_task["id"]], (
-                        f"{name}: consumed queue entry remained or other entries changed: ids={ids}"
-                    )
-                    assert remote_tasks == [keep_task], (
-                        f"{name}: kept operator queue entry was modified"
-                    )
-                    assert task["id"] not in json.dumps(remote), (
-                        f"{name}: terminal-marked consumed task remained in queue"
-                    )
-                    if second_run:
-                        before = record_count(record)
-                        mod.run_task(
-                            task,
-                            {"tasks": {}},
-                            job_dir=work / f"job-{name}-again",
-                            from_queue=True,
-                            goals_dir=goals_dir,
+                    if expected in {"done", "blocked"}:
+                        assert ids == [keep_task["id"]], (
+                            f"{name}: consumed queue entry remained or other entries changed: ids={ids}"
                         )
-                        assert record_count(record) == before, (
-                            f"{name}: consumed queue task launched pi a second time"
+                        assert remote_tasks == [keep_task], (
+                            f"{name}: kept operator queue entry was modified"
+                        )
+                        assert task["id"] not in json.dumps(remote), (
+                            f"{name}: terminal-marked consumed task remained in queue"
+                        )
+                        if second_run:
+                            before = record_count(record)
+                            mod.run_task(
+                                task,
+                                {"tasks": {}},
+                                job_dir=work / f"job-{name}-again",
+                                from_queue=True,
+                                goals_dir=goals_dir,
+                            )
+                            assert record_count(record) == before, (
+                                f"{name}: consumed queue task launched pi a second time"
+                            )
+                    else:
+                        assert ids == [task["id"], keep_task["id"]], (
+                            f"{name}: failed/unverified queue task must stay queued: ids={ids}"
+                        )
+                        assert remote_tasks == [task, keep_task], (
+                            f"{name}: retained queue entries were modified"
                         )
                 else:
                     assert not source.exists(), f"{name}: consumed trigger remained in watch dir"
@@ -658,7 +673,7 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                 task_patch={"push": False},
                 expected="push-failed",
             )
-            evidence.append("probe failed-queue: PASS (queue entry deleted on failure)")
+            evidence.append("probe failed-queue: PASS (queue entry retained for retry on unverified push failure)")
             case("done-trigger", "success", from_queue=False, expected="done")
             evidence.append("probe done-trigger: PASS (watched trigger deleted, archived in job dir)")
             case("blocked-trigger", "blocked", from_queue=False, expected="blocked")
@@ -716,10 +731,7 @@ def check_live_state(
             continue
         entry = state_tasks.get(task_id)
         status = entry.get("status") if isinstance(entry, dict) else None
-        entry_error = str(entry.get("error") or "") if isinstance(entry, dict) else ""
-        if status in TERMINAL_STATUSES and not entry_error.startswith(
-            "push policy rejected:"
-        ):
+        if status in STALE_QUEUE_STATUSES:
             findings.append(
                 f"stale consumed task remains active in {QUEUE_REL}: "
                 f"task={task_id} state_status={status}"

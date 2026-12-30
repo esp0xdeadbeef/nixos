@@ -75,6 +75,7 @@ TESTING_QUEUE_PATH = os.environ.get(
 )
 TESTING_VM_NAME = os.environ.get("AGENT_QUEUE_TESTING_VM", "s-testing-lowprio")
 POLL_SECONDS = int(os.environ.get("AGENT_QUEUE_POLL_SECONDS", "30"))
+FAILED_RETRY_SECONDS = int(os.environ.get("AGENT_QUEUE_FAILED_RETRY_SECONDS", "300"))
 MODEL = os.environ.get("AGENT_QUEUE_MODEL", "deepseek-flash")
 THINKING_LEVEL_RANK = {
     "off": 0,
@@ -672,10 +673,11 @@ def validate_task_push_policy(task: dict) -> tuple[str, str]:
 
 
 def task_retry_allowed(task: dict, entry: dict | None) -> bool:
-    """Retry failed tasks unless their CURRENT policy is still rejected.
+    """Retry failed queued tasks only after a cooldown and valid policy.
 
     Stale failed state from an old malformed-priority revision must not keep a
-    now-valid queued item skipped forever.
+    now-valid queued item skipped forever. A failed task stays in the queue
+    until it passes its test gates; this cooldown prevents a tight retry loop.
     """
     if entry is None:
         return True
@@ -685,6 +687,18 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
         validate_task_push_policy(task)
     except PushPolicyError:
         return False
+    finished = entry.get("finished_at")
+    if isinstance(finished, str) and finished.strip():
+        try:
+            finished_at = datetime.fromisoformat(finished)
+        except ValueError:
+            finished_at = None
+        if finished_at is not None:
+            if finished_at.tzinfo is None:
+                finished_at = finished_at.replace(tzinfo=timezone.utc)
+            elapsed = (datetime.now(timezone.utc) - finished_at).total_seconds()
+            if elapsed < FAILED_RETRY_SECONDS:
+                return False
     return True
 
 
@@ -1040,6 +1054,13 @@ def build_goal_document(task: dict) -> str:
         "instead of reimplementing. P000-P099 prod-critical fixes still push directly to `main` "
         "when no existing fix covers them.\n"
     )
+    test_rule = (
+        "- P000-P099 prod fixes must include concrete, reproducible tests against the affected "
+        "infrastructure/host/service (observed command output or targeted NixOS config/unit "
+        "test on the actual target, not only static review). Record the exact commands and "
+        "observed results in the commit body and validation evidence; failing tests leave the "
+        "task queued.\n"
+    )
     return (
         "# Immutable P0 goal\n\n"
         f"task_id: {task['id']}\n"
@@ -1051,6 +1072,7 @@ def build_goal_document(task: dict) -> str:
         "## Execution rules (immutable)\n"
         + push_rule
         + check_rule
+        + test_rule
         + "- Never run `nixos-rebuild` (`switch` or `boot`) inside the `s-agents` nixos-shell "
         "VM. Update the box by activating the hypervisor host generation to admit the "
         "new image candidate, then run `vm-rollout <vm>` (preferred over local-flake "
@@ -1307,6 +1329,9 @@ def build_segment_goal_document(task: dict, segment: dict) -> str:
         "- Never run `nixos-rebuild` (`switch` or `boot`) inside s-agents.\n"
         "- Run the segment acceptance verification before GOAL DONE and show the "
         "command/output evidence in your final message and commit body.\n"
+        "- For P000-P099 include concrete tests against the affected infrastructure "
+        "(real target/host/service or targeted NixOS unit eval/check), not static "
+        "review alone; failures must not be reported as GOAL DONE.\n"
     )
 
 
@@ -2811,6 +2836,21 @@ def run_goal_rpc(
         stderr_file.close()
 
 
+def queue_file_has_task(path: Path, task_id: str) -> bool:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        tasks = data.get("tasks")
+        if not isinstance(tasks, list):
+            raise RuntimeError("queue file tasks must be a list")
+    elif isinstance(data, list):
+        tasks = data
+    else:
+        raise RuntimeError("queue file must be an object or list")
+    return any(
+        isinstance(task, dict) and task.get("id") == task_id for task in tasks
+    )
+
+
 def remove_queue_task_from_file(path: Path, task_id: str) -> bool:
     data = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
@@ -3365,43 +3405,27 @@ def run_task(
             )
             cfg = load_git_config()
             askpass = write_askpass(job_dir)
-            # Queue grabs are serialized globally: clone/fetch the latest queue
-            # branch, consume this task's entry, push that removal, then work on
-            # the fresh task checkout. P100-P199 task branches are created after
-            # the main queue removal so the main queue never re-polls the task.
+            # The queue entry is NOT removed until the task has passed its test
+            # gates. Check that it still exists before launching any work so a
+            # consumed/accepted task cannot be launched twice.
             queue_branch = TESTING_BRANCH if priority_number >= 200 else BRANCH
             queue_repo_name = REPO.partition("/")[2] or task_repo
+            queue_repo_dir = job_dir / "queue-repo"
             with GIT_REMOTE_LOCK:
-                if branch == queue_branch and task_repo == queue_repo_name:
-                    queue_repo_dir = repo_dir
-                    ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
-                else:
-                    queue_repo_dir = job_dir / "queue-repo"
+                if from_queue:
                     ensure_clean_repo(
                         queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
                     )
-                try:
-                    consume_queue_entry(
-                        task_id,
-                        queue_repo_dir,
-                        queue_branch,
-                        cfg,
-                        askpass,
-                        required=from_queue,
-                        queue_path=queue_path,
-                    )
-                except RuntimeError as exc:
-                    msg = str(exc)
-                    if (
-                        "mandatory git push failed" in msg
-                        or "remote branch verification fetch failed" in msg
-                    ):
-                        raise InternalGitError(f"queue consume failed: {msg}") from exc
-                    raise
-                if queue_repo_dir != repo_dir:
-                    ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
-            log.write(f"[{now()}] consumed task {task_id}\n")
-            log.flush()
+                    queue_file = queue_repo_dir / queue_path
+                    if not queue_file.is_file():
+                        raise RuntimeError(
+                            f"queue file {queue_path} missing from target repo"
+                        )
+                    if not queue_file_has_task(queue_file, task_id):
+                        raise RuntimeError(
+                            f"queue task {task_id} was already consumed"
+                        )
+                ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
 
             goal_path, goal_text, _goal_sha = write_goal_file(job_dir, task)
             doc_fallbacks = load_main_doc_fallbacks(
@@ -3671,6 +3695,36 @@ def run_task(
                     repo_dir, branch, solution, cfg, askpass
                 )
                 ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
+                # Remove the queue entry only after the deterministic checks,
+                # post-check, pre-prod validation and verified push have all
+                # succeeded. Failed/timed-out/unverified tasks stay queued for
+                # a cooldown retry instead of disappearing.
+                if from_queue:
+                    ensure_clean_repo(
+                        queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
+                    )
+                    try:
+                        consume_queue_entry(
+                            task_id,
+                            queue_repo_dir,
+                            queue_branch,
+                            cfg,
+                            askpass,
+                            required=from_queue,
+                            queue_path=queue_path,
+                        )
+                    except RuntimeError as exc:
+                        msg = str(exc)
+                        if (
+                            "mandatory git push failed" in msg
+                            or "remote branch verification fetch failed" in msg
+                        ):
+                            raise InternalGitError(
+                                f"queue consume failed: {msg}"
+                            ) from exc
+                        raise
+                    log.write(f"[{now()}] consumed task {task_id}\n")
+                    log.flush()
             with STATE_LOCK:
                 if blocked_result is not None:
                     state["tasks"][task_id].update(
@@ -4294,6 +4348,17 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 check=True,
             ).stdout.strip()
 
+        def bare_ref_contains(bare_path: Path, commit: str, ref: str = "main") -> bool:
+            return (
+                subprocess.run(
+                    ["git", "--git-dir", str(bare_path), "merge-base", "--is-ancestor", commit, ref],
+                    env=bare_env,
+                    text=True,
+                    capture_output=True,
+                ).returncode
+                == 0
+            )
+
         def make_goal_repo(
             name: str,
             tasks: list[dict],
@@ -4484,6 +4549,19 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ) is False
         assert task_retry_allowed({"priority": "P001"}, {"status": "done"}) is False
         assert task_retry_allowed({"priority": "P001"}, {"status": "running"}) is False
+        recent_failure = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        assert task_retry_allowed(
+            {"priority": "P001"},
+            {"status": "failed", "finished_at": recent_failure},
+        ) is False
+        old_failure = datetime.fromtimestamp(
+            datetime.now(timezone.utc).timestamp() - FAILED_RETRY_SECONDS - 10,
+            timezone.utc,
+        ).isoformat(timespec="seconds")
+        assert task_retry_allowed(
+            {"priority": "P001"},
+            {"status": "failed", "finished_at": old_failure},
+        ) is True
 
         parsed_segments = parse_segments(
             '{"segments":[{"id":"b","instruction":"second",'
@@ -4566,13 +4644,14 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert records_ok[0]["file_texts"][str(context_file_ok)] == context_text_ok
         assert records_ok[0]["argv"][records_ok[0]["argv"].index("--thinking") + 1] == "off"
         solution_ok = entry_ok["commit"]
-        assert bare_head(bare_ok) == solution_ok, "verified remote should be at solution commit"
+        assert bare_ref_contains(bare_ok, solution_ok), "verified remote should contain solution commit"
         remote_queue_ok = json.loads(
             read_bare_text(bare_ok, "agent-queue/queue.json")
         )
         assert [t["id"] for t in remote_queue_ok["tasks"]] == [keep_task["id"]]
         assert remote_queue_ok["tasks"][0] == keep_task
         assert "testing push street" in goal_text_ok, "P000-P199 goal missing testing-branch precheck"
+        assert "concrete, reproducible tests against the affected" in goal_text_ok
         assert TESTING_VM_NAME in goal_text_ok, "P000-P199 goal missing testing VM precheck"
         assert "endpoint" not in goal_text_ok and "psk" not in goal_text_ok
         assert "endpoint" not in context_text_ok and "psk" not in context_text_ok
@@ -4596,6 +4675,14 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert "attempt 1/3 level=off translate/segment" in worker_log_ok
         assert "post-check with model=" in worker_log_ok and "thinking=off" in worker_log_ok
         assert "pre-prod validation with model=" in worker_log_ok and "thinking=off" in worker_log_ok
+        assert (
+            worker_log_ok.index("post-check with model=")
+            < worker_log_ok.index(f"consumed task {task_ok['id']}")
+        ), "queue entry was consumed before the post-check ran"
+        assert (
+            worker_log_ok.index("pre-prod validation with model=")
+            < worker_log_ok.index(f"consumed task {task_ok['id']}")
+        ), "queue entry was consumed before validation ran"
         assert (job_ok / "segments.json").is_file()
         assert record_ok.read_text(encoding="utf-8").count("\n") == 1
         record_ok_obj = json.loads(record_ok.read_text(encoding="utf-8").splitlines()[0])
@@ -4618,7 +4705,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         )
         entry_p000 = state_p000["tasks"][task_p000["id"]]
         assert entry_p000["status"] == "done", f"P000 direct main failed: {entry_p000}"
-        assert bare_head(bare_p000) == entry_p000["commit"]
+        assert bare_ref_contains(bare_p000, entry_p000["commit"])
         assert record_count(record_p000) == 1
 
         bare_p099, task_p099, state_p099, record_p099, _job_p099 = run_case(
@@ -4626,7 +4713,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         )
         entry_p099 = state_p099["tasks"][task_p099["id"]]
         assert entry_p099["status"] == "done", f"P099 direct main failed: {entry_p099}"
-        assert bare_head(bare_p099) == entry_p099["commit"]
+        assert bare_ref_contains(bare_p099, entry_p099["commit"])
         assert record_count(record_p099) == 1
 
         # P100-P199 defaults to a preprod/task branch, never main.
@@ -4661,7 +4748,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             keep_task["id"]
         ], "P100 default route did not consume the main queue entry"
         assert [t["id"] for t in json.loads(read_bare_ref_text(bare_p1, default_p1_branch, "agent-queue/queue.json"))["tasks"]] == [
-            keep_task["id"]
+            task_p1["id"],
+            keep_task["id"],
         ]
 
         # P100-P199 explicit main target is rejected fail-closed before pi/push.
@@ -4853,7 +4941,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             capture_output=True,
             check=True,
         ).stdout.strip()
-        assert testing_head_p2r == entry_p2r["commit"]
+        assert bare_ref_contains(bare_p2r, entry_p2r["commit"], TESTING_BRANCH)
         main_subjects_p2r = subprocess.run(
             ["git", "--git-dir", str(bare_p2r), "log", "--format=%s", "main"],
             env=bare_env,
@@ -5098,6 +5186,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout.splitlines()
         assert not any(subj.startswith("solution:") for subj in remote_subjects_pc)
+        assert [t["id"] for t in json.loads(read_bare_text(bare_pc, "agent-queue/queue.json"))["tasks"]] == [
+            task_pc["id"],
+            keep_task["id"],
+        ], "post-check-rejected queue task was removed"
 
         os.environ["FAKE_PI_VALIDATE"] = "reject"
         try:
@@ -5122,6 +5214,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout.splitlines()
         assert not any(subj.startswith("solution:") for subj in remote_subjects_vr)
+        assert [t["id"] for t in json.loads(read_bare_text(bare_vr, "agent-queue/queue.json"))["tasks"]] == [
+            task_vr["id"],
+            keep_task["id"],
+        ], "validation-rejected queue task was removed"
 
         # Validator ok without observed evidence/commands must not pass.
         saved_ladder_ve = THINKING_LADDER
@@ -5163,7 +5259,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert entry_ms["status"] == "done", f"multi-segment failed: {entry_ms}"
         assert entry_ms.get("segments") == ["s1", "s2"]
         assert record_count(record_ms) == 2, "segment workers did not execute both segments"
-        assert bare_head(bare_ms) == entry_ms["commit"]
+        assert bare_ref_contains(bare_ms, entry_ms["commit"])
         assert read_bare_text(bare_ms, "solution-s1.txt") == "work\n"
         assert read_bare_text(bare_ms, "solution-s2.txt") == "work\n"
 
@@ -5357,6 +5453,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout.strip()
         assert local_mp_head != bare_head(bare_mp), "unsuccessful push must not land"
+        assert [t["id"] for t in json.loads(read_bare_text(bare_mp, "agent-queue/queue.json"))["tasks"]] == [
+            task_mp["id"],
+            keep_task["id"],
+        ], "untested/unpushed queue task was removed"
         assert record_count(record_mp) == 1
         assert (job_mp / "goal.md").is_file() and (job_mp / "segments/s1/rpc-events.jsonl").is_file()
 
@@ -5392,6 +5492,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout.strip()
         assert local_rm_head != bare_head(bare_rm)
+        assert [t["id"] for t in json.loads(read_bare_text(bare_rm, "agent-queue/queue.json"))["tasks"]] == [
+            task_rm["id"],
+            keep_task["id"],
+        ], "queue task was removed despite remote verification failure"
         assert record_count(record_rm) == 1
 
         # Timeout: fake pi sleeps past a short task-configurable timeout.
@@ -5411,10 +5515,13 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         remote_queue_to = json.loads(
             read_bare_text(bare_to, "agent-queue/queue.json")
         )
-        assert [t["id"] for t in remote_queue_to["tasks"]] == [keep_task["id"]]
+        assert [t["id"] for t in remote_queue_to["tasks"]] == [
+            task_to["id"],
+            keep_task["id"],
+        ], "untested timed-out queue task was removed"
 
-        # Trivial/empty goal rejection: no pi launch, queue still consumed,
-        # failure artifacts recorded.
+        # Trivial/empty goal rejection: no pi launch, queue entry remains until
+        # it has been tested, failure artifacts recorded.
         bare_tr, task_tr, state_tr, record_tr, job_tr = run_case(
             "trivial", "success", task_patch={"task": "   ", "acceptance": "  "}
         )
@@ -5426,7 +5533,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         remote_queue_tr = json.loads(
             read_bare_text(bare_tr, "agent-queue/queue.json")
         )
-        assert [t["id"] for t in remote_queue_tr["tasks"]] == [keep_task["id"]]
+        assert [t["id"] for t in remote_queue_tr["tasks"]] == [
+            task_tr["id"],
+            keep_task["id"],
+        ], "untested rejected queue task was removed"
         try:
             validate_goal_task(dict(goal_task_base, task="fix", acceptance="ok"))
             raise AssertionError("short trivial goal was not rejected")
@@ -5476,8 +5586,9 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 read_bare_text(bare_md, "agent-queue/queue.json")
             )
             assert [t["id"] for t in remote_queue_md["tasks"]] == [
-                keep_task["id"]
-            ]
+                task_md["id"],
+                keep_task["id"],
+            ], "queue task was removed before the mandatory-doc test ran"
 
         # Trigger file single-consumption and idempotent atomic cleanup.
         trigger_task = dict(goal_task_base)
@@ -5609,7 +5720,8 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "goal RPC segment dispatch, high python parse self-check, deterministic Nix "
             "parse/format/host-unit check and same-level repair, adaptive post-check/"
             "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
-            "remote-mismatch, timeout, trivial-goal rejection, single-consumption and atomic cleanup, "
+            "remote-mismatch, timeout, trivial-goal rejection, single-consumption, "
+            "queue-entry retention until post-check/validation and atomic cleanup, "
             "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene"
         )
         return 0
