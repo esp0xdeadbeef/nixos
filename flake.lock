@@ -2366,11 +2366,11 @@
     "pin-refresh-source": {
       "flake": false,
       "locked": {
-        "lastModified": 1798610174,
-        "narHash": "sha256-ifXktgF/eUZslh96YqQdoot1zgpmLOfpPxc61TSeszM=",
+        "lastModified": 1798626642,
+        "narHash": "sha256-z7YZFEoHf41h+2TYMUoxOT0LHWvbdkts9ReRndVwEIY=",
         "owner": "esp0xdeadbeef",
         "repo": "nixos",
-        "rev": "e946aad803195b03f8ed66a1f75160b1d092620e",
+        "rev": "34d30b4833edea706890d275cfdb81cf8bbf72d1",
         "type": "github"
       },
       "original": {
