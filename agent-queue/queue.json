@@ -1,3 +1,18 @@
 {
-  "tasks": []
+  "tasks": [
+    {
+      "id": "p0-fleet-infra-service-failure-alerts",
+      "repo": "nixos",
+      "priority": "P000",
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "notify": [
+        "operator",
+        "p000-queue"
+      ],
+      "task": "Extend infrastructure service-failure alerting from the s-agents-only check to the whole fleet: every laptop, VM, container workload, hypervisor, router and VPS (all NixOS host configs and rendered router configs, including future hosts automatically via a shared module/profile). When any monitored infrastructure service or systemd unit fails, send one email alert and also file it into a deterministic logical folder in the prod mailbox (not merely the raw INBOX). For testing/non-prod VMs, route the alert to the context-specific mailbox from the existing context/mailbox inventory instead of prod; never hardcode domains, addresses, mailbox names or secrets in repo/docs/tests/queue/logs. Reuse the existing mail lane, secret-alert-mail, classifier/IMAP and SOPS mailbox/account inventory rather than adding a new mail stack; do not widen SOPS recipients or edit secrets without operator permission. Alert content must identify host, environment/context, unit/service, failure state and sanitized detail only. Keep per host+unit dedup/cooldown so repeated timer failures do not spam, define recovery/no-spam behavior, and make missing/decrypt-failed secrets and mail/IMAP failures fail closed without leaking values or causing an alert loop. Add coverage assertions/evals proving every fleet category (laptops, VMs, hypervisors, routers, VPS) gets the failure detector and routing, rather than an unmaintained manual list. Do not edit protected prod-network paths or prod secrets and do not run nixos-rebuild switch/deploy without explicit operator request.",
+      "acceptance": "Show the shared alerting/detector wiring included for all host categories (laptops, VMs, hypervisors, routers, VPS) with eval/assertion evidence of fleet coverage including future hosts; show prod alerts delivered to the SOPS-resolved prod mailbox and filed into the documented logical folder, and testing/non-prod VM alerts routed to their context-specific mailbox/folder with no hardcoded domains/addresses/mailbox names. Show hermetic mock SMTP+IMAP tests covering service failure -> email + folder placement, context routing, dedup/cooldown and recovery/no spam, missing/decrypt-failed secret fail-closed, mail failure fail-closed/no loop, and no secrets/addresses in logs/audit/repo. Run python3 profiles/nixos/mail/mail-lane.py --selftest, python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest, python3 scripts/check-agent-queue-json.py agent-queue/queue.json and relevant targeted Nix evals; push to main per P000 rule and confirm protected prod-network paths/secrets untouched."
+    }
+  ]
 }
