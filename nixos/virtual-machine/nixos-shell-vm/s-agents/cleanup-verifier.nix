@@ -13,6 +13,16 @@ let
       exec python3 ${./cleanup-verifier.py} "$@"
     '';
   };
+  cleanupVerifierRepair = pkgs.writeShellApplication {
+    name = "s-agents-p0-cleanup-verifier-repair";
+    runtimeInputs = [
+      pkgs.python3
+      pkgs.coreutils
+    ];
+    text = ''
+      exec python3 ${./cleanup-verifier-repair.py} "$@"
+    '';
+  };
 in
 {
   environment.systemPackages = [ cleanupVerifier ];
@@ -39,6 +49,7 @@ in
       P0_CLEANUP_VERIFIER_AUDIT = "/persist/agent-queue/p0-cleanup-verifier.jsonl";
       P0_CLEANUP_VERIFIER_ALERT_CMD = "/run/current-system/sw/bin/secret-alert-mail";
     };
+    onFailure = [ "p0-cleanup-verifier-repair.service" ];
     serviceConfig = {
       Type = "oneshot";
       User = "deadbeef";
@@ -50,6 +61,35 @@ in
     script = ''
       export PATH="/run/current-system/sw/bin:${lib.makeBinPath [ pkgs.python3 pkgs.git pkgs.coreutils ]}:$PATH"
       exec ${cleanupVerifier}/bin/s-agents-p0-cleanup-verifier
+    '';
+  };
+
+  # OnFailure hook for p0-cleanup-verifier: queue a P000 repair task for the
+  # agent-queue instead of only sending an alert. Independent of the verifier
+  # script so a broken verifier can still trigger its own repair.
+  systemd.services.p0-cleanup-verifier-repair = {
+    description = "Queue a P000 agent-queue task to repair a failed p0-cleanup-verifier";
+    unitConfig.RequiresMountsFor = [ "/persist" "/persist/agent-queue" ];
+    path = [
+      pkgs.python3
+      pkgs.coreutils
+    ];
+    environment = {
+      HOME = "/home/deadbeef";
+      AGENT_QUEUE_STATE_DIR = "/persist/agent-queue";
+      AGENT_QUEUE_GOALS_DIR = "/persist/agent-queue/goals";
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      User = "deadbeef";
+      Group = "users";
+      WorkingDirectory = "/persist/agent-queue";
+      TimeoutStartSec = "60";
+      Nice = 10;
+    };
+    script = ''
+      export PATH="/run/current-system/sw/bin:${lib.makeBinPath [ pkgs.python3 pkgs.coreutils ]}:$PATH"
+      exec ${cleanupVerifierRepair}/bin/s-agents-p0-cleanup-verifier-repair
     '';
   };
 

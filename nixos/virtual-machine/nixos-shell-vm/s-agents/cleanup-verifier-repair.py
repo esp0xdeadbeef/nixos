@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Queue a P000 self-repair task when p0-cleanup-verifier enters failed state.
+
+This runs from systemd's OnFailure= hook and deliberately does not import the
+verifier, so a broken verifier script can still trigger its own repair.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+DEFAULT_STATE_DIR = Path(
+    os.environ.get("AGENT_QUEUE_STATE_DIR", "/persist/agent-queue")
+)
+DEFAULT_GOALS_DIR = Path(
+    os.environ.get("AGENT_QUEUE_GOALS_DIR", str(DEFAULT_STATE_DIR / "goals"))
+)
+DEFAULT_STATE_FILE = DEFAULT_STATE_DIR / "state.json"
+PREFIX = "p0-cleanup-verifier-repair"
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+TERMINAL_STATUSES = {"done", "failed", "blocked", "completed"}
+
+TASK_TEXT = (
+    "p0-cleanup-verifier.service on s-agents failed. Read the latest fail record "
+    "in /persist/agent-queue/p0-cleanup-verifier.jsonl and /persist/agent-queue/jobs, "
+    "then fix the verifier itself and the s-agents wiring in this nixos repo so the "
+    "verification passes and the failure alert path works. Push the P000 fix to main. "
+    "Then deploy s-agents from s-sigma per docs/p0xx-breakglass.md: rsync a clean "
+    "checkout of the fixed repo to a directory on s-sigma and run "
+    "`sudo vm-update s-agents <rsynced-dir>` (or `sudo vm-rollout s-agents` after the "
+    "hypervisor generation admits the candidate), completing the queue-drain and "
+    "boot/decryption gate first."
+)
+ACCEPTANCE_TEXT = (
+    "Show the fix pushed to main; cleanup-verifier.py --selftest passes and a manual "
+    "p0-cleanup-verifier.service run exits 0; s-agents is deployed from the rsynced "
+    "checkout on s-sigma via vm-update/vm-rollout, p0-cleanup-verifier.service/timer "
+    "and agent-queue are active, and queue/state data are intact."
+)
+
+
+def load_tasks(state_file: Path) -> dict:
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    tasks = state.get("tasks") if isinstance(state, dict) else None
+    return tasks if isinstance(tasks, dict) else {}
+
+
+def repair_pending(goals_dir: Path, state_file: Path) -> bool:
+    if goals_dir.is_dir() and any(
+        entry.is_file() and entry.name.startswith(PREFIX + "-")
+        for entry in goals_dir.iterdir()
+    ):
+        return True
+    for task_id, entry in load_tasks(state_file).items():
+        if not isinstance(task_id, str) or not task_id.startswith(PREFIX):
+            continue
+        if isinstance(entry, dict) and entry.get("status") not in TERMINAL_STATUSES:
+            return True
+    return False
+
+
+def enqueue_repair(
+    goals_dir: Path,
+    state_file: Path,
+    stamp: str | None = None,
+) -> Path | None:
+    if repair_pending(goals_dir, state_file):
+        return None
+    stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    tasks = load_tasks(state_file)
+    base = f"{PREFIX}-{stamp}"
+    task_id = base
+    suffix = 2
+    while task_id in tasks or (goals_dir / f"{task_id}.json").exists():
+        task_id = f"{base}-{suffix}"
+        suffix += 1
+    if not TASK_ID_RE.match(task_id):
+        raise ValueError(f"invalid task id {task_id!r}")
+    task = {
+        "id": task_id,
+        "repo": "nixos",
+        "priority": "P000",
+        "branch": "main",
+        "requester": "p0-cleanup-verifier",
+        "origin": "cleanup-verifier",
+        "notify": ["operator", "p000-queue"],
+        "task": TASK_TEXT,
+        "acceptance": ACCEPTANCE_TEXT,
+    }
+    goals_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix="." + PREFIX + "-", dir=goals_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(task, indent=2) + "\n")
+        os.chmod(tmp_name, 0o644)
+        target = goals_dir / f"{task_id}.json"
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def selftest() -> int:
+    work = Path(tempfile.mkdtemp(prefix="cleanup-verifier-repair-selftest-"))
+    try:
+        goals = work / "goals"
+        state_file = work / "state.json"
+        first = enqueue_repair(goals, state_file, stamp="20261230T120000Z")
+        assert first is not None and first.is_file()
+        task = json.loads(first.read_text(encoding="utf-8"))
+        assert task["id"] == f"{PREFIX}-20261230T120000Z"
+        assert TASK_ID_RE.match(task["id"])
+        assert task["priority"] == "P000" and task["repo"] == "nixos"
+        assert task["branch"] == "main"
+        assert len(task["task"]) > 80 and len(task["acceptance"]) > 80
+        assert "vm-update s-agents" in task["task"]
+
+        assert enqueue_repair(goals, state_file, stamp="20261230T120001Z") is None
+        assert len(list(goals.iterdir())) == 1
+
+        first.unlink()
+        state_file.write_text(
+            json.dumps({"tasks": {f"{PREFIX}-running": {"status": "running"}}}),
+            encoding="utf-8",
+        )
+        assert enqueue_repair(goals, state_file, stamp="20261230T120002Z") is None
+
+        state_file.write_text(
+            json.dumps({"tasks": {f"{PREFIX}-old": {"status": "failed"}}}),
+            encoding="utf-8",
+        )
+        second = enqueue_repair(goals, state_file, stamp="20261230T120003Z")
+        assert second is not None and second.is_file()
+        assert json.loads(second.read_text(encoding="utf-8"))["id"] != task["id"]
+        print("cleanup-verifier-repair self-test passed")
+        return 0
+    except Exception as exc:
+        print(f"cleanup-verifier-repair self-test FAILED: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        import shutil
+
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--goals-dir", default=str(DEFAULT_GOALS_DIR))
+    parser.add_argument("--state", default=str(DEFAULT_STATE_FILE))
+    parser.add_argument("--selftest", action="store_true")
+    args = parser.parse_args(argv)
+    if args.selftest:
+        return selftest()
+    created = enqueue_repair(Path(args.goals_dir), Path(args.state))
+    if created is None:
+        print("cleanup-verifier repair task already queued or running")
+    else:
+        print(f"queued cleanup-verifier repair task: {created}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

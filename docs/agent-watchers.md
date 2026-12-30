@@ -51,6 +51,16 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
   or a stale consumed task remains active, writes the audit record and invokes
   `secret-alert-mail` once with a redacted operator alert. Pass writes a pass
   record and sends no email. The verifier never edits `agent-queue/queue.json`.
+- Self-repair: `p0-cleanup-verifier.service` has
+  `OnFailure=p0-cleanup-verifier-repair.service`, which writes a P000 task
+  trigger into `/persist/agent-queue/goals/` (`cleanup-verifier-repair.py`,
+  independent of the verifier script) telling the agent-queue to fix the
+  verifier/s-agents wiring and deploy s-agents from a rsynced checkout on
+  `s-sigma` via `vm-update`/`vm-rollout`. It skips queueing while a repair
+  trigger is already waiting or a repair task is still running. A queue
+  `PAUSE` marker still blocks the worker from launching it.
+- Repair helper self-test:
+  `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/cleanup-verifier-repair.py --selftest`
 - Hermetic self-test (temporary local repos and mock SMTP only):
 
 ```sh
