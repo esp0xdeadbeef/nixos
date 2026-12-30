@@ -1,19 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-home-manager-01-general-split",
-      "repo": "nixos",
-      "priority": "P218",
-      "branch": "testing",
-      "task": "Finish the Home Manager shared-surface split: move remaining home-manager/01-general logic into named profiles/home-manager profiles (base, editors, desktop-i3, git, virt-manager, etc.), keep hosts mostly identity/imports/secrets, document the single boundary, and verify affected HM outputs are equivalent or intentionally changed.",
-      "acceptance": "No split shared surface remains across both trees; HM profile evaluation tests pass; host configs updated; docs record the boundary.",
-      "acceptance_checks": [
-        "nix eval affected home-manager users",
-        "nix flake check --no-build",
-        "git diff -- prod-network/prod prod-network/current is empty"
-      ]
-    },
-    {
       "id": "p2-overlays-packages-host-layout-cleanup",
       "repo": "nixos",
       "priority": "P219",
