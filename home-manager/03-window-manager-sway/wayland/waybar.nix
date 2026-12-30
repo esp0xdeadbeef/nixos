@@ -63,7 +63,7 @@ let
     else
       exit 0
     fi
-    printf ' %s%%\n' "$load"
+    printf '%s%%\n' "$load"
   '';
 
   batteryIcons = [
@@ -179,7 +179,7 @@ let
 
     "custom/gpu" = {
       exec = "${gpuLoad}/bin/waybar-gpu-load";
-      format = " {text} ";
+      format = " 󰢮 {text} ";
       interval = 1;
       "hide-empty-text" = true;
     };
