@@ -10,5 +10,13 @@ in
       side = "sigma";
       inherit vmRoot;
     })
+    profiles.nixos.mail.status-digest
   ];
+
+  # Read-only admin-app status-snapshot monitor/recovery and scoped daily digest.
+  local.mail.statusDigest = {
+    enable = true;
+    environment = "prod";
+    context = "s-k3s-sigma-prod";
+  };
 }

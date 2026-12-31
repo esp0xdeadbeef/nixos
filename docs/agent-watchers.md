@@ -180,6 +180,37 @@ message headers/body, and delivery.
     image) and mails a status update from its own mailbox account to the
     SOPS-resolved issue inbox via `secret-alert-mail --issue-mailbox-only`, with a
     per-check cooldown. Wired on `s-sigma`, `s-tau` and `s-agents`.
+- Admin-app status digest monitor: `local.mail.statusDigest` in
+  `profiles/nixos/mail/status-digest.nix`, wired on the host that runs the
+  production admin-app (`s-k3s-sigma-prod`). Its `mail-status-digest.service` +
+  `.timer` reads `/data/status-snapshot.json` through a read-only
+  `k3s kubectl ... exec -c admin-app -- cat` command (the real
+  `write_status_snapshot` contract from `autonomous-pentesting-service`),
+  classifies expected onboarding/authorization suspension as BLOCKED (never a
+  fault alarm) while keeping real dependency/overlay/release/guest/replication
+  faults FAILED, renders blocked permissives with owner/next-action and
+  apps as stale/PENDING/N/A instead of UNKNOWN, detects missing snapshots and
+  stale writer/probe/heartbeat/replication state using configured thresholds
+  and aging timestamps, runs bounded configured recovery
+  (control-plane/admin-app, probe/reconcile, health-job/guest-agent/heartbeat),
+  re-reads and re-derives state, and escalates with owner/action when recovery
+  fails or any stale reason remains; the immediate stale alarm never suppresses
+  the daily digest. A persistent stale condition still emits the scoped digest
+  tagged `[STALE][STATUS][...]` (stale data is never presented as fresh), and
+  when delivery is genuinely impossible the digest is persisted under
+  `status-digest-deferred/` in the state directory plus a deferred alert, so it
+  is never silently dropped. `status_digest` does not return a hard failure that
+  skips digest generation: it returns nonzero only when delivery genuinely
+  failed. Stale-alert dedup keys clear after
+  recovery/freshness so recurrence alarms again while bounded cooldown dedup
+  holds during an ongoing incident. Daily digests are scoped per
+  recipient/project/context: operator gets all contexts, external recipients
+  only their own project/context ids from the runtime recipient allowlist file,
+  empty digests are omitted, the environment label comes from the snapshot's
+  real deployment config, and recipient addresses come only from runtime
+  SOPS/allowlist files (never snapshot plaintext email fields). No secrets,
+  credentials, addresses, private URLs or payloads enter mail, audit, logs or
+  state.
 - Profile/script: `profiles/nixos/mail/lane.nix` and
   `profiles/nixos/mail/mail-lane.py`, wired on `s-agents` in `default.nix` and
   `secret-alert.nix`. Runtime env files are materialized from decrypted SOPS:
