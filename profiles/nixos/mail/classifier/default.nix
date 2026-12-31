@@ -17,6 +17,7 @@ let
     executable = true;
     text = ''
       #!${lib.getExe pkgs.python3}
+      ${builtins.readFile ./rules.py}
       ${builtins.readFile ./classifier.py}
     '';
   };
@@ -25,11 +26,21 @@ let
     {
       nativeBuildInputs = [ pkgs.python3 ];
       source = ./classifier.py;
+      rulesSource = ./rules.py;
       trustedSenderTests = ./test_trusted_senders.py;
+      ruleTests = ./test_rules.py;
     }
     ''
       ${lib.getExe classifier} --self-test >/dev/null
+      python3 "$rulesSource" >/dev/null
       MAIL_CLASSIFIER_SOURCE="$source" python3 "$trustedSenderTests" >/dev/null
+      mkdir -p rule-tests
+      cp "$source" rule-tests/classifier.py
+      cp "$rulesSource" rule-tests/rules.py
+      cp "$trustedSenderTests" rule-tests/test_trusted_senders.py
+      cp "$ruleTests" rule-tests/test_rules.py
+      MAIL_CLASSIFIER_SOURCE="$PWD/rule-tests/classifier.py" \
+        python3 rule-tests/test_rules.py >/dev/null
 
       python3 - "$source" <<'PY'
       import ast
@@ -110,6 +121,7 @@ let
       sharedNamespacePrefix
       ;
     trustedSendersEnvFile = trustedSendersEnvFile;
+    rulesDbPath = cfg.rulesDbPath;
     trustedDestinations = {
       service = cfg.trustedSenders.serviceDestination;
       customer = cfg.trustedSenders.customerDestination;
@@ -366,6 +378,17 @@ in
       };
     };
 
+    rulesDbPath = lib.mkOption {
+      type = lib.types.str;
+      default = "/persist/srv/portal/portal.db";
+      description = ''
+        Path to the private portal SQLite database holding the operator-owned
+        per-domain/per-sender sorting rules. The rules are never plaintext in
+        the repository; the classifier reads this database read-only on every
+        run, so edits apply on the next analyzer run without a restart.
+      '';
+    };
+
     dryRun = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -565,6 +588,9 @@ in
         ProtectKernelModules = true;
         ProtectKernelTunables = true;
         ProtectSystem = "strict";
+        # The operator-owned sorting rules live in the private portal database
+        # outside the Nix store; the classifier only needs read access.
+        ReadOnlyPaths = [ cfg.rulesDbPath ];
         RestrictAddressFamilies = [
           "AF_INET"
           "AF_INET6"

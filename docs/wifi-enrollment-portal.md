@@ -44,3 +44,23 @@ credential/token leakage):
 ```bash
 python3 profiles/nixos/web/portal.py selftest
 ```
+
+## Mail sorting rules WebUI
+
+The same authenticated private portal exposes `/portal/rules` for the
+operator-owned per-domain/per-sender/per-subject mail sorting rules used by the
+move-only classifier (`profiles.nixos.mail.classifier`). The rules are stored
+in the portal's private SQLite database, never in repository plaintext, and the
+classifier reads that database read-only on each analyzer run so edits apply
+on the next run without a restart.
+
+- Only the `operator` role may edit; `family`/`parent` see a read-only view and
+  `external`/unauthenticated sessions are denied. Server-side role checks,
+  a per-session CSRF token derived from the session cookie, and a per-session
+  mutation rate limit guard every POST.
+- Each edit is validated (`domain`/`sender`/`subject` selectors,
+  `inbox`/`sorted`/`trash`/`junk` destination, priority, override, confidence,
+  note) and written to an append-only per-rule version table; `rollback`
+  restores a prior version as a new version.
+- Audit rows record rule events, role and outcome only, without message
+  payloads, addresses, notes, tokens or secrets.

@@ -12,11 +12,19 @@ let
   portalGroup = portalUser;
   wifiSecretPath = config.sops.secrets.portal-wifi.path;
   domainSecretPath = config.sops.secrets.portal-domain.path;
+
+  # portal.py shares the deterministic rule engine with the mail classifier;
+  # ship both files side by side so the sibling import resolves at runtime.
+  portalApp = pkgs.runCommandLocal "wifi-portal-app" { } ''
+    mkdir -p $out
+    cp ${./portal.py} $out/portal.py
+    cp ${../mail/classifier/rules.py} $out/rules.py
+  '';
   portalCli = pkgs.writeShellApplication {
     name = "wifi-portal";
     runtimeInputs = [ pkgs.python3 ];
     text = ''
-      exec python3 ${./portal.py} "$@"
+      exec python3 ${portalApp}/portal.py "$@"
     '';
   };
 in
@@ -136,7 +144,7 @@ in
         User = portalUser;
         Group = portalGroup;
         WorkingDirectory = cfg.stateDir;
-        ExecStart = "${pkgs.python3}/bin/python3 ${./portal.py} serve";
+        ExecStart = "${pkgs.python3}/bin/python3 ${portalApp}/portal.py serve";
         Restart = "always";
         RestartSec = "5s";
         NoNewPrivileges = true;

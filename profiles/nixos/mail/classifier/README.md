@@ -96,6 +96,26 @@ names and wildcard patterns. This is significant with Python `imaplib`: a
 Python empty string omits the reference argument, and an unquoted wildcard is
 not a valid Dovecot list pattern.
 
+## Sorting rules
+
+Operators can define per-domain/per-sender/per-subject sorting rules through
+the authenticated private WebUI (`/portal/rules` on the private portal). The
+rules live in the private portal SQLite database (`profiles.web.portal`'s
+`portal.db`), never in repository plaintext; the classifier reads that database
+read-only on every run (`rulesDbPath`, default `/persist/srv/portal/portal.db`)
+so rule edits apply on the next analyzer run without a restart loop.
+
+Each rule names a domain, sender or subject selector (all non-empty selectors
+must match), a destination (`inbox`, a `sorted` folder, `trash` or `junk`), a
+priority (0-1000), an `override` flag, a confidence and a note. An `override`
+rule always wins over the model label; a non-override rule only wins when its
+priority beats the model confidence scaled to 0-1000 (otherwise the model
+label decides). The most specific matching enabled rule wins. Rules are
+validated, audited (no message payloads or secrets), versioned per edit and can
+be rolled back in the portal database. Rule evaluation keeps the move-only
+safety boundary: destinations are only `INBOX`/`Sorted/*`/`Trash`/`Junk` and
+nothing is ever copied, deleted or expunged.
+
 ## Tests
 
 The hermetic test suite uses synthetic addresses and local mock IMAP/HTTP
@@ -104,7 +124,9 @@ and is wired into the classifier Nix validation:
 
 ```sh
 python3 profiles/nixos/mail/classifier/classifier.py --self-test
+python3 profiles/nixos/mail/classifier/rules.py
 python3 profiles/nixos/mail/classifier/test_trusted_senders.py
+python3 profiles/nixos/mail/classifier/test_rules.py
 ```
 
 ## Discovery and scheduling
