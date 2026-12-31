@@ -177,7 +177,7 @@ def main() -> int:
     # An explicit acceptance file must not turn a failed/running task into PASS.
     explicit = work / "acceptance-evidence.txt"
     explicit.write_text("looks green\n", encoding="utf-8")
-    for tid in ("p0-failed", "p0-running"):
+    for tid in ("p0-failed", "p0-running", "p0-done-no-marker"):
         proc_explicit = subprocess.run(
             [
                 sys.executable,
@@ -217,7 +217,7 @@ def main() -> int:
     for phantom in ("p0-tasks", "p0-breakglass", "p0-context", "p0-cleanup-verifier"):
         assert phantom not in filtered, filtered
 
-    print("audit-p0-tasks test passed: failed/running/no-marker/explicit-failed acceptance stay GAP; done evidence passes; phantom filename tasks excluded")
+    print("audit-p0-tasks test passed: failed/running/no-marker explicit acceptance stay GAP; done evidence passes; phantom filename tasks excluded")
     return 0
 
 

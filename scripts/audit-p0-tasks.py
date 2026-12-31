@@ -251,8 +251,6 @@ def acceptance_evidence(
             f"task status={status}; acceptance not verified "
             "(only done tasks with recorded evidence pass)"
         )
-    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
-        return True, f"recorded in {explicit}"
     job_dir_value = entry.get("job_dir")
     if job_dir_value:
         log_path = Path(job_dir_value) / "worker.log"
@@ -262,12 +260,23 @@ def acceptance_evidence(
             return False, (
                 f"worker.log has no task-done marker despite status=done: {log_path}"
             )
+    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
+        return True, f"recorded in {explicit}"
     if jobs_dir is not None and jobs_dir.is_dir():
         candidates = sorted(jobs_dir.glob(f"{task_id}-*"), reverse=True)
+        checked_logs: list[Path] = []
         for candidate in candidates:
             log_path = candidate / "worker.log"
-            if log_path.is_file() and _worker_log_has_done(log_path):
+            if not log_path.is_file():
+                continue
+            checked_logs.append(log_path)
+            if _worker_log_has_done(log_path):
                 return True, f"recorded in {log_path} (task done)"
+        if checked_logs:
+            return False, (
+                f"worker.log has no task-done marker despite status=done: "
+                f"{checked_logs[-1]}"
+            )
     if commit:
         body = commit_body(repo, commit)
         if "acceptance evidence" in body.lower() or "acceptance:" in body.lower():

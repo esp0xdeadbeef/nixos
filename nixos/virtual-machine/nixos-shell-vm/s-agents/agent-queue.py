@@ -49,6 +49,7 @@ import os
 import queue as pyqueue
 import re
 import secrets as pysecrets
+import select
 import shlex
 import shutil
 import signal
@@ -158,6 +159,9 @@ TIMEOUT_SECONDS = float(
 )
 ENDPOINT_TIMEOUT_SECONDS = float(
     os.environ.get("AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS", "10")
+)
+GIT_COMMAND_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_GIT_TIMEOUT_SECONDS", "180")
 )
 PI = os.environ.get("AGENT_QUEUE_PI", "pi")
 HOME = Path(os.environ.get("HOME", "/home/deadbeef"))
@@ -309,6 +313,24 @@ def sanitize_output(text: str, cfg: GitConfig | None = None) -> str:
         if cfg.previous_psk:
             text = text.replace(cfg.previous_psk, "<redacted>")
     return sanitize_reason(text)
+
+
+def sanitize_traceback(text: str, cfg: GitConfig | None = None) -> str:
+    """Keep a readable multi-line traceback while redacting URLs/credentials."""
+    if cfg is not None:
+        if cfg.endpoint:
+            text = text.replace(cfg.endpoint, "<internal-git-endpoint>")
+            text = text.replace(cfg.endpoint.rstrip("/"), "<internal-git-endpoint>")
+        if cfg.psk:
+            text = text.replace(cfg.psk, "<redacted>")
+        if cfg.previous_psk:
+            text = text.replace(cfg.previous_psk, "<redacted>")
+    lines = []
+    for line in str(text).splitlines():
+        line = URL_RE.sub("<url>", line)
+        line = QUERY_RE.sub("", line)
+        lines.append(line[:1000])
+    return "\n".join(lines)[:16000]
 
 
 def env() -> dict[str, str]:
@@ -2693,54 +2715,46 @@ def run_goal_rpc(
             start_new_session=True,
             bufsize=0,
         )
-        line_queue: pyqueue.Queue[bytes | None] = pyqueue.Queue()
+        assert proc.stdin is not None and proc.stdout is not None
 
-        def reader() -> None:
-            assert proc is not None and proc.stdout is not None
+        def send_rpc(payload: dict) -> None:
             try:
-                for raw_line in iter(proc.stdout.readline, b""):
-                    line_queue.put(raw_line)
-            except (OSError, ValueError):
-                pass
-            finally:
-                line_queue.put(None)
+                proc.stdin.write(json.dumps(payload).encode("utf-8") + b"\n")
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                raise GoalRPCError(
+                    "pi RPC stdin unavailable: " + sanitize_reason(str(exc))
+                ) from exc
 
-        thread = threading.Thread(target=reader, daemon=True)
-        thread.start()
         prompt = f"/goal @{goal_file} @{context_file}"
-        command = {"id": GOAL_PROMPT_ID, "type": "prompt", "message": prompt}
-        assert proc.stdin is not None
-        proc.stdin.write(json.dumps(command).encode("utf-8") + b"\n")
-        proc.stdin.flush()
+        send_rpc({"id": GOAL_PROMPT_ID, "type": "prompt", "message": prompt})
 
         deadline = time.monotonic() + float(timeout)
         prompt_response = None
         verified_notification = ""
         last_assistant_text = ""
         settled = False
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise GoalTimeoutError(f"goal timed out after {timeout:g}s")
-            try:
-                item = line_queue.get(timeout=min(remaining, 0.2))
-            except pyqueue.Empty:
-                if proc.poll() is not None and line_queue.empty():
-                    break
-                continue
-            if item is None:
-                break
-            raw = item.decode("utf-8", "replace").rstrip("\r\n")
+        stdout_fd = proc.stdout.fileno()
+
+        def handle_line(raw_bytes: bytes) -> None:
+            nonlocal prompt_response, verified_notification, last_assistant_text, settled
+            raw = raw_bytes.decode("utf-8", "replace").rstrip("\r\n")
             if not raw:
-                continue
-            events_file.write(raw + "\n")
-            events_file.flush()
+                return
+            try:
+                events_file.write(raw + "\n")
+                events_file.flush()
+            except (OSError, ValueError) as exc:
+                raise GoalRPCError(
+                    "pi RPC event log write failed: "
+                    + sanitize_reason(str(exc))
+                ) from exc
             try:
                 record = json.loads(raw)
             except json.JSONDecodeError:
-                continue
+                return
             if not isinstance(record, dict):
-                continue
+                return
             rtype = record.get("type")
             if rtype == "response" and (
                 record.get("id") == GOAL_PROMPT_ID or record.get("command") == "prompt"
@@ -2755,7 +2769,6 @@ def run_goal_rpc(
                 pass
             elif rtype == "agent_settled":
                 settled = True
-                break
             elif rtype == "message_end":
                 msg = record.get("message")
                 if isinstance(msg, dict) and msg.get("role") == "assistant":
@@ -2781,13 +2794,52 @@ def run_goal_rpc(
                     else:
                         response["cancelled"] = True
                     try:
-                        assert proc.stdin is not None
-                        proc.stdin.write(
-                            json.dumps(response).encode("utf-8") + b"\n"
-                        )
-                        proc.stdin.flush()
-                    except (BrokenPipeError, OSError):
+                        send_rpc(response)
+                    except GoalRPCError:
                         pass
+
+        # Read stdout in this same thread with select/os.read. No reader thread
+        # competes with close(), so concurrent agents cannot hit EBADF/fd-reuse
+        # races when a child keeps the pipe open after timeout/error cleanup.
+        buffer = b""
+        eof = False
+        while not settled:
+            while not settled:
+                newline = buffer.find(b"\n")
+                if newline < 0:
+                    break
+                line, buffer = buffer[:newline], buffer[newline + 1 :]
+                handle_line(line)
+            if settled:
+                break
+            if eof:
+                if buffer:
+                    handle_line(buffer)
+                    buffer = b""
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GoalTimeoutError(f"goal timed out after {timeout:g}s")
+            try:
+                ready, _, _ = select.select(
+                    [stdout_fd], [], [], min(remaining, 0.2)
+                )
+            except InterruptedError:
+                continue
+            if ready:
+                try:
+                    chunk = os.read(stdout_fd, 65536)
+                except OSError as exc:
+                    raise GoalRPCError(
+                        "pi RPC stdout read failed: "
+                        + sanitize_reason(str(exc))
+                    ) from exc
+                if not chunk:
+                    eof = True
+                else:
+                    buffer += chunk
+            elif proc.poll() is not None:
+                eof = True
 
         if not settled:
             terminate_process(proc)
@@ -2836,28 +2888,26 @@ def run_goal_rpc(
         raise
     finally:
         if proc is not None:
-            try:
-                if proc.stdin is not None:
+            if proc.stdin is not None:
+                try:
                     proc.stdin.close()
-            except (OSError, ValueError):
-                pass
+                except (OSError, ValueError):
+                    pass
             if proc.poll() is None:
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     terminate_process(proc)
-            thread.join(timeout=5)
-            try:
-                if proc.stdout is not None:
+            if proc.stdout is not None:
+                try:
                     proc.stdout.close()
-            except (OSError, ValueError):
-                pass
+                except (OSError, ValueError):
+                    pass
         for handle in (events_file, stderr_file):
             try:
                 handle.close()
             except (OSError, ValueError):
                 pass
-
 
 def queue_file_has_task(path: Path, task_id: str) -> bool:
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -3230,13 +3280,37 @@ def run_git(
 ) -> subprocess.CompletedProcess:
     e = env()
     e.update(git_env(cfg, askpass, psk_file))
-    return subprocess.run(
-        ["git", *args],
+    cmd = ["git", *args]
+    timeout = GIT_COMMAND_TIMEOUT_SECONDS
+    proc = subprocess.Popen(
+        cmd,
         cwd=str(cwd) if cwd else None,
         env=e,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        capture_output=True,
+        start_new_session=True,
     )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out, err = "", ""
+        detail = f"git {' '.join(args)} timed out after {timeout:g}s"
+        return subprocess.CompletedProcess(
+            cmd, 124, out or "", ((err or "") + "\n" + detail).strip()
+        )
+    return subprocess.CompletedProcess(cmd, proc.returncode, out or "", err or "")
 
 
 def git_failure_detail(proc: subprocess.CompletedProcess, cfg: GitConfig) -> str:
@@ -3434,21 +3508,20 @@ def run_task(
             queue_branch = TESTING_BRANCH if priority_number >= 200 else BRANCH
             queue_repo_name = REPO.partition("/")[2] or task_repo
             queue_repo_dir = job_dir / "queue-repo"
-            with GIT_REMOTE_LOCK:
-                if from_queue:
-                    ensure_clean_repo(
-                        queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
+            if from_queue:
+                ensure_clean_repo(
+                    queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
+                )
+                queue_file = queue_repo_dir / queue_path
+                if not queue_file.is_file():
+                    raise RuntimeError(
+                        f"queue file {queue_path} missing from target repo"
                     )
-                    queue_file = queue_repo_dir / queue_path
-                    if not queue_file.is_file():
-                        raise RuntimeError(
-                            f"queue file {queue_path} missing from target repo"
-                        )
-                    if not queue_file_has_task(queue_file, task_id):
-                        raise RuntimeError(
-                            f"queue task {task_id} was already consumed"
-                        )
-                ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
+                if not queue_file_has_task(queue_file, task_id):
+                    raise RuntimeError(
+                        f"queue task {task_id} was already consumed"
+                    )
+            ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
 
             goal_path, goal_text, _goal_sha = write_goal_file(job_dir, task)
             doc_fallbacks = load_main_doc_fallbacks(
@@ -3527,8 +3600,7 @@ def run_task(
                 )
                 attempt_job_dir.mkdir(parents=True, exist_ok=True)
                 if attempt_index > 0:
-                    with GIT_REMOTE_LOCK:
-                        ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
+                    ensure_clean_repo(task_repo, repo_dir, branch, cfg, askpass)
                 base_head = rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
                 task_env = env()
                 task_env.update(git_env(cfg, askpass, cfg.psk_file))
@@ -3846,12 +3918,12 @@ def run_task(
                 )
             try:
                 tb = traceback.format_exc()
-                if "cfg" in locals():
-                    tb = sanitize_output(tb, cfg)
-                else:
-                    tb = sanitize_reason(tb)
+                cfg_local = locals().get("cfg")
+                tb = sanitize_traceback(
+                    tb, cfg_local if isinstance(cfg_local, GitConfig) else None
+                )
                 (job_dir / "worker-traceback.log").write_text(
-                    tb, encoding="utf-8"
+                    tb + "\n", encoding="utf-8"
                 )
             except OSError:
                 pass
@@ -3874,6 +3946,7 @@ def selftest() -> int:
     global GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
     global GH_TOKEN_FILE
     global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS, THINKING_LADDER
+    global GIT_COMMAND_TIMEOUT_SECONDS
 
     saved = {
         "STATE_DIR": STATE_DIR,
@@ -3892,6 +3965,7 @@ def selftest() -> int:
         "GIT_PREVIOUS_PSK_FILE": GIT_PREVIOUS_PSK_FILE,
         "GH_TOKEN_FILE": GH_TOKEN_FILE,
         "ENDPOINT_TIMEOUT_SECONDS": ENDPOINT_TIMEOUT_SECONDS,
+        "GIT_COMMAND_TIMEOUT_SECONDS": GIT_COMMAND_TIMEOUT_SECONDS,
         "GOALS_DIR": GOALS_DIR,
         "PI": PI,
         "TIMEOUT_SECONDS": TIMEOUT_SECONDS,
@@ -4131,6 +4205,24 @@ def selftest() -> int:
         assert fallback_cfg.psk_file == GH_TOKEN_FILE
         assert fallback_cfg.psk != active_psk
 
+        # Hung git/ssh commands must be killed as a process group and return a
+        # bounded failure instead of holding GIT_REMOTE_LOCK or a worker slot.
+        original_git_timeout = GIT_COMMAND_TIMEOUT_SECONDS
+        GIT_COMMAND_TIMEOUT_SECONDS = 0.3
+        started_git = time.monotonic()
+        timed_out_git = run_git(
+            ["-c", "alias.hang=!sleep 30", "hang"],
+            cwd=work,
+            cfg=cfg,
+            askpass=askpass,
+            psk_file=cfg.psk_file,
+        )
+        elapsed_git = time.monotonic() - started_git
+        GIT_COMMAND_TIMEOUT_SECONDS = original_git_timeout
+        assert timed_out_git.returncode == 124, timed_out_git
+        assert elapsed_git < 5, f"hung git command took too long: {elapsed_git}"
+        assert "timed out after" in timed_out_git.stderr, timed_out_git.stderr
+
         # ------------------------------------------------------------------
         # Hermetic goal/RPC/push/cleanup tests with a fake pi RPC process.
         # ------------------------------------------------------------------
@@ -4151,7 +4243,16 @@ mode = os.environ.get("FAKE_PI_MODE", "success")
 
 
 def emit(obj):
-    sys.stdout.write(json.dumps(obj) + "\\n")
+    data = json.dumps(obj) + "\\n"
+    if mode == "success-chunked":
+        raw = data.encode("utf-8")
+        step = max(1, len(raw) // 11)
+        for index in range(0, len(raw), step):
+            sys.stdout.buffer.write(raw[index:index + step])
+            sys.stdout.buffer.flush()
+            time.sleep(0.005)
+        return
+    sys.stdout.write(data)
     sys.stdout.flush()
 
 
@@ -4268,11 +4369,12 @@ if mode == "timeout":
     emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
           "success": True, "data": {"disposition": "started"}})
     emit({"type": "agent_start"})
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     time.sleep(60)
     sys.exit(0)
 
-if mode in ("success", "blocked"):
-    out_file = Path(f"solution-{segment_id}.txt" if mode == "success"
+if mode in ("success", "success-chunked", "blocked"):
+    out_file = Path(f"solution-{segment_id}.txt" if mode != "blocked"
                     else f"blocker-{segment_id}.txt")
     out_file.write_text("work\\n", encoding="utf-8")
     if os.environ.get("FAKE_PI_BROKEN_PY") == "1":
@@ -4280,7 +4382,7 @@ if mode in ("success", "blocked"):
     if os.environ.get("FAKE_PI_DETERMINISTIC") == "1":
         Path("changed.nix").write_text("{ broken = ;\\n", encoding="utf-8")
     subprocess.run(["git", "add", "-A"], check=True)
-    subject = ("solution: implement goal" if mode == "success"
+    subject = ("solution: implement goal" if mode != "blocked"
                else "BLOCKED: upstream is down")
     subprocess.run(["git", "commit", "-q", "-m", subject, "-m",
                     f"segment: {segment_id}\\ntried: probe\\noutput: refused\\ncannot: no route"],
@@ -4293,7 +4395,7 @@ if mode in ("success", "blocked"):
     emit({"id": cmd.get("id"), "type": "response", "command": "prompt",
           "success": True, "data": {"disposition": "started"}})
     emit({"type": "agent_start"})
-    if mode == "success":
+    if mode != "blocked":
         text = f"Implemented and verified.\\nspec: {spec}\\nsolution: {commit}\\nGOAL DONE"
         notice = ("Auto-continue stopped: GOAL DONE proof verified "
                   f"(spec hash + solution commit {commit} in {os.getcwd()}).")
@@ -5599,6 +5701,18 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ], "queue task was removed despite remote verification failure"
         assert record_count(record_rm) == 1
 
+        # Chunked RPC stdout must be reassembled into complete JSON lines even
+        # when emissions arrive in fragments, without a reader thread/fd race.
+        bare_ch, task_ch, state_ch, record_ch, job_ch = run_case(
+            "chunked", "success-chunked"
+        )
+        entry_ch = state_ch["tasks"][task_ch["id"]]
+        assert entry_ch["status"] == "done", f"chunked RPC task failed: {entry_ch}"
+        assert record_count(record_ch) == 1
+        assert [t["id"] for t in json.loads(
+            read_bare_text(bare_ch, "agent-queue/queue.json")
+        )["tasks"]] == [keep_task["id"]]
+
         # Timeout: fake pi sleeps past a short task-configurable timeout.
         started_t = time.monotonic()
         bare_to, task_to, state_to, record_to, job_to = run_case(
@@ -5861,7 +5975,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "remote-mismatch, timeout, trivial-goal rejection, single-consumption, "
             "queue-entry retention until post-check/validation and atomic cleanup, "
             "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene, "
-            "foreign-repo mandatory doc fallback and RPC fd/thread cleanup"
+            "foreign-repo mandatory doc fallback, bounded git timeout and chunked RPC fd cleanup"
         )
         return 0
     except Exception as exc:
