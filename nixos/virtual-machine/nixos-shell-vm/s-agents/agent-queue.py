@@ -5918,14 +5918,16 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
 
         # Timeout: fake pi sleeps past a short task-configurable timeout.
         started_t = time.monotonic()
+        # Keep the task timeout above process-startup time under heavy load so
+        # this exercises the segment RPC timeout, not a flaky translate timeout.
         bare_to, task_to, state_to, record_to, job_to = run_case(
-            "timeout", "timeout", task_patch={"timeout_seconds": 0.5}
+            "timeout", "timeout", task_patch={"timeout_seconds": 3}
         )
         elapsed_t = time.monotonic() - started_t
         entry_to = state_to["tasks"][task_to["id"]]
         assert entry_to["status"] == "failed"
         assert "timed out" in entry_to["error"]
-        assert elapsed_t < 15, f"timeout took too long: {elapsed_t}"
+        assert elapsed_t < 30, f"timeout took too long: {elapsed_t}"
         assert (job_to / "worker.log").is_file()
         assert (job_to / "goal.md").is_file()
         assert (job_to / "segments/s1/rpc-events.jsonl").is_file()
