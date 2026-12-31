@@ -67,6 +67,33 @@ you placed a behavior in the right layer.
 - Do not parse intent shapes (nodes/uplinks/egress) in downstream layers;
   consume the upstream layer's normalized output.
 
+## Rendered network topology is a production gate
+
+- Every router/VM host profile must pass its own deployment facts into the
+  platform binding: `deploymentHosts = producer.deploymentHostsFrom inventory`
+  with `vmNicsPlatformBinding { inherit hostName vmNics deploymentHosts; ... }`.
+  `s-router-neon-prod/renderers.nix` also keeps the fail-closed assertion that
+  rejects missing `deployment.hosts.<host>.uplinks`.
+- The canonical realization structural view reads `deploymentHosts`, `uplinks`
+  and `transitBridges` only from the validated platform binding (FS-310/FS-982),
+  not from raw CPM/inventory passthrough. Keep that ownership boundary: fix the
+  host profile/binding, do not backport legacy passthrough into the renderer or
+  model.
+- Whenever a `*-prod` pin (especially `network-realization-model-prod` or
+  `network-renderer-nixos-prod`) or platform-binding wiring changes, compare
+  the previous known-good production image's `rendered-host.json` with the new
+  image before switching, promoting, or rebooting. The new image must render:
+  - non-empty `uplinks` and `transitBridges` (neon prod: `trunk` +
+    `upstream-core`, and 11 transit bridges);
+  - physical networkd units `20-eth0.network`, `20-eth1.network`,
+    `30-br-lan-trunk.network`, `30-br-wan6.network`.
+- An image whose rendered host topology is empty is a site-wide DoS even if its
+  containers, Kea and the local `lan2` health veth pass. Never promote or boot
+  it; keep the previous generation bootable for rollback.
+- Evaluate/build pinned checkouts with `--no-write-lock-file
+  --no-update-lock-file`; an unpinned lock rewrite changes bundle identities
+  and defeats before/after comparison.
+
 ## Protected paths: prod and legacy-prod
 
 The production and legacy production network surfaces are protected, so please
