@@ -69,20 +69,6 @@
       ]
     },
     {
-      "id": "p0-status-digest-recovery",
-      "repo": "nixos",
-      "priority": "P001",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Fix the daily status digest classification and stale-monitoring recovery for autonomous-pentesting contexts. Current behavior is misleading: contexts that are merely waiting for onboarding/scope approval/disk unlock/target creation show FAILED + high/critical interruption, applications show UNKNOWN, reason lists look like satisfied facts instead of blocked permissives, system next-actions are symptoms (heartbeat offline/no target), target/guest/replication fields are inconsistent, and all contexts/recipients are mixed into one digest. Make expected authorization/configuration suspension BLOCKED/onboarding (not a fault alarm per URS-11/24), show explicit failed/pending interlocks and actionable next owner/action, distinguish real faults from missing target/N/A, reconcile target/guest/release/replication state, and emit an immediate/visible alarm when the health-probe/heartbeat/replication pipeline is stale or not writing. Auto-recover the probe/heartbeat monitoring path without silently presenting stale data: retry/reconcile stale probes, recover the health job/guest-agent/control-plane path, escalate if recovery fails, and scope daily digests per recipient/project/context (omit empty digests, label environment, external recipients only their own contexts) per URS-24/70. Add hermetic tests for fault-vs-expected-blocked classification, stale-probe recovery/alarm, reason rendering, N/A states, target/guest/replication reconciliation, per-recipient scoping and no secret/payload leakage. Do not touch protected prod-network surfaces.",
-      "acceptance": "Show updated digest classification (expected blocked/onboarding vs real fault), stale-probe detection/auto-recovery/alarm tests, reason/next-action and target/guest/replication reconciliation evidence, per-recipient/per-context scoping tests, no secret/payload leakage, and no protected prod-network changes. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-tax-portal-foundation",
       "repo": "nixos",
       "priority": "P004",
