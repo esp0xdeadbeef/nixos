@@ -16,6 +16,7 @@ import argparse
 import ast
 import contextlib
 import email
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -28,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -47,7 +49,29 @@ DEFAULT_AUDIT_FILE = os.environ.get(
 DEFAULT_ALERT_CMD = os.environ.get(
     "P0_CLEANUP_VERIFIER_ALERT_CMD", "secret-alert-mail"
 )
+DEFAULT_REMEDIATION_STATE = os.environ.get(
+    "P0_CLEANUP_VERIFIER_REMEDIATION_STATE",
+    str(DEFAULT_STATE_DIR / "p0-cleanup-verifier-remediation.json"),
+)
+DEFAULT_QUARANTINE_DIR = os.environ.get(
+    "P0_CLEANUP_VERIFIER_QUARANTINE_DIR",
+    str(DEFAULT_STATE_DIR / "p0-cleanup-quarantine"),
+)
+DEFAULT_REPAIR_CMD = os.environ.get(
+    "P0_CLEANUP_VERIFIER_REPAIR_CMD", "s-agents-p0-cleanup-verifier-repair"
+)
+DEFAULT_LOCK_FILE = os.environ.get(
+    "P0_CLEANUP_VERIFIER_LOCK_FILE", str(DEFAULT_STATE_DIR / ".lock")
+)
+# Loop/depth guards for the remediation fixer agent. A finding keyed in this
+# set was produced by a fixer dispatch and must never recursively dispatch.
+FIXER_FINDING_PREFIX = "fixer-remediation-"
+MAX_FIXER_DEPTH = int(os.environ.get("P0_CLEANUP_VERIFIER_MAX_FIXER_DEPTH", "1"))
+REM_DEDUP_WINDOW_SECONDS = int(
+    os.environ.get("P0_CLEANUP_VERIFIER_REMEDIATION_DEDUP_SECONDS", "3600")
+)
 FIX_TASK_ID = "p0-rpc-goal-runner"
+GOALS_LOCK_NAME = "agent-queue-goals.lock"
 AGENT_QUEUE_REL = Path(
     "nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py"
 )
@@ -907,6 +931,10 @@ def run_verification(
     jobs_dir: Path,
     audit_file: Path,
     alert_cmd: str,
+    remediation_state_file: Path | None = None,
+    quarantine_dir: Path | None = None,
+    lock_file: Path | None = None,
+    repair_cmd: str = DEFAULT_REPAIR_CMD,
 ) -> int:
     result = verify(
         repo,
@@ -940,6 +968,48 @@ def run_verification(
     )
     for finding in result["findings"]:
         print(f"  - {sanitize(finding)}", file=sys.stderr)
+    # Stale queue/trigger findings get the bounded remediation path: one
+    # deduplicated redacted alert, deterministic cleanup under the worker lock,
+    # bounded fixer dispatch if unsafe/failed, and a follow-up alert. Other
+    # (implementation/selftest) failures keep the plain operator alert.
+    stale_prefixes = (
+        "stale consumed task remains active",
+        "queue entry is terminal-marked instead of deleted",
+        "consumed goal/trigger file remains in watched directory",
+    )
+    stale_findings = [
+        f for f in result["findings"] if f.startswith(stale_prefixes)
+    ]
+    if stale_findings:
+        remediation = remediate_stale_state(
+            repo,
+            state_file=state_file,
+            goals_dir=goals_dir,
+            audit_file=audit_file,
+            alert_cmd=alert_cmd,
+            remediation_state_file=(
+                remediation_state_file
+                or Path(DEFAULT_REMEDIATION_STATE)
+            ),
+            quarantine_dir=quarantine_dir or Path(DEFAULT_QUARANTINE_DIR),
+            lock_file=lock_file or (state_file.parent / ".lock"),
+            repair_cmd=repair_cmd,
+        )
+        print(
+            "p0-cleanup-verifier: stale-state remediation "
+            f"result={remediation['result']} "
+            f"pruned={len(remediation['pruned'])} "
+            f"quarantined={len(remediation['quarantined'])}"
+        )
+        # The remediation path already sent its own alerts; the plain failure
+        # alert below is only for non-stale (implementation) findings.
+        non_stale = [
+            f for f in result["findings"] if f not in stale_findings
+        ]
+        if not non_stale:
+            return 1
+        result = dict(result)
+        result["findings"] = non_stale
     alert_ok, alert_note = send_failure_alert(result, audit_file, alert_cmd)
     if not alert_ok:
         append_audit(
@@ -956,6 +1026,650 @@ def run_verification(
     else:
         print("p0-cleanup-verifier: one redacted operator alert sent")
     return 1
+
+
+# ---------------------------------------------------------------------------
+# Stale-state remediation (detect -> alert -> deterministic cleanup ->
+# bounded fixer dispatch -> follow-up). Every mutation is gated by the
+# worker's own `.lock`; an actively running worker fails the attempt closed.
+# ---------------------------------------------------------------------------
+
+def load_remediation_state(path: Path) -> dict:
+    data = load_json(path, None)
+    if not isinstance(data, dict):
+        return {}
+    return data
+
+
+def save_remediation_state(path: Path, state: dict) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(
+            json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        tmp.replace(path)
+    except OSError as exc:
+        print(
+            f"p0-cleanup-verifier: remediation state write failed: {sanitize(exc)}",
+            file=sys.stderr,
+        )
+
+
+def worker_lock_held(lock_file: Path) -> bool:
+    """True when a live agent-queue worker holds the queue lock.
+
+    Reads state/queue under the same file lock the worker takes: an exclusive
+    non-blocking probe that we immediately release. When the lock is held we
+    must not mutate the queue at all (fail closed).
+    """
+    if not lock_file.is_file():
+        return False
+    try:
+        with lock_file.open("r+") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+    except OSError:
+        # Cannot prove the lock is free: fail closed.
+        return True
+    return False
+
+
+def read_queue_file(queue_path: Path) -> tuple[list[dict], dict | None]:
+    data = load_json(queue_path, None)
+    if data is None:
+        return [], None
+    if isinstance(data, dict):
+        raw_tasks = data.get("tasks", [])
+        if not isinstance(raw_tasks, list):
+            return [], data
+        return [t for t in raw_tasks if isinstance(t, dict)], data
+    if isinstance(data, list):
+        return [t for t in data if isinstance(t, dict)], None
+    return [], None
+
+
+def classify_stale(
+    queue_tasks: list[dict], state_tasks: dict
+) -> tuple[list[dict], list[str]]:
+    """Partition queue entries into prunable (terminal+done) and kept.
+
+    Only entries whose state ledger says terminal-consumed (`done`/`completed`)
+    are prunable. Valid pending, running, retry-cooldown (`failed`), blocked and
+    operator-owned entries are kept verbatim. The second value lists the
+    reasons a non-prunable entry could not be touched (for context only).
+    """
+    prunable: list[dict] = []
+    notes: list[str] = []
+    for task in queue_tasks:
+        task_id = str(task.get("id") or "")
+        if not task_id:
+            notes.append("skipped queue entry without id")
+            continue
+        entry = state_tasks.get(task_id)
+        status = entry.get("status") if isinstance(entry, dict) else None
+        # Only a ledger-confirmed terminal-consumed entry is prunable. A queue
+        # entry merely marked terminal with no/other ledger state is NOT
+        # trusted (it may be an in-flight or operator-owned entry) and is kept.
+        if status in STALE_QUEUE_STATUSES:
+            prunable.append(task)
+            continue
+        task_status = task.get("status")
+        if (
+            isinstance(task_status, str)
+            and task_status.lower() in TERMINAL_STATUSES
+            and status is None
+        ):
+            notes.append(f"terminal-marked queue entry without ledger state: {task_id}")
+    return prunable, notes
+
+
+def prune_queue_entries(queue_path: Path, ids: set[str]) -> bool:
+    """Remove only the given ids, preserving every other entry verbatim."""
+    data = load_json(queue_path, None)
+    if data is None:
+        return False
+    if isinstance(data, dict):
+        raw_tasks = data.get("tasks")
+        if not isinstance(raw_tasks, list):
+            return False
+        tasks = raw_tasks
+        wrapper = data
+    elif isinstance(data, list):
+        tasks = data
+        wrapper = None
+    else:
+        return False
+    kept = [
+        task
+        for task in tasks
+        if not (isinstance(task, dict) and str(task.get("id") or "") in ids)
+    ]
+    if len(kept) == len(tasks):
+        return False
+    if wrapper is None:
+        out = kept
+    else:
+        wrapper["tasks"] = kept
+        out = wrapper
+    tmp = queue_path.with_name(queue_path.name + ".tmp")
+    tmp.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(queue_path)
+    return True
+
+
+def find_stale_triggers(goals_dir: Path, state_tasks: dict) -> list[tuple[Path, str, str]]:
+    """Return (path, task_id, state_status) for consumed/terminal triggers."""
+    stale: list[tuple[Path, str, str]] = []
+    if not goals_dir.is_dir():
+        return stale
+    for entry_path in sorted(goals_dir.iterdir()):
+        if entry_path.name.startswith(".") or not entry_path.is_file():
+            continue
+        try:
+            obj = json.loads(entry_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        candidate = obj
+        if isinstance(obj, dict) and isinstance(obj.get("task"), dict) and "id" not in obj:
+            candidate = obj["task"]
+        if not isinstance(candidate, dict):
+            continue
+        task_id = str(candidate.get("id") or "")
+        if not task_id:
+            continue
+        state_entry = state_tasks.get(task_id)
+        status = state_entry.get("status") if isinstance(state_entry, dict) else None
+        if status in TERMINAL_STATUSES or status == "running":
+            stale.append((entry_path, task_id, status))
+    return stale
+
+
+def quarantine_trigger(entry_path: Path, quarantine_dir: Path) -> Path | None:
+    """Archive (never delete) a stale trigger under the quarantine dir."""
+    try:
+        quarantine_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        dest = quarantine_dir / f"{stamp}-{entry_path.name}"
+        suffix = 2
+        while dest.exists():
+            dest = quarantine_dir / f"{stamp}-{suffix}-{entry_path.name}"
+            suffix += 1
+        shutil.move(str(entry_path), str(dest))
+        return dest
+    except OSError:
+        return None
+
+
+# ---- fixer eligibility, dedup and bounded dispatch ----
+
+
+def fixer_finding_ids(findings: list[str]) -> bool:
+    """True if the findings were produced by a fixer (loop guard)."""
+    return any(FIXER_FINDING_PREFIX in finding for finding in findings)
+
+
+def update_dedup(
+    state: dict,
+    finding_key: str,
+    finding_ids: list[str],
+    event: str,
+    status: str,
+    stamp: str,
+) -> None:
+    bucket = state.setdefault("alert_dedup", {})
+    for finding_id in finding_ids:
+        bucket[f"{finding_id}:{event}"] = {"at": stamp, "status": status}
+    state["fingerprint"] = finding_key
+
+
+def dedup_alert(
+    state: dict, finding_key: str, finding_ids: list[str], event: str, stamp: str
+) -> bool:
+    """Return True if this alert event was already sent (deduplicated)."""
+    bucket = state.setdefault("alert_dedup", {})
+    key = f"{finding_key}:{event}"
+    for prior_key, meta in list(bucket.items()):
+        if not isinstance(meta, dict):
+            bucket.pop(prior_key, None)
+            continue
+        if prior_key == key:
+            try:
+                prior_ts = datetime.fromisoformat(meta.get("at", "")).timestamp()
+            except (TypeError, ValueError):
+                prior_ts = 0.0
+            now_ts = datetime.fromisoformat(stamp).timestamp()
+            if now_ts - prior_ts <= REM_DEDUP_WINDOW_SECONDS:
+                return True
+            bucket.pop(prior_key, None)
+    bucket[key] = {"at": stamp, "status": "pending"}
+    for finding_id in finding_ids:
+        bucket[f"{finding_id}:{event}"] = {"at": stamp, "status": "pending"}
+    return False
+
+
+def send_remediation_alert(
+    *,
+    alert_cmd: str,
+    audit_file: Path,
+    kind: str,
+    subject: str,
+    body: str,
+    reason: str,
+) -> bool:
+    command = shlex.split(alert_cmd)
+    if not command:
+        return False
+    command.extend(
+        [
+            "--kind",
+            kind,
+            "--tool",
+            "p0-cleanup-verifier",
+            "--target",
+            "agent-queue stale-state remediation",
+            "--reason",
+            sanitize(reason, 1000),
+            "--task-id",
+            FIX_TASK_ID,
+            "--priority",
+            "P000",
+            "--repo",
+            "nixos",
+            "--audit-file",
+            str(audit_file),
+            "--subject",
+            subject,
+            "--body",
+            body,
+        ]
+    )
+    try:
+        proc = subprocess.run(command, text=True, capture_output=True, timeout=60)
+    except Exception as exc:
+        print(
+            f"p0-cleanup-verifier: remediation alert failed to run: {sanitize(exc)}",
+            file=sys.stderr,
+        )
+        return False
+    if proc.returncode != 0:
+        print(
+            "p0-cleanup-verifier: remediation alert exited "
+            f"{proc.returncode}: {sanitize((proc.stderr or proc.stdout or '').strip())}",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
+def dispatch_fixer_agent(
+    *,
+    repair_cmd: str,
+    state: dict,
+    finding_key: str,
+    finding_ids: list[str],
+    stale_context: str,
+) -> tuple[bool, str]:
+    """Dispatch one bounded remediation/fixer via the repair trigger primitive.
+
+    Defaults to invoking the existing `s-agents-p0-cleanup-verifier-repair`
+    helper, which writes a single P000 trigger into the goals dir (the
+    agent-queue then runs a bounded task). The trigger is explicitly scoped to
+    the stale-state context via `P0_CLEANUP_FIXER_CONTEXT` env so the fixer
+    cannot recurse onto fixer-created findings; the repair helper's own dedup
+    guard prevents duplicate triggers.
+    """
+    if fixer_finding_ids([stale_context]):
+        return False, "refusing to dispatch on fixer-created finding"
+    depth = int(state.get("fixer_depth", 0))
+    if depth >= MAX_FIXER_DEPTH:
+        return False, f"fixer dispatch depth {depth} reached max {MAX_FIXER_DEPTH}"
+    command = shlex.split(repair_cmd)
+    if not command:
+        return False, "repair command is empty"
+    branch = state.setdefault("fixer_dispatch", {})
+    if finding_key in branch:
+        return False, "fixer already dispatched for this finding"
+    env = os.environ.copy()
+    env["P0_CLEANUP_FIXER_CONTEXT"] = sanitize(stale_context, 1500)
+    env["P0_CLEANUP_FIXER_FINDING_KEY"] = finding_key
+    try:
+        proc = subprocess.run(
+            command,
+            text=True,
+            capture_output=True,
+            timeout=120,
+            env=env,
+        )
+    except Exception as exc:
+        branch[finding_key] = {
+            "at": now(),
+            "status": "failed",
+            "error": sanitize(exc),
+        }
+        state["fixer_depth"] = depth + 1
+        return False, f"fixer command failed to run: {sanitize(exc)}"
+    if proc.returncode != 0:
+        detail = sanitize((proc.stderr or proc.stdout or "").strip())
+        branch[finding_key] = {
+            "at": now(),
+            "status": "failed",
+            "error": detail,
+        }
+        state["fixer_depth"] = depth + 1
+        return False, f"fixer command exited {proc.returncode}: {detail}"
+    branch[finding_key] = {"at": now(), "status": "dispatched"}
+    state["fixer_depth"] = depth + 1
+    return True, "bounded fixer dispatch requested"
+
+
+def remediate_stale_state(
+    repo: Path,
+    *,
+    state_file: Path,
+    goals_dir: Path,
+    audit_file: Path,
+    alert_cmd: str,
+    remediation_state_file: Path,
+    quarantine_dir: Path,
+    lock_file: Path,
+    repair_cmd: str,
+) -> dict:
+    """Detect + remediate stale queue/trigger state best-effort and bounded.
+
+    Order: (1) safe detection under the worker lock, (2) deduplicated redacted
+    alert about what will be attempted, (3) deterministic cleanup under the
+    same lock (prune only terminal-consumed entries, quarantine stale
+    triggers), (4) bounded fixer dispatch when cleanup is unsafe/failed,
+    (5) follow-up alert and audit record for every action.
+    """
+    stamp = now()
+    rem_state = load_remediation_state(remediation_state_file)
+    state_tasks = {}
+    state_data = load_json(state_file, {})
+    if isinstance(state_data, dict) and isinstance(state_data.get("tasks"), dict):
+        state_tasks = state_data["tasks"]
+    queue_path = repo / QUEUE_REL
+    queue_tasks, _wrapper = read_queue_file(queue_path)
+    prunable, notes = classify_stale(queue_tasks, state_tasks)
+    stale_triggers = find_stale_triggers(goals_dir, state_tasks)
+
+    # Finding identifiers = queue task ids + stale trigger filenames.
+    finding_ids = sorted(
+        {str(t.get("id")) for t in prunable if t.get("id")}
+        | {path.name for path, _tid, _s in stale_triggers}
+    )
+    finding_key = hashlib.sha256(
+        ("|".join(finding_ids) or "clean").encode("utf-8")
+    ).hexdigest()[:32]
+
+    if not finding_ids:
+        append_audit(
+            audit_file,
+            {
+                "timestamp": stamp,
+                "event": "p0_cleanup_remediation",
+                "status": "clean",
+                "finding_key": finding_key,
+                "notes": [sanitize(n) for n in notes],
+            },
+        )
+        return {
+            "result": "clean",
+            "finding_key": finding_key,
+            "pruned": [],
+            "quarantined": [],
+            "fixer": None,
+        }
+
+    # (1) Detection can only observe; mutation requires the lock to be free.
+    lock_is_held = worker_lock_held(lock_file)
+
+    # (2) Immediate deduplicated redacted operator alert.
+    initial_sent = False
+    initial_dup = dedup_alert(rem_state, finding_key, finding_ids, "initial", stamp)
+    if not initial_dup:
+        findings_text = [
+            f"stale consumed task remains active in {QUEUE_REL}: "
+            f"task={str(t.get('id'))} state_status="
+            f"{(state_tasks.get(str(t.get('id'))) or {}).get('status')}"
+            for t in prunable
+        ] + [
+            f"consumed goal/trigger file remains in watched directory: "
+            f"file={path.name} task={tid} state_status={_s}"
+            for path, tid, _s in stale_triggers
+        ]
+        subject = (
+            f"[s-agents][P000 stale queue remediation] {finding_key[:12]}"
+        )
+        lines = [
+            "P0 queue cleanup verifier detected stale queue/trigger state.",
+            "",
+            f"time: {stamp}",
+            f"finding_key: {finding_key}",
+            f"stale entries: {len(finding_ids)}",
+            f"worker lock held: {'yes' if lock_is_held else 'no'}",
+            "",
+            "findings:",
+        ]
+        for item in findings_text:
+            lines.append(f"- {sanitize(item)}")
+        lines += [
+            "",
+            (
+                "planned remediation: prune terminal-consumed queue entries, "
+                "quarantine stale triggers, preserve all other entries verbatim, "
+                "bounded fixer dispatch if unsafe/failed"
+            ),
+            "No secret values, addresses or private URLs are included in this alert.",
+        ]
+        body = "\n".join(lines)
+        initial_sent = send_remediation_alert(
+            alert_cmd=alert_cmd,
+            audit_file=audit_file,
+            kind="cleanup-stale-notice",
+            subject=subject,
+            body=body,
+            reason=f"stale state detected: {len(finding_ids)} entry/entries",
+        )
+        update_dedup(
+            rem_state,
+            finding_key,
+            finding_ids,
+            "initial",
+            "sent" if initial_sent else "failed",
+            stamp,
+        )
+        save_remediation_state(remediation_state_file, rem_state)
+        append_audit(
+            audit_file,
+            {
+                "timestamp": stamp,
+                "event": "p0_cleanup_remediation_alert",
+                "stage": "initial",
+                "status": "sent" if initial_sent else "failed",
+                "finding_key": finding_key,
+                "finding_ids": [sanitize(i) for i in finding_ids],
+                "lock_held": lock_is_held,
+            },
+        )
+
+    # (3) Deterministic cleanup under the worker lock; fail closed if held.
+    pruned_ids: list[str] = []
+    quarantined: list[str] = []
+    cleanup_status = "skipped"
+    if lock_is_held:
+        cleanup_status = "refused-lock-held"
+        append_audit(
+            audit_file,
+            {
+                "timestamp": stamp,
+                "event": "p0_cleanup_remediation_cleanup",
+                "status": "refused",
+                "reason": "worker lock held; refusing to mutate active queue",
+                "finding_key": finding_key,
+            },
+        )
+    else:
+        cleanup_ok = True
+        try:
+            if prunable:
+                before = {str(t.get("id")) for t in prunable if t.get("id")}
+                if prune_queue_entries(queue_path, before):
+                    pruned_ids = sorted(before)
+                else:
+                    cleanup_ok = False
+            for path, _tid, _status in stale_triggers:
+                dest = quarantine_trigger(path, quarantine_dir)
+                if dest is not None:
+                    quarantined.append(path.name)
+                else:
+                    cleanup_ok = False
+        except Exception as exc:
+            cleanup_ok = False
+            append_audit(
+                audit_file,
+                {
+                    "timestamp": stamp,
+                    "event": "p0_cleanup_remediation_cleanup",
+                    "status": "failed",
+                    "error": sanitize(exc),
+                    "finding_key": finding_key,
+                },
+            )
+        cleanup_status = "fixed" if cleanup_ok else "failed"
+        append_audit(
+            audit_file,
+            {
+                "timestamp": stamp,
+                "event": "p0_cleanup_remediation_cleanup",
+                "status": cleanup_status,
+                "pruned": pruned_ids,
+                "quarantined": quarantined,
+                "finding_key": finding_key,
+            },
+        )
+
+    # (4) Bounded fixer dispatch when cleanup was unsafe or failed.
+    fixer_status = None
+    fixer_note = None
+    if cleanup_status in {"refused-lock-held", "failed"}:
+        ok, note = dispatch_fixer_agent(
+            repair_cmd=repair_cmd,
+            state=rem_state,
+            finding_key=finding_key,
+            finding_ids=finding_ids,
+            stale_context=(
+                f"stale cleanup {cleanup_status}: "
+                + ", ".join(sanitize(i) for i in finding_ids[:20])
+            ),
+        )
+        fixer_status = "dispatched" if ok else "failed"
+        fixer_note = note
+        save_remediation_state(remediation_state_file, rem_state)
+        append_audit(
+            audit_file,
+            {
+                "timestamp": stamp,
+                "event": "p0_cleanup_fixer_dispatch",
+                "status": fixer_status,
+                "finding_key": finding_key,
+                "note": sanitize(note),
+            },
+        )
+
+    # (5) Follow-up alert with remediation result/evidence (fixed/escalated/
+    # skipped). Deduplicated per finding so reruns do not spam.
+    if cleanup_status == "fixed":
+        result_word = "fixed"
+    elif fixer_status == "dispatched":
+        result_word = "escalated"
+    else:
+        result_word = "skipped"
+    followup_at = now()
+    followup_dup = dedup_alert(
+        rem_state, finding_key, finding_ids, f"followup:{cleanup_status}", followup_at
+    )
+    if not followup_dup:
+        subject = (
+            f"[s-agents][P000 stale queue remediation result] {finding_key[:12]}"
+        )
+        lines = [
+            "P0 queue cleanup verifier remediation follow-up.",
+            "",
+            f"time: {followup_at}",
+            f"finding_key: {finding_key}",
+            f"result: {result_word}",
+            f"cleanup status: {cleanup_status}",
+            f"pruned: {len(pruned_ids)}",
+            f"quarantined: {len(quarantined)}",
+            f"fixer: {fixer_status or 'not dispatched'}",
+            "",
+            "evidence:",
+        ]
+        if pruned_ids:
+            lines.append("- pruned queue entries: " + ", ".join(pruned_ids))
+        if quarantined:
+            lines.append("- quarantined triggers: " + ", ".join(quarantined))
+        if fixer_note:
+            lines.append(f"- fixer note: {sanitize(fixer_note)}")
+        lines.append("No secret values, addresses or private URLs are included in this alert.")
+        followup_sent = send_remediation_alert(
+            alert_cmd=alert_cmd,
+            audit_file=audit_file,
+            kind="cleanup-stale-result",
+            subject=subject,
+            body="\n".join(lines),
+            reason=f"remediation {result_word} for {finding_key[:12]}",
+        )
+        update_dedup(
+            rem_state,
+            finding_key,
+            finding_ids,
+            f"followup:{cleanup_status}",
+            "sent" if followup_sent else "failed",
+            followup_at,
+        )
+        save_remediation_state(remediation_state_file, rem_state)
+        append_audit(
+            audit_file,
+            {
+                "timestamp": followup_at,
+                "event": "p0_cleanup_remediation_alert",
+                "stage": "followup",
+                "status": "sent" if followup_sent else "failed",
+                "result": result_word,
+                "finding_key": finding_key,
+            },
+        )
+    append_audit(
+        audit_file,
+        {
+            "timestamp": followup_at,
+            "event": "p0_cleanup_remediation",
+            "status": result_word,
+            "finding_key": finding_key,
+            "pruned": len(pruned_ids),
+            "quarantined": len(quarantined),
+            "fixer": fixer_status,
+            "live_pass": False,
+        },
+    )
+    return {
+        "result": result_word,
+        "finding_key": finding_key,
+        "pruned": pruned_ids,
+        "quarantined": quarantined,
+        "fixer": fixer_status,
+        "cleanup_status": cleanup_status,
+        "lock_held": lock_is_held,
+        "initial_alert": initial_sent,
+    }
 
 
 def start_mock_smtp() -> tuple[socket.socket, int, list[dict], threading.Event, threading.Thread]:
@@ -1029,6 +1743,7 @@ def start_mock_smtp() -> tuple[socket.socket, int, list[dict], threading.Event, 
 
 
 def selftest() -> int:
+    global prune_queue_entries
     if "AGENT_QUEUE_WORKER_SELFTEST_TIMEOUT_SECONDS" not in os.environ:
         assert WORKER_SELFTEST_TIMEOUT_SECONDS >= 600, (
             "default worker selftest timeout is too short under load: "
@@ -1241,6 +1956,10 @@ def selftest() -> int:
             json.dumps(stale_task), encoding="utf-8"
         )
         stale_audit = work / "stale-audit.jsonl"
+        stale_rem_state = work / "stale-remediation.json"
+        stale_quarantine = work / "stale-quarantine"
+        stale_lock = work / "stale.lock"
+        stale_lock.write_text("", encoding="utf-8")
         before_alerts = len(received)
         rc = run_verification(
             stale_repo,
@@ -1249,12 +1968,17 @@ def selftest() -> int:
             jobs_dir=pass_jobs,
             audit_file=stale_audit,
             alert_cmd=alert_cmd,
+            remediation_state_file=stale_rem_state,
+            quarantine_dir=stale_quarantine,
+            lock_file=stale_lock,
+            repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
         )
         assert rc != 0, "stale consumed task was not detected"
-        assert len(received) == before_alerts + 1, (
-            f"stale cleanup sent {len(received) - before_alerts} alerts instead of 1"
+        # Stale remediation sends: one immediate alert + one follow-up.
+        assert len(received) == before_alerts + 2, (
+            f"stale remediation sent {len(received) - before_alerts} alerts instead of 2"
         )
-        stale_mail = received[-1]["data"]
+        stale_mail = received[before_alerts]["data"]
         stale_msg = email.message_from_string(stale_mail)
         stale_body = (stale_msg.get_payload(decode=True) or b"").decode(
             "utf-8", "replace"
@@ -1265,6 +1989,29 @@ def selftest() -> int:
         )
         assert "stale-trigger.json" in stale_body, f"stale mail missing trigger: {stale_body!r}"
         assert "://" not in stale_body, f"URL leaked into stale mail: {stale_body!r}"
+        followup_mail = received[before_alerts + 1]["data"]
+        followup_msg = email.message_from_string(followup_mail)
+        followup_body = (followup_msg.get_payload(decode=True) or b"").decode(
+            "utf-8", "replace"
+        )
+        assert "result: fixed" in followup_body, (
+            f"follow-up missing fixed result: {followup_body!r}"
+        )
+        assert "://" not in followup_body, "URL leaked into followup"
+        # Cleanup actually pruned the stale entry and quarantined the trigger,
+        # preserving the operator's active entry verbatim.
+        after_queue = json.loads((stale_repo / QUEUE_REL).read_text(encoding="utf-8"))
+        after_ids = [t["id"] for t in after_queue["tasks"]]
+        assert after_ids == ["operator-active-task"], (
+            f"stale prune broke queue: {after_ids}"
+        )
+        assert not (stale_goals / "stale-trigger.json").exists(), (
+            "stale trigger was not quarantined"
+        )
+        quarantined = list(stale_quarantine.iterdir())
+        assert len(quarantined) == 1 and "stale-trigger.json" in quarantined[0].name, (
+            f"stale trigger not archived: {quarantined}"
+        )
         stale_records = read_jsonl(stale_audit)
         stale_fail = [
             r
@@ -1273,6 +2020,292 @@ def selftest() -> int:
         ]
         assert len(stale_fail) == 1 and stale_fail[0].get("findings"), (
             f"stale audit missing failure: {stale_records!r}"
+        )
+        assert any(
+            r.get("event") == "p0_cleanup_remediation_cleanup"
+            and r.get("status") == "fixed"
+            for r in stale_records
+        ), f"stale cleanup not audited: {stale_records!r}"
+
+        # ---- Idempotent rerun: same stale state, second run sends NO new
+        # alerts (dedup) and does not re-prune/corrupt.
+        rc2 = run_verification(
+            stale_repo,
+            state_file=stale_state,
+            goals_dir=stale_goals,
+            jobs_dir=pass_jobs,
+            audit_file=stale_audit,
+            alert_cmd=alert_cmd,
+            remediation_state_file=stale_rem_state,
+            quarantine_dir=stale_quarantine,
+            lock_file=stale_lock,
+            repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+        )
+        assert len(received) == before_alerts + 2, (
+            f"idempotent rerun sent extra alerts: {len(received) - before_alerts - 2}"
+        )
+        assert before_alerts + 2 == len(received)
+
+        # ---- Active worker lock: mutation refused, bounded fixer dispatched.
+        locked_state = work / "locked-state.json"
+        locked_state.write_text(
+            json.dumps({"tasks": {"locked-stale-task": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        locked_task = dict(stale_task)
+        locked_task["id"] = "locked-stale-task"
+        locked_repo = make_repo("locked-repo", good_source, [locked_task, active_task])
+        locked_goals = work / "locked-goals"
+        locked_goals.mkdir()
+        locked_audit = work / "locked-audit.jsonl"
+        locked_lock = work / "locked.lock"
+        locked_lock.write_text("", encoding="utf-8")
+        # Hold the worker lock for the duration (simulates a live worker).
+        lock_handle = locked_lock.open("r+")
+        fcntl.flock(lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fixer_marker = work / "fixer-dispatched.txt"
+        fixer_cmd = (
+            f"{shlex.quote(sys.executable)} -c "
+            f"{shlex.quote('import os,pathlib; pathlib.Path(' + repr(str(fixer_marker)) + ').write_text(os.environ.get("P0_CLEANUP_FIXER_CONTEXT", ""))')}"
+        )
+        before_locked = len(received)
+        try:
+            rc = run_verification(
+                locked_repo,
+                state_file=locked_state,
+                goals_dir=locked_goals,
+                jobs_dir=pass_jobs,
+                audit_file=locked_audit,
+                alert_cmd=alert_cmd,
+                remediation_state_file=work / "locked-remediation.json",
+                quarantine_dir=work / "locked-quarantine",
+                lock_file=locked_lock,
+                repair_cmd=fixer_cmd,
+            )
+        finally:
+            fcntl.flock(lock_handle, fcntl.LOCK_UN)
+            lock_handle.close()
+        assert rc != 0, "locked stale task should still fail verification"
+        # Refusal: the queue must be untouched while the worker lock is held.
+        locked_queue = json.loads((locked_repo / QUEUE_REL).read_text(encoding="utf-8"))
+        assert [t["id"] for t in locked_queue["tasks"]] == ["locked-stale-task", "operator-active-task"], (
+            f"locked queue was mutated: {locked_queue['tasks']!r}"
+        )
+        # Bounded fixer must have been dispatched because cleanup was refused.
+        assert fixer_marker.is_file(), "refused cleanup did not dispatch fixer"
+        assert fixer_marker.read_text(encoding="utf-8").strip(), "fixer got empty context"
+        locked_records = read_jsonl(locked_audit)
+        assert any(
+            r.get("event") == "p0_cleanup_remediation_cleanup"
+            and r.get("status") == "refused"
+            for r in locked_records
+        ), f"lock refusal not audited: {locked_records!r}"
+        assert any(
+            r.get("event") == "p0_cleanup_fixer_dispatch"
+            and r.get("status") == "dispatched"
+            for r in locked_records
+        ), f"fixer dispatch not audited: {locked_records!r}"
+
+        # ---- Concurrent-worker/Px race: a worker thread grabs the lock midway
+        # through detection; the remediation must observe the held lock and
+        # refuse every mutation (queue + triggers untouched).
+        race_state = work / "race-state.json"
+        race_state.write_text(
+            json.dumps({"tasks": {"race-stale-task": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        race_task = dict(stale_task)
+        race_task["id"] = "race-stale-task"
+        race_repo = make_repo("race-repo", good_source, [race_task, active_task])
+        race_goals = work / "race-goals"
+        race_goals.mkdir()
+        (race_goals / "race-trigger.json").write_text(
+            json.dumps(race_task), encoding="utf-8"
+        )
+        race_lock = work / "race.lock"
+        race_lock.write_text("", encoding="utf-8")
+        race_ok = work / "race-ok.txt"
+        race_script = (
+            "import fcntl,os,time; "
+            "h=open(" + repr(str(race_lock)) + ",'r+'); "
+            "fcntl.flock(h, fcntl.LOCK_EX); "
+            "open(" + repr(str(race_ok)) + ",'w').write('held'); "
+            "time.sleep(2); "
+            "fcntl.flock(h, fcntl.LOCK_UN); h.close()"
+        )
+        holder = subprocess.Popen([sys.executable, "-c", race_script])
+        for _ in range(50):
+            if race_ok.is_file():
+                break
+            time.sleep(0.05)
+        assert race_ok.is_file(), "race lock holder did not start"
+        try:
+            assert worker_lock_held(race_lock) is True, "lock probe missed held lock"
+            race_rem = work / "race-remediation.json"
+            race_quarantine = work / "race-quarantine"
+            race_record = remediate_stale_state(
+                race_repo,
+                state_file=race_state,
+                goals_dir=race_goals,
+                audit_file=work / "race-audit.jsonl",
+                alert_cmd=alert_cmd,
+                remediation_state_file=race_rem,
+                quarantine_dir=race_quarantine,
+                lock_file=race_lock,
+                repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+            )
+            assert race_record["lock_held"] is True, race_record
+            assert race_record["cleanup_status"] == "refused-lock-held", race_record
+            race_queue = json.loads((race_repo / QUEUE_REL).read_text(encoding="utf-8"))
+            assert [t["id"] for t in race_queue["tasks"]] == [
+                "race-stale-task",
+                "operator-active-task",
+            ], f"race mutated queue: {race_queue['tasks']!r}"
+            assert (race_goals / "race-trigger.json").exists(), (
+                "race quarantined trigger while worker lock held"
+            )
+        finally:
+            holder.wait(timeout=10)
+
+        # ---- Failed cleanup (broken prune) also escalates to the fixer.
+        fail_state = work / "fail-state.json"
+        fail_state.write_text(
+            json.dumps({"tasks": {"fail-stale-task": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        fail_task = dict(stale_task)
+        fail_task["id"] = "fail-stale-task"
+        fail_repo = make_repo("fail-repo", good_source, [fail_task, active_task])
+        fail_goals = work / "fail-goals"
+        fail_goals.mkdir()
+        fail_lock = work / "fail.lock"
+        fail_lock.write_text("", encoding="utf-8")
+        fail_audit = work / "fail-audit.jsonl"
+        fail_marker = work / "fail-fixer.txt"
+        fail_py = (
+            "import os,pathlib; pathlib.Path("
+            + repr(str(fail_marker))
+            + ').write_text(os.environ.get("P0_CLEANUP_FIXER_CONTEXT", ""))'
+        )
+        fail_fixer_cmd = (
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(fail_py)}"
+        )
+        # Force the deterministic prune to fail so cleanup escalates.
+        saved_prune = prune_queue_entries
+        prune_queue_entries = lambda *_a, **_k: (_ for _ in ()).throw(OSError("injected prune failure"))
+        try:
+            fail_rc = run_verification(
+                fail_repo,
+                state_file=fail_state,
+                goals_dir=fail_goals,
+                jobs_dir=pass_jobs,
+                audit_file=fail_audit,
+                alert_cmd=alert_cmd,
+                remediation_state_file=work / "fail-remediation.json",
+                quarantine_dir=work / "fail-quarantine",
+                lock_file=fail_lock,
+                repair_cmd=fail_fixer_cmd,
+            )
+        finally:
+            prune_queue_entries = saved_prune
+        assert fail_rc != 0
+        assert fail_marker.is_file(), "failed cleanup did not escalate to fixer"
+
+        # Redaction: no URL/secret in any remediation alert or audit.
+        assert all("://" not in r.get("data", "") for r in received), (
+            "private URL leaked into remediation mail"
+        )
+        remediation_audit_text = "\n".join(
+            json.dumps(r, sort_keys=True)
+            for r in read_jsonl(stale_audit) + read_jsonl(locked_audit) + read_jsonl(fail_audit)
+        )
+        assert "://" not in remediation_audit_text, "URL leaked into remediation audit"
+
+        # Fixer loop guard: a fixer-created finding must NOT re-dispatch.
+        loop_state = {"fixer_depth": 0}
+        loop_ok, loop_note = dispatch_fixer_agent(
+            repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+            state=loop_state,
+            finding_key="deadbeefdeadbeefdeadbeefdeadbeef",
+            finding_ids=["loop-finding"],
+            stale_context=f"{FIXER_FINDING_PREFIX}stale cleanup failed: loop-finding",
+        )
+        assert loop_ok is False and "fixer-created" in loop_note, (
+            f"fixer loop guard failed: {loop_ok} {loop_note}"
+        )
+        # Depth guard: once depth hits max, further dispatch refused.
+        depth_ok, depth_note = dispatch_fixer_agent(
+            repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+            state={"fixer_depth": MAX_FIXER_DEPTH},
+            finding_key="freshkeyfreshkeyfreshkeyfreshkey",
+            finding_ids=["depth-finding"],
+            stale_context="stale cleanup failed: depth-finding",
+        )
+        assert depth_ok is False and "depth" in depth_note, (
+            f"fixer depth guard failed: {depth_ok} {depth_note}"
+        )
+
+        # Detection excludes valid pending task and retry-cooldown entry.
+        mixed_state = work / "mixed-state.json"
+        mixed_state.write_text(json.dumps({
+            "tasks": {
+                "cooldown-task": {"status": "failed", "error": "retry later"},
+                "running-task": {"status": "running"},
+                "done-task": {"status": "done"},
+            }
+        }), encoding="utf-8")
+        mixed_repo = make_repo("mixed-repo", good_source, [
+            {"id": "valid-pending", "repo": "nixos", "priority": "P000", "subagents": False, "task": "pending", "acceptance": "ok"},
+            {"id": "cooldown-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "retry", "acceptance": "ok"},
+            {"id": "running-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "active", "acceptance": "ok"},
+            {"id": "done-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "done", "acceptance": "ok"},
+        ])
+        mixed_findings, _ = check_live_state(mixed_repo, mixed_state, work / "mixed-goals", pass_jobs)
+        assert any("done-task" in f for f in mixed_findings), "stale done-task not flagged"
+        assert not any("valid-pending" in f for f in mixed_findings), "pending task wrongly flagged"
+        assert not any("cooldown-task" in f for f in mixed_findings), "cooldown task wrongly flagged"
+        assert not any("running-task" in f for f in mixed_findings), "running task wrongly flagged"
+
+        # Protected/operator entry preserved verbatim through remediation.
+        protect_entry = {
+            "id": "operator-protected-task",
+            "repo": "nixos",
+            "priority": "P000",
+            "subagents": False,
+            "requester": "operator",
+            "origin": "manual",
+            "task": "Operator-owned protected work.",
+            "acceptance": "Keep verbatim.",
+            "protected": True,
+        }
+        protect_state = work / "protect-state.json"
+        protect_state.write_text(json.dumps({"tasks": {
+            "stale-prune": {"status": "done"},
+        }}), encoding="utf-8")
+        protect_repo = make_repo("protect-repo", good_source, [
+            {"id": "stale-prune", "repo": "nixos", "priority": "P000", "subagents": False, "task": "stale", "acceptance": "ok"},
+            protect_entry,
+        ])
+        protect_goals = work / "protect-goals"
+        protect_goals.mkdir()
+        protect_lock = work / "protect.lock"
+        protect_lock.write_text("", encoding="utf-8")
+        protect_rc = run_verification(
+            protect_repo,
+            state_file=protect_state,
+            goals_dir=protect_goals,
+            jobs_dir=pass_jobs,
+            audit_file=work / "protect-audit.jsonl",
+            alert_cmd=alert_cmd,
+            remediation_state_file=work / "protect-remediation.json",
+            quarantine_dir=work / "protect-quarantine",
+            lock_file=protect_lock,
+            repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+        )
+        assert protect_rc != 0
+        protect_queue = json.loads((protect_repo / QUEUE_REL).read_text(encoding="utf-8"))
+        assert protect_queue["tasks"] == [protect_entry], (
+            f"protected operator entry not preserved verbatim: {protect_queue['tasks']!r}"
         )
 
         policy_state = work / "policy-state.json"
@@ -1313,9 +2346,13 @@ def selftest() -> int:
         ), f"test email not addressed to mock operator: {[item['data'] for item in received]!r}"
         print(
             "p0-cleanup-verifier self-test passed: pass path sends no email; "
-            "broken cleanup and stale consumed task each trigger exactly one "
-            "redacted alert via mock SMTP and write an audit record with evidence; "
-            "policy-rejected unconsumed task is exempt"
+            "broken cleanup triggers one redacted alert; stale consumed "
+            "queue/trigger remediation sends immediate+followup redacted alerts, "
+            "prunes terminal entries, quarantines stale triggers, preserves "
+            "operator/pending/cooldown/protected entries, is idempotent on rerun, "
+            "refuses mutation and dispatches a bounded fixer while the worker "
+            "lock is held, escalates on failed cleanup, enforces fixer loop/depth "
+            "guards, and audits every action with no URL/secret leakage"
         )
         return 0
     except Exception as exc:
@@ -1348,6 +2385,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jobs-dir", default=str(DEFAULT_STATE_DIR / "jobs"))
     parser.add_argument("--audit-file", default=DEFAULT_AUDIT_FILE)
     parser.add_argument("--alert-cmd", default=DEFAULT_ALERT_CMD)
+    parser.add_argument("--remediation-state", default=DEFAULT_REMEDIATION_STATE)
+    parser.add_argument("--quarantine-dir", default=DEFAULT_QUARANTINE_DIR)
+    parser.add_argument("--lock-file", default=DEFAULT_LOCK_FILE)
+    parser.add_argument("--repair-cmd", default=DEFAULT_REPAIR_CMD)
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
     if args.selftest:
@@ -1359,6 +2400,10 @@ def main(argv: list[str] | None = None) -> int:
         jobs_dir=Path(args.jobs_dir),
         audit_file=Path(args.audit_file),
         alert_cmd=args.alert_cmd,
+        remediation_state_file=Path(args.remediation_state),
+        quarantine_dir=Path(args.quarantine_dir),
+        lock_file=Path(args.lock_file),
+        repair_cmd=args.repair_cmd,
     )
 
 

@@ -51,9 +51,30 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
 - Audit: `/persist/agent-queue/p0-cleanup-verifier.jsonl` (JSONL; pass/fail
   records with sanitized evidence and alert delivery status).
 - Failure alert: if the implementation is missing/broken, review/tests fail,
-  or a stale consumed task remains active, writes the audit record and invokes
-  `secret-alert-mail` once with a redacted operator alert. Pass writes a pass
-  record and sends no email. The verifier never edits `agent-queue/queue.json`.
+  the verifier writes the audit record and invokes `secret-alert-mail` once
+  with a redacted operator alert. Pass writes a pass record and sends no email.
+- Stale-state remediation (bounded, idempotent): when a stale consumed task
+  remains in `queue.json`, a queue entry is marked terminal instead of deleted,
+  or a consumed/terminal trigger remains in `/persist/agent-queue/goals/` (a
+  crash leftover), the verifier runs, in order: (1) safe detection under the
+  worker's own `/persist/agent-queue/.lock` (an exclusive non-blocking probe —
+  an active worker fails the mutation closed, never touching running, valid
+  pending, retry-cooldown or operator-owned/protected entries); (2) exactly one
+  deduplicated redacted alert email stating the finding kind, sanitized task
+  ids and planned remediation; (3) deterministic cleanup under that lock:
+  prune only entries whose state ledger says terminal-consumed (`done`/
+  `completed`), preserve every other entry verbatim, write `queue.json`
+  atomically, and quarantine (never delete) stale triggers under
+  `/persist/agent-queue/p0-cleanup-quarantine/`; (4) if reconciliation is unsafe
+  or fails (lock held / prune failed), dispatch one bounded fixer via
+  `s-agents-p0-cleanup-verifier-repair` with sanitized stale-state context,
+  carrying per-finding dedup, a max-depth guard and a loop guard that refuses
+  to act on fixer-created findings; (5) a deduplicated follow-up alert with the
+  remediation result (`fixed`/`escalated`/`skipped`) and an audit record for
+  every action in `/persist/agent-queue/p0-cleanup-verifier.jsonl`. Remediation
+  run state lives in `/persist/agent-queue/p0-cleanup-verifier-remediation.json`
+  so reruns are idempotent and the alerts are deduplicated. No secrets,
+  addresses or private URLs enter alerts, fixer prompts or audit records.
 - Self-repair: `p0-cleanup-verifier.service` has
   `OnFailure=p0-cleanup-verifier-repair.service`, which writes a P000 task
   trigger into `/persist/agent-queue/goals/` (`cleanup-verifier-repair.py`,

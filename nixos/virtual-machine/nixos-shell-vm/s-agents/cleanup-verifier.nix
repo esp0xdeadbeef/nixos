@@ -25,7 +25,7 @@ let
   };
 in
 {
-  environment.systemPackages = [ cleanupVerifier ];
+  environment.systemPackages = [ cleanupVerifier cleanupVerifierRepair ];
 
   systemd.services.p0-cleanup-verifier = {
     description = "Verify P0 agent-queue consumed task/trigger cleanup and alert on regressions";
@@ -48,6 +48,10 @@ in
       P0_CLEANUP_VERIFIER_REPO = "/persist/home/deadbeef/github/nixos";
       P0_CLEANUP_VERIFIER_AUDIT = "/persist/agent-queue/p0-cleanup-verifier.jsonl";
       P0_CLEANUP_VERIFIER_ALERT_CMD = "/run/current-system/sw/bin/secret-alert-mail";
+      P0_CLEANUP_VERIFIER_REMEDIATION_STATE = "/persist/agent-queue/p0-cleanup-verifier-remediation.json";
+      P0_CLEANUP_VERIFIER_QUARANTINE_DIR = "/persist/agent-queue/p0-cleanup-quarantine";
+      P0_CLEANUP_VERIFIER_LOCK_FILE = "/persist/agent-queue/.lock";
+      P0_CLEANUP_VERIFIER_REPAIR_CMD = "/run/current-system/sw/bin/s-agents-p0-cleanup-verifier-repair";
     };
     onFailure = [ "p0-cleanup-verifier-repair.service" ];
     serviceConfig = {

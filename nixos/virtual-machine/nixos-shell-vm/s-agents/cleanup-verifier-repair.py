@@ -32,6 +32,22 @@ DEFAULT_QUEUE_FILE = Path(
 PREFIX = "p0-cleanup-verifier-repair"
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 TERMINAL_STATUSES = {"done", "failed", "blocked", "completed"}
+# Same redaction contract as cleanup-verifier: no URLs, query strings, or
+# credential-looking values ever reach a queued task prompt or log.
+URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+QUERY_RE = re.compile(r"\?[^\s'\"<>]+")
+CREDENTIAL_RE = re.compile(
+    r"(?i)\b(psk|token|password|passwd|secret|api[_-]?key)\s*[:=]\s*\S+"
+)
+# A fixer-created finding must never recursively dispatch another fixer.
+FIXER_FINDING_PREFIX = "fixer-remediation-"
+
+
+def sanitize(text: object, limit: int = 600) -> str:
+    cleaned = URL_RE.sub("<url>", str(text))
+    cleaned = QUERY_RE.sub("", cleaned)
+    cleaned = CREDENTIAL_RE.sub(r"\1=<redacted>", cleaned)
+    return " ".join(cleaned.split())[:limit]
 
 TASK_TEXT = (
     "p0-cleanup-verifier.service on s-agents failed. Read the latest fail record "
@@ -118,6 +134,18 @@ def enqueue_repair(
         suffix += 1
     if not TASK_ID_RE.match(task_id):
         raise ValueError(f"invalid task id {task_id!r}")
+    # Optional sanitized stale-state context from a bounded fixer dispatch.
+    fixer_context = sanitize(os.environ.get("P0_CLEANUP_FIXER_CONTEXT", ""), 600)
+    if FIXER_FINDING_PREFIX in fixer_context:
+        # Loop guard: refuse to re-dispatch on a fixer-created finding.
+        return None
+    task_text = TASK_TEXT
+    if fixer_context:
+        task_text = (
+            TASK_TEXT
+            + "\n\nSanitized stale-state context from the cleanup verifier:\n"
+            + fixer_context
+        )
     task = {
         "id": task_id,
         "repo": "nixos",
@@ -127,7 +155,7 @@ def enqueue_repair(
         "requester": "p0-cleanup-verifier",
         "origin": "cleanup-verifier",
         "notify": ["operator", "p000-queue"],
-        "task": TASK_TEXT,
+        "task": task_text,
         "acceptance": ACCEPTANCE_TEXT,
     }
     goals_dir.mkdir(parents=True, exist_ok=True)
@@ -194,6 +222,36 @@ def selftest() -> int:
         )
         assert second is not None and second.is_file()
         assert json.loads(second.read_text(encoding="utf-8"))["id"] != task["id"]
+
+        # Sanitized stale-state context from a bounded fixer dispatch is
+        # embedded in the queued task, with URLs/credentials redacted.
+        second.unlink()
+        os.environ["P0_CLEANUP_FIXER_CONTEXT"] = (
+            "stale cleanup refused-lock-held: task-a https://private.example/x?token=abc"
+        )
+        try:
+            third = enqueue_repair(
+                goals, state_file, stamp="20261230T120004Z", queue_file=queue_file
+            )
+            assert third is not None and third.is_file()
+            third_task = json.loads(third.read_text(encoding="utf-8"))
+            assert "stale cleanup refused-lock-held" in third_task["task"], (
+                "fixer context missing from repair task"
+            )
+            assert "://" not in third_task["task"] and "token=abc" not in third_task["task"], (
+                f"secret/url leaked into fixer task: {third_task['task']!r}"
+            )
+            third.unlink()
+
+            # Loop guard: a fixer-created finding must not re-dispatch.
+            os.environ["P0_CLEANUP_FIXER_CONTEXT"] = (
+                f"{FIXER_FINDING_PREFIX}stale cleanup failed: recursive"
+            )
+            assert enqueue_repair(
+                goals, state_file, stamp="20261230T120005Z", queue_file=queue_file
+            ) is None, "fixer-created finding re-dispatched"
+        finally:
+            os.environ.pop("P0_CLEANUP_FIXER_CONTEXT", None)
         print("cleanup-verifier-repair self-test passed")
         return 0
     except Exception as exc:
