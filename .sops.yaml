@@ -137,6 +137,20 @@ creation_rules:
           - *l-portal-deadbeef-5ce9cd91
           - *s-k3s-sigma-prod
           - *s-k3s-tau-prod
+  # Business-context tax-document share/PSK workflow: flat secret document with
+  # the business root domain/authority, share PSK generations, share code and
+  # the business/accountant OIDC clients. Operators rotate it; the two prod
+  # k3s hosts read it. s-agents is deliberately excluded (no breakglass).
+  - path_regex: '^(secrets/)*tax-portal-share\.(env|ya?ml)$'
+    encrypted_regex: ".*"
+    key_groups:
+      - age:
+          - *l-esp-root
+          - *l-esp-deadbeef
+          - *l-portal-root
+          - *l-portal-deadbeef
+          - *s-k3s-sigma-prod
+          - *s-k3s-tau-prod
   - path_regex: '^(secrets/)*k3s-prod-cluster\.(env|ya?ml)$'
     encrypted_regex: ".*"
     key_groups:

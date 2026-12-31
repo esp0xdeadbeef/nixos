@@ -57,6 +57,7 @@ SOPS_CONFIG = REPO / ".sops.yaml"
 WIFI_SECRET = REPO / "secrets" / "s-router-cobalt-wifi.yaml"
 SSIDS_FILE = REPO / "profiles" / "nixos" / "network" / "ssids.txt"
 AGENT_GIT_SECRET = REPO / "secrets" / "agent-git.yaml"
+TAX_SHARE_SECRET = REPO / "secrets" / "tax-portal-share.yaml"
 ROTATION_NOTIFY_SECRET = REPO / "secrets" / "rotation-notify.yaml"
 MAIL_ACCOUNT_SENDER_SECRET = REPO / "secrets" / "mail-account-001.yaml"
 MAILBOX_SENDER_SECRET = REPO / "secrets" / "mailbox-001.yaml"
@@ -1362,6 +1363,144 @@ def cmd_agent_git_rotate(args: argparse.Namespace) -> int:
     return 0
 
 
+TAX_SHARE_PREFIX = "tax-portal-share/"
+
+
+def tax_share_get(data: dict, name: str) -> object:
+    return data.get(TAX_SHARE_PREFIX + name)
+
+
+def tax_share_validate(data: dict) -> dict:
+    if not isinstance(data, dict):
+        raise RekeyError("tax-portal-share secret is not a JSON object")
+    psk = tax_share_get(data, "psk")
+    if not isinstance(psk, str) or not psk:
+        raise RekeyError("tax-portal-share secret has no non-empty share/psk")
+    previous = tax_share_get(data, "previous_psk")
+    if previous is None:
+        previous = ""
+    if not isinstance(previous, str):
+        raise RekeyError("tax-portal-share 'previous_psk' must be a string")
+    if previous and previous == psk:
+        raise RekeyError("tax-portal-share 'previous_psk' equals 'psk'; generations must differ")
+    code = tax_share_get(data, "code")
+    if not isinstance(code, str) or not code:
+        raise RekeyError("tax-portal-share secret has no non-empty share/code")
+    previous_code = tax_share_get(data, "previous_code")
+    if previous_code is None:
+        previous_code = ""
+    if not isinstance(previous_code, str):
+        raise RekeyError("tax-portal-share 'previous_code' must be a string")
+    if previous_code and previous_code == code:
+        raise RekeyError("tax-portal-share 'previous_code' equals 'code'; generations must differ")
+    business_id = tax_share_get(data, "oidc_business_client_id")
+    accountant_id = tax_share_get(data, "oidc_accountant_client_id")
+    if not isinstance(business_id, str) or not business_id:
+        raise RekeyError("tax-portal-share secret has no business OIDC client id")
+    if not isinstance(accountant_id, str) or not accountant_id:
+        raise RekeyError("tax-portal-share secret has no accountant OIDC client id")
+    if business_id == accountant_id:
+        raise RekeyError("tax-portal-share business and accountant OIDC clients must be distinct")
+    for field in ("oidc_business_client_secret", "oidc_accountant_client_secret",
+                  "oidc_business_groups", "oidc_accountant_groups"):
+        value = tax_share_get(data, field)
+        if not isinstance(value, str) or not value:
+            raise RekeyError(f"tax-portal-share secret has no non-empty {field}")
+    business_groups = {g.strip() for g in tax_share_get(data, "oidc_business_groups").split(",") if g.strip()}
+    accountant_groups = {g.strip() for g in tax_share_get(data, "oidc_accountant_groups").split(",") if g.strip()}
+    if not business_groups or not accountant_groups:
+        raise RekeyError("tax-portal-share OIDC groups must be non-empty")
+    if business_groups == accountant_groups:
+        raise RekeyError("tax-portal-share business and accountant OIDC groups must be distinct")
+    return {
+        "psk": psk,
+        "previous_psk": previous,
+        "code": code,
+        "previous_code": previous_code,
+    }
+
+
+def rotate_tax_share_data(data: dict) -> dict:
+    values = tax_share_validate(data)
+    new_psk = pysecrets.token_urlsafe(48)
+    while new_psk in (values["psk"], values["previous_psk"]):
+        new_psk = pysecrets.token_urlsafe(48)
+    new_code = pysecrets.token_urlsafe(24)
+    while new_code in (values["code"], values["previous_code"], new_psk):
+        new_code = pysecrets.token_urlsafe(24)
+    rotated = dict(data)
+    rotated[TAX_SHARE_PREFIX + "previous_psk"] = values["psk"]
+    rotated[TAX_SHARE_PREFIX + "psk"] = new_psk
+    rotated[TAX_SHARE_PREFIX + "previous_code"] = values["code"]
+    rotated[TAX_SHARE_PREFIX + "code"] = new_code
+    tax_share_validate(rotated)
+    return rotated
+
+
+def cmd_tax_portal_status(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(TAX_SHARE_SECRET)
+    values = tax_share_validate(data)
+    print(
+        f"tax-portal-share: psk={'present' if values['psk'] else 'missing'} "
+        f"previous_psk={'present' if values['previous_psk'] else 'none'} "
+        f"code={'present' if values['code'] else 'missing'} "
+        f"previous_code={'present' if values['previous_code'] else 'none'} "
+        "oidc_clients=distinct"
+    )
+    return 0
+
+
+def cmd_tax_portal_check(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(TAX_SHARE_SECRET)
+    values = tax_share_validate(data)
+    print(
+        "tax-portal-share secret structure ok: "
+        f"{'2' if values['previous_psk'] else '1'} PSK generation(s), "
+        f"{'2' if values['previous_code'] else '1'} code generation(s), "
+        "distinct business/accountant OIDC clients and groups"
+    )
+    return 0
+
+
+def cmd_tax_portal_rotate(args: argparse.Namespace) -> int:
+    data = sops_decrypt_json(TAX_SHARE_SECRET)
+    rotated = rotate_tax_share_data(data)
+    if args.dry_run:
+        print(
+            "[dry-run] would rotate tax-portal-share: current psk -> previous_psk and "
+            "current code -> previous_code (grace), new psk/code become active; "
+            "OIDC clients unchanged"
+        )
+        return 0
+    sops_encrypt_json_as_yaml(TAX_SHARE_SECRET, rotated)
+    if not args.no_sops_update:
+        run_updatekeys(TAX_SHARE_SECRET)
+    if args.rotate_data_key:
+        result = subprocess.run(
+            ["sops", "rotate", "--in-place", str(TAX_SHARE_SECRET)],
+            cwd=str(REPO),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RekeyError(
+                "PSK was rotated but the SOPS data key rotation failed; "
+                f"re-run: sops rotate --in-place {TAX_SHARE_SECRET.relative_to(REPO)}"
+            )
+    print(
+        "rotated tax-portal-share PSK/code: previous_psk/previous_code hold the old "
+        "generations for grace, psk/code are the new active values"
+    )
+    print(
+        "next steps: deploy the new SOPS file to the prod k3s hosts (tax-share "
+        "re-reads the materialized secret on mtime change), keep the old PSK "
+        "accepted during grace, then rotate again to retire it"
+    )
+    return 0
+
+
 MAIL_ACCOUNT_ENV_KEY = "mail/account/env"
 MAILBOX_ENV_KEY = "mailbox/env"
 
@@ -1752,11 +1891,14 @@ def selftest() -> int:
         assert all(anchor.startswith("s-agents-") for anchor in anchors), (
             "agent-git sops recipients are not restricted to s-agents"
         )
+        _selftest_tax_share()
         _selftest_ssh_github()
         _selftest_email_rotation()
         print(
             "rekey self-test passed: agent-git old/new grace, endpoint preserved, "
-            "s-agents-only recipients; ssh GitHub key add/idempotent/remove; "
+            "s-agents-only recipients; tax-portal-share old/new psk+code grace, "
+            "distinct business/accountant OIDC clients/groups, restricted "
+            "recipients (no s-agents); ssh GitHub key add/idempotent/remove; "
             "email rotation success/dry-run/failure, exactly-once SOPS-recipient "
             "notification, portal link + SSID/PSK, no leakage"
         )
@@ -1764,6 +1906,70 @@ def selftest() -> int:
     except Exception as exc:
         print(f"rekey self-test FAILED: {exc}", file=sys.stderr)
         return 1
+
+
+def _selftest_tax_share() -> None:
+    old_psk = pysecrets.token_urlsafe(48)
+    old_code = pysecrets.token_urlsafe(24)
+    data = {
+        "tax-portal-share/psk": old_psk,
+        "tax-portal-share/previous_psk": "",
+        "tax-portal-share/code": old_code,
+        "tax-portal-share/previous_code": "",
+        "tax-portal-share/oidc_business_client_id": "tax-portal-business",
+        "tax-portal-share/oidc_business_client_secret": pysecrets.token_urlsafe(32),
+        "tax-portal-share/oidc_business_groups": "tax-portal-owner,tax-portal-accountant",
+        "tax-portal-share/oidc_accountant_client_id": "tax-portal-accountant",
+        "tax-portal-share/oidc_accountant_client_secret": pysecrets.token_urlsafe(32),
+        "tax-portal-share/oidc_accountant_groups": "tax-portal-accountant",
+    }
+    values = tax_share_validate(data)
+    assert values["psk"] == old_psk and values["previous_psk"] == ""
+    first = rotate_tax_share_data(data)
+    assert first["tax-portal-share/previous_psk"] == old_psk
+    assert first["tax-portal-share/psk"] != old_psk
+    assert first["tax-portal-share/previous_code"] == old_code
+    assert first["tax-portal-share/code"] != old_code
+    assert first["tax-portal-share/oidc_business_client_id"] == "tax-portal-business"
+    second = rotate_tax_share_data(first)
+    assert second["tax-portal-share/previous_psk"] == first["tax-portal-share/psk"]
+    assert second["tax-portal-share/psk"] != first["tax-portal-share/psk"]
+    assert second["tax-portal-share/previous_code"] == first["tax-portal-share/code"]
+    # duplicate generations rejected
+    dup = dict(data)
+    dup["tax-portal-share/previous_psk"] = old_psk
+    try:
+        tax_share_validate(dup)
+        raise AssertionError("duplicate tax-portal-share PSK generations accepted")
+    except RekeyError:
+        pass
+    # identical business/accountant client ids rejected
+    same = dict(data)
+    same["tax-portal-share/oidc_accountant_client_id"] = "tax-portal-business"
+    try:
+        tax_share_validate(same)
+        raise AssertionError("identical tax-portal-share OIDC client ids accepted")
+    except RekeyError:
+        pass
+    # .sops.yaml rule scoped to the prod k3s + operator recipients, no s-agents
+    lines = SOPS_CONFIG.read_text().splitlines()
+    rule: list[str] = []
+    in_rule = False
+    for line in lines:
+        if "path_regex:" in line:
+            if in_rule:
+                break
+            in_rule = "tax-portal-share" in line
+        if in_rule:
+            rule.append(line)
+    anchors = re.findall(r"-\s+\*([A-Za-z0-9._-]+)", "\n".join(rule))
+    assert anchors, "missing restricted tax-portal-share sops rule"
+    assert not any(anchor.startswith("s-agents") for anchor in anchors), (
+        "tax-portal-share sops recipients must not include s-agents"
+    )
+    assert any(anchor.startswith("s-k3s-sigma-prod") for anchor in anchors), (
+        "tax-portal-share sops rule missing prod k3s recipient"
+    )
 
 
 def _selftest_ssh_github() -> None:
@@ -2239,6 +2445,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent_git_rotate.add_argument("--dry-run", action="store_true")
     agent_git_rotate.set_defaults(func=cmd_agent_git_rotate)
+
+    tax_portal = sub.add_parser("tax-portal", help="tax-document share PSK/code operations")
+    tax_portal_sub = tax_portal.add_subparsers(dest="tax_portal_command", required=True)
+    tax_portal_status = tax_portal_sub.add_parser("status", help="show share PSK/code generation presence")
+    tax_portal_status.set_defaults(func=cmd_tax_portal_status)
+    tax_portal_check = tax_portal_sub.add_parser("check", help="validate tax-portal-share secret structure")
+    tax_portal_check.set_defaults(func=cmd_tax_portal_check)
+    tax_portal_rotate = tax_portal_sub.add_parser("rotate", help="rotate share PSK/code with old/new grace and sops updatekeys")
+    tax_portal_rotate.add_argument("--rotate-data-key", action="store_true", help="also run sops rotate to replace the SOPS data key")
+    tax_portal_rotate.add_argument("--no-sops-update", action="store_true", help="skip sops updatekeys (not recommended)")
+    tax_portal_rotate.add_argument("--dry-run", action="store_true")
+    tax_portal_rotate.set_defaults(func=cmd_tax_portal_rotate)
 
     email = sub.add_parser("email", help="mail account secret rotation and notification")
     email_sub = email.add_subparsers(dest="email_command", required=True)

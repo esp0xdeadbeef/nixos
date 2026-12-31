@@ -108,6 +108,7 @@
       portal = import ./nixos/web/portal.nix;
       redirect-domains = import ./nixos/web/redirect-domains.nix;
       server = import ./nixos/web/server;
+      tax-share = import ./nixos/web/tax-share.nix;
     };
     server = {
       dell = import ./nixos/server/dell.nix;

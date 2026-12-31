@@ -44,6 +44,7 @@ let
   commonImports = [
     profiles.nixos.containers.k3s
     profiles.nixos.containers.k3s-contexts
+    profiles.nixos.web.tax-share
     profiles.nixos.network.nebula-cluster
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
   ];
@@ -213,6 +214,10 @@ in
       services.k3s.nodeLabel = [
         "svccontroller.k3s.cattle.io/enablelb=true"
       ];
+      # The business-context tax-document portal (ctx-business) is prod-only;
+      # the share/PSK service shares its SOPS business domain/authority
+      # material and is rendered into the same prod hosts.
+      profiles.web.taxShare.enable = true;
     })
   ];
 }
