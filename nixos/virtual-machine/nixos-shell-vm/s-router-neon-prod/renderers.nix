@@ -64,6 +64,7 @@ let
   # (`uplinks: {}`, `transitBridges: {}`), leaving every tenant bridge
   # disconnected from the physical ports.
   deploymentHosts = producer.deploymentHostsFrom inventory;
+  deploymentHostFacts = deploymentHosts.${hostName} or { };
   platformBinding = producer.vmNicsPlatformBinding {
     inherit hostName vmNics deploymentHosts;
     bundle = canonicalBundle;
@@ -141,5 +142,18 @@ in
   imports = [
     render-nixos
     render-wireguard
+  ];
+
+  # Fail closed instead of silently rendering a router with no eth0/eth1 or
+  # tenant transit bridges: the realization structural view reads uplinks and
+  # transitBridges only from platformBinding deployment.hosts.
+  assertions = [
+    {
+      assertion =
+        builtins.isAttrs deploymentHostFacts
+        && builtins.isAttrs (deploymentHostFacts.uplinks or null)
+        && deploymentHostFacts.uplinks != { };
+      message = "s-router-neon-prod: platform binding has no deployment.hosts.${hostName}.uplinks; refusing to render a router without uplink topology";
+    }
   ];
 }
