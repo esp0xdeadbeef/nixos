@@ -85,7 +85,11 @@ in
       User = "deadbeef";
       Group = "users";
       WorkingDirectory = "/persist/agent-queue";
-      TimeoutStartSec = "60";
+      # The helper only reads state.json and writes one trigger file, but it runs
+      # as an OnFailure hook while the box is still loaded by the failing
+      # verifier (4-minute selftest, load avg >10). A 60s cap was observed to
+      # time out and lose the repair trigger; 300s matches the mail-lane units.
+      TimeoutStartSec = "300";
       Nice = 10;
     };
     script = ''
