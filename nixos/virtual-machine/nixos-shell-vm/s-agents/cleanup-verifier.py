@@ -302,6 +302,23 @@ def static_review(source_text: str) -> list[str]:
     return findings
 
 
+def worker_selftest_source(
+    repo: Path | None, pinned: Path
+) -> Path:
+    """Prefer the checkout repo-watch advances over the store-pinned copy.
+
+    The deployed store copy freezes at the last s-agents build while the
+    checkout keeps moving with main, so selftesting the pinned copy masks
+    regressions in the new worker until the next deploy. Use the live repo
+    worker when present and fall back to the pinned copy otherwise.
+    """
+    if repo is not None:
+        live = repo / AGENT_QUEUE_REL
+        if live.is_file():
+            return live
+    return pinned
+
+
 def run_worker_selftest(
     source_path: Path, timeout: int = WORKER_SELFTEST_TIMEOUT_SECONDS
 ) -> tuple[bool, str]:
@@ -1941,12 +1958,31 @@ def selftest() -> int:
             f"{WORKER_SELFTEST_TIMEOUT_SECONDS}s"
         )
     script_dir = Path(__file__).resolve().parent
-    source = Path(
+    pinned_source = Path(
         os.environ.get(
             "P0_CLEANUP_VERIFIER_AGENT_QUEUE_SOURCE",
             str(script_dir / "agent-queue.py"),
         )
     )
+    live_repo = Path(
+        os.environ.get("P0_CLEANUP_VERIFIER_REPO", str(DEFAULT_REPO))
+    )
+    source = worker_selftest_source(live_repo, pinned_source)
+    # The live repo worker wins when present; assert both the repo-preferred
+    # and the store-pinned fallback so a moved checkout cannot silently
+    # regress the selftest to the frozen deployed copy.
+    probe_work = Path(tempfile.mkdtemp(prefix="p0-cleanup-verifier-source-"))
+    try:
+        probe_repo = probe_work / "repo"
+        probe_live = probe_repo / AGENT_QUEUE_REL
+        probe_live.parent.mkdir(parents=True)
+        probe_live.write_text("live-worker\n", encoding="utf-8")
+        probe_pinned = probe_work / "pinned-agent-queue.py"
+        probe_pinned.write_text("pinned-worker\n", encoding="utf-8")
+        assert worker_selftest_source(probe_repo, probe_pinned) == probe_live
+        assert worker_selftest_source(probe_work / "absent", probe_pinned) == probe_pinned
+    finally:
+        shutil.rmtree(probe_work, ignore_errors=True)
     alert_source = Path(
         os.environ.get(
             "P0_CLEANUP_VERIFIER_SECRET_ALERT_SOURCE",
