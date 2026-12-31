@@ -726,19 +726,19 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
     return findings, evidence
 
 
-def check_live_state(
-    repo: Path, state_file: Path, goals_dir: Path, jobs_dir: Path
-) -> tuple[list[str], list[str]]:
-    findings: list[str] = []
-    evidence: list[str] = []
-    queue_path = repo / QUEUE_REL
+def authoritative_queue_data(
+    repo: Path, queue_path: Path
+) -> tuple[object, str, bool]:
+    """Return (queue_data, source_label, local_checkout_behind).
+
+    The worker consumes queue entries on the remote branch, not in the
+    persistent checkout. A dirty checkout can lag origin/main even though the
+    task was already consumed remotely; inspect the origin ref when the local
+    HEAD is a strict ancestor so stale local files cannot trigger a false
+    cleanup/repair loop, and so remediation never edits a lagging mirror.
+    """
     queue_data = load_json(queue_path, None)
     queue_source = str(queue_path)
-    # The worker consumes queue entries on the remote branch, not in this
-    # persistent checkout. A dirty checkout can lag origin/main even though the
-    # task was already consumed remotely; inspect the origin ref when the local
-    # HEAD is a strict ancestor so stale local files cannot trigger a false
-    # cleanup/repair loop.
     head_proc = git_proc(["rev-parse", "--verify", "HEAD"], cwd=repo, check=False)
     origin_proc = git_proc(
         ["rev-parse", "--verify", "refs/remotes/origin/main"], cwd=repo, check=False
@@ -759,10 +759,23 @@ def check_live_state(
         )
         if remote_proc.returncode == 0:
             try:
-                queue_data = json.loads(remote_proc.stdout)
-                queue_source = f"origin/main:{QUEUE_REL} (local checkout behind)"
+                return (
+                    json.loads(remote_proc.stdout),
+                    f"origin/main:{QUEUE_REL} (local checkout behind)",
+                    True,
+                )
             except json.JSONDecodeError:
                 pass
+    return queue_data, queue_source, False
+
+
+def check_live_state(
+    repo: Path, state_file: Path, goals_dir: Path, jobs_dir: Path
+) -> tuple[list[str], list[str]]:
+    findings: list[str] = []
+    evidence: list[str] = []
+    queue_path = repo / QUEUE_REL
+    queue_data, queue_source, _behind = authoritative_queue_data(repo, queue_path)
     state_data = load_json(state_file, {})
     state_tasks = (
         state_data.get("tasks", {}) if isinstance(state_data, dict) else {}
@@ -1459,7 +1472,19 @@ def remediate_stale_state(
         state_data = load_json(state_file, {})
         if isinstance(state_data, dict) and isinstance(state_data.get("tasks"), dict):
             state_tasks = state_data["tasks"]
-        queue_tasks, _wrapper = read_queue_file(queue_path)
+        queue_data, queue_source, checkout_behind = authoritative_queue_data(
+            repo, queue_path
+        )
+        if not checkout_behind:
+            queue_tasks, _wrapper = read_queue_file(queue_path)
+        elif isinstance(queue_data, dict):
+            queue_tasks = [
+                t for t in queue_data.get("tasks", []) if isinstance(t, dict)
+            ]
+        elif isinstance(queue_data, list):
+            queue_tasks = [t for t in queue_data if isinstance(t, dict)]
+        else:
+            queue_tasks = []
         prunable, ambiguous_terminal, notes = classify_stale(
             queue_tasks, state_tasks
         )
@@ -1591,7 +1616,25 @@ def remediate_stale_state(
         else:
             cleanup_ok = not ambiguous_terminal
             try:
-                if prunable:
+                if prunable and checkout_behind:
+                    # The stale entry is on the consumed branch itself; pruning
+                    # the preserved local mirror cannot fix it (and would dirty
+                    # the mirror repo-watch refuses to fast-forward). Escalate.
+                    cleanup_ok = False
+                    append_audit(
+                        audit_file,
+                        {
+                            "timestamp": stamp,
+                            "event": "p0_cleanup_remediation_cleanup",
+                            "status": "failed",
+                            "reason": (
+                                f"stale entry present on {queue_source}; local "
+                                "checkout cannot push the removal"
+                            ),
+                            "finding_key": finding_key,
+                        },
+                    )
+                elif prunable:
                     before = {str(t.get("id")) for t in prunable if t.get("id")}
                     if prune_queue_entries(queue_path, before):
                         pruned_ids = sorted(before)
@@ -2588,6 +2631,40 @@ def selftest() -> int:
             assert any(
                 "origin/main" in item for item in stale_checkout_evidence
             ), f"live check did not use origin/main queue: {stale_checkout_evidence!r}"
+            # Remediation must judge the authoritative queue too: when the
+            # consumed branch consumed the task, the lagging local mirror must
+            # not be pruned (that would dirty the mirror, not fix origin).
+            behind_clean_state = work / "stale-checkout-state.json"
+            behind_clean_state.write_text(
+                json.dumps({"tasks": {"stale-done-task": {"status": "done"}}}),
+                encoding="utf-8",
+            )
+            behind_lock = work / "stale-checkout.lock"
+            behind_lock.write_text("", encoding="utf-8")
+            behind_goals = work / "stale-checkout-goals"
+            behind_goals.mkdir(exist_ok=True)
+            behind_record = remediate_stale_state(
+                local_repo,
+                state_file=behind_clean_state,
+                goals_dir=behind_goals,
+                audit_file=work / "stale-checkout-audit.jsonl",
+                alert_cmd="true",
+                remediation_state_file=work / "stale-checkout-remediation.json",
+                quarantine_dir=work / "stale-checkout-quarantine",
+                lock_file=behind_lock,
+                repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+            )
+            assert behind_record["result"] == "clean", (
+                "stale local mirror wrongly triggered remediation: "
+                f"{behind_record}"
+            )
+            behind_queue = json.loads(
+                (local_repo / QUEUE_REL).read_text(encoding="utf-8")
+            )
+            assert [t["id"] for t in behind_queue["tasks"]] == [
+                "stale-done-task",
+                "operator-active-task",
+            ], f"remediation mutated the lagging mirror: {behind_queue['tasks']!r}"
 
         assert all(
             "operator@selftest.localhost" in item["data"] for item in received
@@ -2600,7 +2677,8 @@ def selftest() -> int:
             "operator/pending/cooldown/protected entries, is idempotent on rerun, "
             "refuses mutation and dispatches a bounded fixer while the worker "
             "lock is held, escalates on failed cleanup, enforces fixer loop/depth "
-            "guards, ignores a stale local checkout behind origin/main, and audits every action with no URL/secret leakage"
+            "guards, ignores a stale local checkout behind origin/main and never "
+            "prunes it, and audits every action with no URL/secret leakage"
         )
         return 0
     except Exception as exc:

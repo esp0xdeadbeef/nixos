@@ -46,8 +46,12 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
   failed queue/trigger tasks (single consumption, queue entry deletion only
   after a verified terminal outcome, retention on unverified/test failure,
   watched trigger deletion, no terminal marking, no relaunch), and the live
-  queue/state/watched-goal paths for stale consumed tasks. Failed test-gate
-  entries left queued for retry are not treated as stale.
+  queue/state/watched-goal paths for stale consumed tasks. Stale queue checks
+  and remediation read the consumed branch (`origin/<branch>`) when the
+  checkout is merely behind it: a preserved dirty mirror that lags the consumed
+  branch is not a stale queue and is never pruned (remediation escalates
+  instead). Failed test-gate entries left queued for retry are not treated as
+  stale.
 - Audit: `/persist/agent-queue/p0-cleanup-verifier.jsonl` (JSONL; pass/fail
   records with sanitized evidence and alert delivery status).
 - Failure alert: if the implementation is missing/broken, review/tests fail,
