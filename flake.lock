@@ -87,11 +87,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797949780,
-        "narHash": "sha256-XwF3dhY89Ztg4EbR8qpMmMKSh+DkQxdv7xvbB/QtM/w=",
+        "lastModified": 1798698284,
+        "narHash": "sha256-QAeC6HlmUwsCD/99BMtaN+iAP7cKx+dgJThEjwyKbn0=",
         "owner": "nix-community",
         "repo": "disko",
-        "rev": "2e99380b326b8007a24c3ab27551a9de8c652e1c",
+        "rev": "8eca3aab851775a085ffac33064f23d25af1ae5d",
         "type": "github"
       },
       "original": {
@@ -2366,11 +2366,11 @@
     "pin-refresh-source": {
       "flake": false,
       "locked": {
-        "lastModified": 1798697206,
-        "narHash": "sha256-GR4GtNxg7fppk+Qyg+PWst1hl0+X/N6RcD1mEaC219E=",
+        "lastModified": 1798701054,
+        "narHash": "sha256-et/Pz5BVuI+XHuDCNWZe2169g5hqFpSaRzKyTN4GS40=",
         "owner": "esp0xdeadbeef",
         "repo": "nixos",
-        "rev": "93fca05f5f8247248a63bb2db8d16be01b05a072",
+        "rev": "7a9b67d9bf054f7e1cd9af1cc377811c633857f0",
         "type": "github"
       },
       "original": {
