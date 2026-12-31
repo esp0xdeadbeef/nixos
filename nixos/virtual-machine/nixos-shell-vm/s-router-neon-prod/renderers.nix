@@ -57,8 +57,15 @@ let
 
   # FS-982-SMS-130: the VM NIC platform binding is produced by the same
   # boundary, not assembled inline in the host profile.
+  # The deployment hosts carry the host's own uplink/bridge/transit facts
+  # (inventory `deployment.hosts`). The prod network-* pins require them to
+  # render eth0/eth1 and the trunk/VLAN bridge topology; without this the
+  # binding has VM NICs only and the rendered host has no uplinks
+  # (`uplinks: {}`, `transitBridges: {}`), leaving every tenant bridge
+  # disconnected from the physical ports.
+  deploymentHosts = producer.deploymentHostsFrom inventory;
   platformBinding = producer.vmNicsPlatformBinding {
-    inherit hostName vmNics;
+    inherit hostName vmNics deploymentHosts;
     bundle = canonicalBundle;
   };
 
