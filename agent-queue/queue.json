@@ -163,20 +163,6 @@
       ]
     },
     {
-      "id": "p0-qnap-node-usage-cache-cluster-box",
-      "repo": "nixos",
-      "priority": "P007",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Document and integrate the QNAP LXD compute node s-qnap-node as a first-class cluster box/container host. Capture the exact usage/update contract in docs/qnap-node-lxd.md and the tracked host/profile: build the arm64 LXD image and update bundle on s-sigma directly into the mounted qnap-node share (/images and /updates), publish update bundles atomically (.part -> .tar.gz), let the in-container updater import the closure, switch /sbin/init, delete the consumed bundle and reboot, and replace/operate it from s-agents using only the qnap-node share credentials and container-scoped credentials (never QNAP host credentials; no homes/Public/Container/QTS-root mounts; QTS LXD privileged-mode requirement documented with the isolation boundary). Cap the LXD container at 3 CPU cores so one of the QNAP's 4 cores always remains available to QTS and the NAS cannot be starved. Define and evaluate the best cluster-box role for its containers (e.g. k3s node/agent running caching services such as Nix binary cache/Attic/harmonia, container image cache/registry mirror, build/CI worker, or other cluster add-on) with resource/disk/network limits, persistence and update lifecycle, and select the role with explicit tradeoffs/rollback, then wire it into the cluster integration follow-up (p0-qnap-node-k3s-join). Keep the image/update build process working, avoid protected prod-network paths, and do not edit SOPS/private values into docs or logs.",
-      "acceptance": "Show the updated usage/update docs and tracked build/publish contract, the s-sigma direct-to-share image/update-bundle build evidence, the atomic update/delete/reboot self-update proof, the 3-core LXD limit leaving 1 core for QTS, the selected cluster-box/caching role evaluation with resource limits and rollback, the no-QNAP-credentials/no-homes isolation evidence, and no protected prod-network changes. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-connect-family-access-portal",
       "repo": "nixos",
       "priority": "P100",
