@@ -40,7 +40,12 @@ let
             echo "state: running"
           fi
           if [ -r "$state_dir/current.pid" ]; then
-            echo "current_pid: $(cat "$state_dir/current.pid")"
+            pid="$(tr -d '[:space:]' < "$state_dir/current.pid")"
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+              echo "current_pid: $pid"
+            else
+              echo "current_pid: none"
+            fi
           else
             echo "current_pid: none"
           fi

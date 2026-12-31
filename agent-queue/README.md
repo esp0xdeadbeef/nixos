@@ -387,7 +387,7 @@ The installed helper on the box is `agent-queue-context-lanes`.
 agentctl status
 agentctl pause
 agentctl resume
-agentctl kill   # SIGTERM active task and pause the queue
+agentctl kill   # SIGTERM worker (interrupts active tasks) and pause the queue
 ```
 
 The pause marker is runtime-only at `/run/agent-queue/PAUSE`, so a reboot

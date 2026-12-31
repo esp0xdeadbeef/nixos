@@ -41,6 +41,7 @@ cleared on reboot).
 from __future__ import annotations
 
 import argparse
+import atexit
 import concurrent.futures
 import fcntl
 import hashlib
@@ -288,6 +289,25 @@ class GitConfig:
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def write_current_pid() -> None:
+    """Publish the worker PID for agentctl status/kill."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CURRENT_PID_FILE.with_name(
+        f".{CURRENT_PID_FILE.name}.{os.getpid()}.tmp"
+    )
+    tmp.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    tmp.replace(CURRENT_PID_FILE)
+
+
+def clear_current_pid() -> None:
+    """Remove current.pid only when it still belongs to this process."""
+    try:
+        if CURRENT_PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            CURRENT_PID_FILE.unlink()
+    except (FileNotFoundError, OSError):
+        pass
 
 
 def sanitize_reason(text: str) -> str:
@@ -4051,6 +4071,14 @@ def selftest() -> int:
         STATE_FILE = STATE_DIR / "state.json"
         CURRENT_PID_FILE = STATE_DIR / "current.pid"
         LOCK_FILE = STATE_DIR / ".lock"
+        write_current_pid()
+        assert CURRENT_PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid())
+        CURRENT_PID_FILE.write_text("99999999\n", encoding="utf-8")
+        clear_current_pid()
+        assert CURRENT_PID_FILE.read_text(encoding="utf-8").strip() == "99999999"
+        write_current_pid()
+        clear_current_pid()
+        assert not CURRENT_PID_FILE.exists()
         REPO = "owner/nixos"
         QUEUE_PATH = "agent-queue/queue.json"
         BRANCH = "main"
@@ -6126,6 +6154,8 @@ def main(argv: list[str] | None = None) -> int:
         except BlockingIOError:
             print("agent-queue: another instance is already running", file=sys.stderr)
             return 1
+        write_current_pid()
+        atexit.register(clear_current_pid)
         state = load_state()
         # A crash leaves no worker process; do not silently claim a running task.
         for tid, entry in state.get("tasks", {}).items():
