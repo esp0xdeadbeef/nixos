@@ -15,6 +15,22 @@
       ]
     },
     {
+      "id": "p0-agent-queue-acceptance-and-wildcard-repos",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Improve the s-agents queue worker (nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py) in two areas. 1) Strengthen verification/acceptance: always run the pre-prod validation agent before any push (not only P100 or postcheck.needs_validation); update the validator prompt to actually execute the repo checks (acceptance commands, bash run-all-tests.sh when present, relevant nix/test checks), inspect produced outputs/diffs, and reject docs-only/unapplied-patch results when code/tests are required. Add optional task field acceptance_commands (validated in agent-queue.py and scripts/check-agent-queue-json.py) and execute those exact commands in each repo worktree; also automatically run bash run-all-tests.sh when present for changed files. Nonzero results must fail closed (no push, no queue consumption). 2) Support wildcard repo patterns such as network-*: validate globs (reject invalid/bare *), discover public repos from the GitHub owner with existing gh token, exclude private repos BEFORE indexing and never touch them, index metadata plus local mirror README/AGENTS/top-level files into repo-index.json, run a read-only LLM repo-index phase to select only relevant public candidates into repo-selection.json (fail closed on empty/unknown/private selection), then execute each selected repo with an isolated worktree/branch and push its own branch. Consume the queue entry once only after ALL selected repos pass validation/push; record selected_repos and per-repo commits in state; on any failure keep queue entry and report the failing repo. Update queue README and scripts/check-agent-queue-json.py; add selftest coverage for private/unrelated exclusion, multiple selected repos each receiving commits, invalid/private/empty selection rejection, failing acceptance_commands and failing run-all-tests blocking push/consume, and P100 always running validation. Run agent-queue.py --selftest and check-agent-queue-json/priority tests; commit and push to main.",
+      "acceptance": "Show code diff and tests proving: pre-prod validation runs for P100 even when postcheck needs_validation=false and its evidence includes actual executed checks/output; acceptance_commands and auto run-all-tests.sh are executed and a nonzero command fails closed with no push and queue task retained; wildcard network-* discovers/indexes only public matching repos, excludes private/unrelated repos from repo-index.json and never clones/commits them, LLM repo-index selects relevant candidates fail-closed, selected repos are executed in isolated worktrees/branches and each receives its pushed commit, queue entry is consumed only after all selected repos succeed (not on partial failure), and state records selected_repos/commits. Also show agent-queue.py --selftest, scripts/check-agent-queue-json.py and priority/audit tests passing with exact commands/output. No protected prod-network/prod or prod-network/current edits, no SOPS value reads/prints, no host reboot/restart.",
+      "acceptance_checks": [
+        "selftest runs worker end-to-end with fake pi/repos proving acceptance-command/run-all-tests failures block push and queue consumption",
+        "wildcard selftest proves private and nonmatching repos are not touched while each selected repo branch receives a commit",
+        "always-validation selftest proves P100 validation runs and records evidence"
+      ]
+    },
+    {
       "id": "p0-newgen-prod-validation-sagents-update",
       "repo": "nixos",
       "priority": "P000",
