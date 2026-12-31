@@ -55,20 +55,6 @@
       ]
     },
     {
-      "id": "p0-qnap-node-k3s-join",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Wire the QNAP LXD compute node s-qnap-node into a k3s cluster as the follow-up to the self-updating LXD image work. Use the existing tracked host config nixos/virtual-machine/nixos-anywhere/s-qnap-node and profiles/nixos/containers/lxd-node.nix, the qnap-node share /updates bundle flow, and the naming convention s-<role> (s-qnap-node); add the k3s agent and Nebula cluster wiring against the cluster selected for this node after verifying it in the testing lane first, with node identity/token/CA supplied only from container-scoped credentials or the qnap-node share and never QNAP host credentials. Keep the container free of homes/Public/Container/QTS-root mounts and do not grant it QNAP root or host privesc; preserve the arm64 cross-build and LXD image/update-bundle build process, and add/refresh the node join verification. Do not touch protected prod-network surfaces.",
-      "acceptance": "Show the s-qnap-node k3s agent/Nebula wiring and image/update-bundle build; verify the node registers Ready in the target cluster with only container/share credentials, no QNAP credentials or homes/Public/Container mounts, and no host privesc; show the image rebuild/update flow still passes and protected prod-network paths are unchanged. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-s-tau-build-missing-cobalt-secret-and-ollama-overlay",
       "repo": "nixos",
       "priority": "P000",
