@@ -74,9 +74,11 @@ per-segment `segments/<id>/` artifacts (plus `deterministic-check.json` when a
 same-level repair was needed). The mandatory docs are inlined in full for every
 segment goal so no agent relies on choosing to read them. The worker timeout
 aligns with the 24 h goal loop cap (default 25 h including grace) and can be
-overridden per task with `timeout_seconds`; one-shot phases and segments have
-their own bounded defaults (`AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS`,
-`AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS`).
+overridden per task with `timeout_seconds`. Segments inherit the task timeout
+by default (an explicit lower cap can be set with
+`AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS`), while one-shot translator/post-check/
+validation phases keep their bounded default
+(`AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS`, default 1800 s).
 
 ## Priority bands (P000-P999)
 

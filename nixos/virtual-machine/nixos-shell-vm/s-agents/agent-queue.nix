@@ -103,9 +103,10 @@ in
       AGENT_QUEUE_TASK_WORKERS = "8";
       AGENT_QUEUE_SEGMENT_WORKERS = "24";
       AGENT_QUEUE_MAX_SEGMENTS = "12";
-      AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS = "1800";
       AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS = "1800";
       # 24 h goal loop cap + 10 min grace; tasks may override with timeout_seconds.
+      # Segments inherit this task timeout unless AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS
+      # is explicitly set to a lower cap.
       AGENT_QUEUE_TIMEOUT_SECONDS = "87000";
       AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS = "10";
       AGENT_QUEUE_GIT_URL_FILE = "/run/secrets/agent-git-endpoint";

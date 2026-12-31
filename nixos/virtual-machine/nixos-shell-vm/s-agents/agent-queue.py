@@ -135,18 +135,6 @@ THINKING_LADDER = parse_thinking_ladder(
 TASK_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_TASK_WORKERS", "8")))
 SEGMENT_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_SEGMENT_WORKERS", "24")))
 MAX_SEGMENTS = max(1, int(os.environ.get("AGENT_QUEUE_MAX_SEGMENTS", "12")))
-SEGMENT_TIMEOUT_SECONDS = float(
-    os.environ.get("AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS", "1800")
-)
-ONE_SHOT_TIMEOUT_SECONDS = float(
-    os.environ.get("AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS", "1800")
-)
-CHECK_COMMAND_TIMEOUT_SECONDS = float(
-    os.environ.get("AGENT_QUEUE_CHECK_TIMEOUT_SECONDS", "300")
-)
-NIX_CHECK_TIMEOUT_SECONDS = float(
-    os.environ.get("AGENT_QUEUE_NIX_CHECK_TIMEOUT_SECONDS", "600")
-)
 # The goal extension allows up to 24 h per goal. Give the RPC process a small
 # grace beyond that cap instead of killing a live goal loop after one hour.
 GOAL_LOOP_MAX_SECONDS = 24 * 60 * 60
@@ -156,6 +144,20 @@ TIMEOUT_SECONDS = float(
         "AGENT_QUEUE_TIMEOUT_SECONDS",
         str(GOAL_LOOP_MAX_SECONDS + GOAL_TIMEOUT_GRACE_SECONDS),
     )
+)
+# A segment may use the full task timeout by default; an explicit
+# AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS only lowers that cap.
+SEGMENT_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS", str(TIMEOUT_SECONDS))
+)
+ONE_SHOT_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS", "1800")
+)
+CHECK_COMMAND_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_CHECK_TIMEOUT_SECONDS", "300")
+)
+NIX_CHECK_TIMEOUT_SECONDS = float(
+    os.environ.get("AGENT_QUEUE_NIX_CHECK_TIMEOUT_SECONDS", "600")
 )
 ENDPOINT_TIMEOUT_SECONDS = float(
     os.environ.get("AGENT_QUEUE_ENDPOINT_TIMEOUT_SECONDS", "10")
@@ -4016,6 +4018,12 @@ def selftest() -> int:
     assert env().get("PYTHONPYCACHEPREFIX") == "/dev/shm", (
         f"worker env lost PYTHONPYCACHEPREFIX: {env().get('PYTHONPYCACHEPREFIX')!r}"
     )
+    if "AGENT_QUEUE_SEGMENT_TIMEOUT_SECONDS" not in os.environ:
+        assert SEGMENT_TIMEOUT_SECONDS >= TIMEOUT_SECONDS, (
+            "default segment timeout caps the task timeout: "
+            f"segment={SEGMENT_TIMEOUT_SECONDS:g}s task={TIMEOUT_SECONDS:g}s"
+        )
+    assert task_timeout_seconds({}) == TIMEOUT_SECONDS
     work = Path(tempfile.mkdtemp(prefix="agent-queue-selftest-"))
     # Phase recording proves every pi call (translate, segment, post-check,
     # validation, parse self-check, deterministic repair) used deepseek-flash.
