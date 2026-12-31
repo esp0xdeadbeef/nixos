@@ -203,6 +203,41 @@ Verified on 2026-12-29:
   VPN path: IPv4 1.1.1.1 3/3 ping + HTTPS, IPv6 2606:4700:4700::1111 3/3 ping
   + HTTPS. The test namespace and veth were removed afterwards.
 
+### Live re-verification blocked: s-nodus offline (2026-12-31)
+
+On 2026-12-31 the packaging-layer fix was re-verified, but the live s-nodus
+acceptance step cannot be re-run: the board (100.64.0.18) is off the mesh.
+Last successful handshake was 2026-12-30 04:36:59; s-sigma's nebula-mesh
+journal has shown handshake timeouts to 100.64.0.18 since 2026-12-30 17:41
+(45 lines since 17:40). s-agents, s-sigma and s-tau all fail to reach it
+(`ssh: connect to host 100.64.0.18 port 22: Connection timed out`, `ping`
+0 received), and the serial-console host (100.64.0.14) is itself unreachable.
+s-nodus is bare metal (BPI-R4 Pro 4E; serial console ttyS0 is its primary
+access), not a nixos-shell VM, libvirt domain or nixos-container, so no
+control path in this repository can power-cycle or reach it.
+
+Packaging-layer checks re-run on 2026-12-31:
+
+```text
+$ nix eval --no-write-lock-file --raw .#nixosConfigurations.s-nodus-cross-x86_64.pkgs.frr.outPath
+/nix/store/zjzscxi0fsp3nz913zbvs0ciyafrssvp-frr-aarch64-unknown-linux-gnu-10.7.1
+$ scripts/check-frr-cross-shebangs.sh <that path>   # exit 0, all aarch64 store bash
+$ scripts/test-cross-build-guard.sh                 # all ok
+$ nix eval --no-write-lock-file --raw .#nixosConfigurations.s-nodus-cross-x86_64.config.containers.upstream-selector.config.systemd.services.frr.serviceConfig.ExecStart
+/nix/store/zjzscxi0fsp3nz913zbvs0ciyafrssvp-frr-aarch64-unknown-linux-gnu-10.7.1/libexec/frr/frrinit.sh start
+$ nix derivation show <frr drv> | jq -r '.derivations[] | .system'
+x86_64-linux
+$ pgrep -a qemu-aarch64
+(no output)
+```
+
+The evaluated `s-nodus-cross-x86_64` `upstream-selector` frr.service now
+resolves to the patched frr (`zjzscxi0...`), not the broken `ivrdmswphh...`
+with a literal `#!/bin/bash`. The live checks above from 2026-12-29
+(frr.service active, BFD peers, tables 1007/1008, IPv4+IPv6 egress) remain
+the most recent live evidence and can only be re-confirmed once the board is
+reachable again.
+
 ## Disabled, not fixed
 
 | package | why |
