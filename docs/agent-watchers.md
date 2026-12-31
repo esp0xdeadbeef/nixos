@@ -44,7 +44,7 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
   consumption ordered after post-check/validation), the worker's hermetic
   self-test, independent temporary-repo behavior probes for done, blocked, and
   failed queue/trigger tasks (single consumption, queue entry deletion only
-  after a verified terminal outcome, retention on unverified/test failure,
+  after a verified `GOAL DONE`, retention on blocked/unverified/test failure,
   watched trigger deletion, no terminal marking, no relaunch), and the live
   queue/state/watched-goal paths for stale consumed tasks. Stale queue checks
   and remediation read the consumed branch (`origin/<branch>`) when the

@@ -86,9 +86,10 @@ until then all paths, hostnames, SOPS files and service names keep the
   reboot clears it); operator controls are `agentctl status|pause|resume|kill`.
   The queue file is `agent-queue/queue.json`; queue tasks stay in the queue
   while a grabber worker runs them and are consumed only after post-check,
-  pre-prod validation and the verified push complete. Failed test gates or
-  unverified pushes leave the entry queued for a cooldown retry instead of
-  deleting it.
+  pre-prod validation, the verified push and `GOAL DONE` complete. Failed test
+  gates or unverified pushes leave the entry queued for a cooldown retry;
+  `GOAL BLOCKED` leaves it queued with ledger status `blocked` for operator
+  retry instead of deleting or auto-looping it.
 - `agent-chat` + `agent-chrome`: persistent Pi tmux chat and headless
   Chromium debugging endpoint on loopback.
 - `repo-watch.timer`: periodic fetch/sync of the owner's repositories into

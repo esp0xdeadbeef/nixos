@@ -118,6 +118,15 @@ def validate(path: str, raw: str) -> int:
             errors.append(f"{label}: optional branch must be a non-empty string")
         if isinstance(priority, str) and PRIORITY_RE.match(priority.strip()):
             number = int(priority.strip()[1:])
+            queue_name = Path(path).name
+            if queue_name == "testing-queue.json" and number < 200:
+                errors.append(
+                    f"{label}: P200-P999 only; {priority!r} belongs in agent-queue/queue.json"
+                )
+            if queue_name == "queue.json" and number >= 200:
+                errors.append(
+                    f"{label}: {priority!r} belongs in agent-queue/testing-queue.json, not the main queue"
+                )
             target = branch.strip() if isinstance(branch, str) else ""
             if target:
                 if 100 <= number < 200 and target in ("main", "refs/heads/main", "testing", "refs/heads/testing"):

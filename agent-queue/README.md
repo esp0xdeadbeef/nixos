@@ -129,11 +129,16 @@ the queue while the goal runs, and consumes it (removing only that entry, all
 other entries preserved and pushed to the queue's own branch: `main` for
 `agent-queue/queue.json`, `testing` for `agent-queue/testing-queue.json`) only
 after the deterministic checks, post-check, pre-prod validation and verified
-task push have succeeded. A consumed task cannot be relaunched. Failed, rejected, timed-out
-or test-rejected tasks remain in the queue with `status: failed` in
-`state.json` and are retried after a cooldown (`AGENT_QUEUE_FAILED_RETRY_SECONDS`,
-default 300s) while their current priority/push policy is valid; permanently
-invalid policy tasks remain visible for operator re-routing.
+task push have succeeded and the goal reached `GOAL DONE`. A consumed task
+cannot be relaunched. Failed, rejected, timed-out or test-rejected tasks remain
+in the queue with `status: failed` in `state.json` and are retried after a
+cooldown (`AGENT_QUEUE_FAILED_RETRY_SECONDS`, default 300s) while their current
+priority/push policy is valid; permanently invalid policy tasks remain visible
+for operator re-routing. A task that ends `GOAL BLOCKED` is recorded as
+`status: blocked` and stays queued for an operator retry instead of being
+consumed or auto-launched in a loop. `scripts/check-agent-queue-json.py` also
+enforces queue lanes: `P000`-`P199` only in `agent-queue/queue.json` and
+`P200`-`P999` only in `agent-queue/testing-queue.json`.
 
 The internal service endpoint URL and its PSK/token are read only from runtime
 secret files materialized from SOPS (`secrets/agent-git.yaml` ->
@@ -177,7 +182,9 @@ is on runtime tmpfs so a reboot lifts the pause automatically.
   retried after the retry cooldown while their current priority/push policy is
   valid, so stale failure state from old malformed priorities does not skip a
   fixed queued item; tasks whose current policy is still invalid stay queued
-  and are skipped until the operator re-routes them.
+  and are skipped until the operator re-routes them. Blocked entries remain
+  queued with `status: blocked` and wait for an operator retry (clear their
+  ledger entry or re-route the task) rather than being consumed or looping.
 - `subagents` is required and must be boolean: `false` forces a single segment,
   `true` lets the planner best-effort split into parallel subagent segments
   (one segment is still valid).

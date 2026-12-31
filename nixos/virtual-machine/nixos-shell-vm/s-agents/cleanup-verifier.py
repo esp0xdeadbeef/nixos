@@ -639,8 +639,8 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                 if expected == "done":
                     assert entry["status"] == "done", f"{name}: expected done, got {entry}"
                 elif expected == "blocked":
-                    assert entry["status"] == "failed" and entry.get("blocked") is True, (
-                        f"{name}: expected blocked failure, got {entry}"
+                    assert entry["status"] == "blocked" and entry.get("blocked") is True, (
+                        f"{name}: expected retained blocked task, got {entry}"
                     )
                 elif expected == "push-failed":
                     assert entry["status"] == "failed" and "mandatory git push" in entry.get("error", ""), (
@@ -655,7 +655,7 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                     remote = remote_queue(bare)
                     remote_tasks = remote.get("tasks", []) if isinstance(remote, dict) else remote
                     ids = [t.get("id") for t in remote_tasks if isinstance(t, dict)]
-                    if expected in {"done", "blocked"}:
+                    if expected == "done":
                         assert ids == [keep_task["id"]], (
                             f"{name}: consumed queue entry remained or other entries changed: ids={ids}"
                         )
@@ -679,7 +679,7 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
                             )
                     else:
                         assert ids == [task["id"], keep_task["id"]], (
-                            f"{name}: failed/unverified queue task must stay queued: ids={ids}"
+                            f"{name}: failed/blocked/unverified queue task must stay queued: ids={ids}"
                         )
                         assert remote_tasks == [task, keep_task], (
                             f"{name}: retained queue entries were modified"
@@ -696,7 +696,7 @@ def run_behavior_probes(source_path: Path) -> tuple[list[str], list[str]]:
             case("done-queue", "success", from_queue=True, expected="done", second_run=True)
             evidence.append("probe done-queue: PASS (queue entry deleted, kept entry intact, no relaunch)")
             case("blocked-queue", "blocked", from_queue=True, expected="blocked")
-            evidence.append("probe blocked-queue: PASS (queue entry deleted on BLOCKED)")
+            evidence.append("probe blocked-queue: PASS (queue entry retained on BLOCKED)")
             case(
                 "failed-queue",
                 "success",

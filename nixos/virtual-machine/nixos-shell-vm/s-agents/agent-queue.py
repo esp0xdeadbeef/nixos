@@ -3888,9 +3888,9 @@ def run_task(
                 ensure_working_tree_clean(repo_dir, cfg, askpass, cfg.psk_file)
                 # Remove the queue entry only after the deterministic checks,
                 # post-check, pre-prod validation and verified push have all
-                # succeeded. Failed/timed-out/unverified tasks stay queued for
-                # a cooldown retry instead of disappearing.
-                if from_queue:
+                # succeeded and the goal reached GOAL DONE. Failed/timed-out/
+                # blocked/unverified tasks stay queued instead of disappearing.
+                if from_queue and blocked_result is None:
                     ensure_clean_repo(
                         queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
                     )
@@ -3916,22 +3916,29 @@ def run_task(
                         raise
                     log.write(f"[{now()}] consumed task {task_id}\n")
                     log.flush()
+                elif from_queue:
+                    log.write(
+                        f"[{now()}] task blocked; keeping queue entry {task_id} "
+                        "for operator retry\n"
+                    )
+                    log.flush()
             with STATE_LOCK:
                 if blocked_result is not None:
                     state["tasks"][task_id].update(
                         {
-                            "status": "failed",
+                            "status": "blocked",
                             "finished_at": now(),
                             "exit_code": 0,
                             "commit": solution,
                             "spec_hash": spec_hash,
                             "goal_file": str(goal_path),
                             "blocked": True,
-                            "error": "goal extension accepted GOAL BLOCKED",
+                            "error": "goal extension accepted GOAL BLOCKED; task retained in queue",
                         }
                     )
                     log.write(
-                        f"[{now()}] task blocked commit={solution} spec={spec_hash}\n"
+                        f"[{now()}] task blocked commit={solution} spec={spec_hash} "
+                        "queue_retained=true\n"
                     )
                 else:
                     state["tasks"][task_id].update(
@@ -6135,10 +6142,28 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             goals_dir=trigger_dir3,
         )
         entry_bl = state_bl["tasks"][blocked_task2["id"]]
-        assert entry_bl["status"] == "failed" and entry_bl.get("blocked") is True
+        assert entry_bl["status"] == "blocked" and entry_bl.get("blocked") is True
         assert not blocked_source.exists(), "BLOCKED trigger remained in watch dir"
         assert not list(trigger_dir3.iterdir())
         assert record_count(record_bl) == 1
+
+        # BLOCKED queue task: blocker commit is pushed, but the queue entry is
+        # retained (not consumed) and not auto-retried as if it succeeded.
+        bare_bq, task_bq, state_bq, record_bq, _job_bq = run_case(
+            "blocked-queue", "blocked"
+        )
+        entry_bq = state_bq["tasks"][task_bq["id"]]
+        assert entry_bq["status"] == "blocked" and entry_bq.get("blocked") is True
+        assert task_retry_allowed(task_bq, entry_bq) is False, (
+            "blocked task must stay queued for operator retry, not auto-loop"
+        )
+        assert [t["id"] for t in json.loads(
+            read_bare_text(bare_bq, "agent-queue/queue.json")
+        )["tasks"]] == [task_bq["id"], keep_task["id"]], (
+            "BLOCKED queue task was consumed instead of retained"
+        )
+        assert record_count(record_bq) == 1
+        assert "queue_retained=true" in (work / "job-blocked-queue" / "worker.log").read_text(encoding="utf-8")
 
         # Every queue phase selected deepseek-flash and the default ladder used
         # deepseek-flash only; reject any legacy pro model setting.

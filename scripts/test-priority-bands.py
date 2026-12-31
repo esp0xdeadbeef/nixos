@@ -105,6 +105,26 @@ def main() -> int:
     ):
         assert checker_rc(bad) != 0, f"checker accepted invalid task: {bad}"
 
+    # Queue lane validation: P200-P999 only in testing-queue.json; P000-P199
+    # must not be placed in the testing queue (otherwise the worker looks in
+    # the wrong queue file and rejects the task as already consumed).
+    assert checker.validate(
+        "agent-queue/queue.json",
+        json.dumps({"tasks": [dict(base, priority="P100", branch="preprod/example-task")]}),
+    ) == 0
+    assert checker.validate(
+        "agent-queue/testing-queue.json",
+        json.dumps({"tasks": [dict(base, priority="P200", branch="testing")]}),
+    ) == 0
+    assert checker.validate(
+        "agent-queue/queue.json",
+        json.dumps({"tasks": [dict(base, priority="P200", branch="testing")]}),
+    ) != 0, "P200 accepted in main queue"
+    assert checker.validate(
+        "agent-queue/testing-queue.json",
+        json.dumps({"tasks": [dict(base, priority="P100", branch="preprod/example-task")]}),
+    ) != 0, "P100 accepted in testing queue"
+
     # Both queue files are fully migrated and accepted by the commit gate.
     for rel in checker.QUEUE_FILES:
         raw = (ROOT / rel).read_text(encoding="utf-8")
