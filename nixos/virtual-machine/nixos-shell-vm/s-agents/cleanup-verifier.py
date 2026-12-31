@@ -1501,6 +1501,12 @@ def remediate_stale_state(
     finding_key = hashlib.sha256(
         ("|".join(finding_ids) or "clean").encode("utf-8")
     ).hexdigest()[:32]
+    # Fixer depth bounds one remediation chain. A distinct finding starts a
+    # new chain, otherwise a single past escalation would permanently disable
+    # fixer dispatch for all future stale-state incidents.
+    previous_fingerprint = rem_state.get("fingerprint")
+    if previous_fingerprint and previous_fingerprint != finding_key:
+        rem_state["fixer_depth"] = 0
 
     if not finding_ids:
         append_audit(
@@ -2254,6 +2260,19 @@ def selftest() -> int:
             f"{shlex.quote('import os,pathlib; pathlib.Path(' + repr(str(fixer_marker)) + ').write_text(os.environ.get("P0_CLEANUP_FIXER_CONTEXT", ""))')}"
         )
         before_locked = len(received)
+        locked_rem_state_file = work / "locked-remediation.json"
+        locked_rem_state_file.write_text(
+            json.dumps(
+                {
+                    "fingerprint": "previous-stale-finding",
+                    "fixer_depth": MAX_FIXER_DEPTH,
+                    "fixer_dispatch": {
+                        "previous-stale-finding": {"status": "dispatched"}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         try:
             rc = run_verification(
                 locked_repo,
@@ -2262,7 +2281,7 @@ def selftest() -> int:
                 jobs_dir=pass_jobs,
                 audit_file=locked_audit,
                 alert_cmd=alert_cmd,
-                remediation_state_file=work / "locked-remediation.json",
+                remediation_state_file=locked_rem_state_file,
                 quarantine_dir=work / "locked-quarantine",
                 lock_file=locked_lock,
                 repair_cmd=fixer_cmd,

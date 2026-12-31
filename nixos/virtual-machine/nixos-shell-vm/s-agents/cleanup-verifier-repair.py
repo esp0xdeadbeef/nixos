@@ -105,10 +105,18 @@ def repair_pending(
     ):
         return True
     # A failed repair task stays in the queue for retry (state status is
-    # terminal "failed", but the queue entry is still pending).
-    if any(task_id.startswith(PREFIX) for task_id in load_queue_ids(queue_file)):
+    # terminal "failed", but the queue entry is still pending). Ignore entries
+    # the ledger already consumed: a dirty/lagging persistent checkout can
+    # still show a completed repair task in its local queue file.
+    tasks = load_tasks(state_file)
+    for task_id in load_queue_ids(queue_file):
+        if not task_id.startswith(PREFIX):
+            continue
+        entry = tasks.get(task_id)
+        if isinstance(entry, dict) and entry.get("status") in {"done", "completed"}:
+            continue
         return True
-    for task_id, entry in load_tasks(state_file).items():
+    for task_id, entry in tasks.items():
         if not isinstance(task_id, str) or not task_id.startswith(PREFIX):
             continue
         if isinstance(entry, dict) and entry.get("status") not in TERMINAL_STATUSES:
@@ -213,15 +221,28 @@ def selftest() -> int:
             goals, state_file, stamp="20261230T120002Z", queue_file=queue_file
         ) is None
 
+        # A completed repair task still present in a lagging local queue file
+        # must not block future repair triggers forever.
+        state_file.write_text(
+            json.dumps({"tasks": {f"{PREFIX}-consumed": {"status": "done"}}}),
+            encoding="utf-8",
+        )
         queue_file.write_text(
-            json.dumps({"tasks": [{"id": "unrelated-task"}]}),
+            json.dumps({"tasks": [{"id": f"{PREFIX}-consumed"}]}),
             encoding="utf-8",
         )
         second = enqueue_repair(
             goals, state_file, stamp="20261230T120003Z", queue_file=queue_file
         )
-        assert second is not None and second.is_file()
+        assert second is not None and second.is_file(), (
+            "consumed repair entry in stale local queue blocked new repair"
+        )
         assert json.loads(second.read_text(encoding="utf-8"))["id"] != task["id"]
+
+        queue_file.write_text(
+            json.dumps({"tasks": [{"id": "unrelated-task"}]}),
+            encoding="utf-8",
+        )
 
         # Sanitized stale-state context from a bounded fixer dispatch is
         # embedded in the queued task, with URLs/credentials redacted.
