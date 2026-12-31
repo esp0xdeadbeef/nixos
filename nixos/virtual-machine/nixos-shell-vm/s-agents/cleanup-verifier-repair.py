@@ -11,6 +11,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -94,6 +96,50 @@ def load_queue_ids(queue_file: Path | None) -> set[str]:
     }
 
 
+def load_remote_queue_ids(queue_file: Path | None) -> set[str]:
+    """Read the same queue file from origin/main when git is available.
+
+    The repair helper runs on the persistent checkout, which can lag
+    origin/main (or be dirty). A failed repair task remains queued and is
+    retried by the worker, so a stale local queue must not hide it and cause a
+    duplicate repair trigger.
+    """
+    if queue_file is None or not queue_file.is_file():
+        return set()
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return set()
+    repo = queue_file.parent.parent
+    try:
+        rel = queue_file.relative_to(repo).as_posix()
+    except ValueError:
+        return set()
+    try:
+        proc = subprocess.run(
+            [git_bin, "-C", str(repo), "show", f"refs/remotes/origin/main:{rel}"],
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if proc.returncode != 0:
+        return set()
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return set()
+    tasks = data.get("tasks") if isinstance(data, dict) else data
+    if not isinstance(tasks, list):
+        return set()
+    return {
+        task.get("id")
+        for task in tasks
+        if isinstance(task, dict) and isinstance(task.get("id"), str)
+    }
+
+
 def repair_pending(
     goals_dir: Path,
     state_file: Path,
@@ -109,7 +155,8 @@ def repair_pending(
     # the ledger already consumed: a dirty/lagging persistent checkout can
     # still show a completed repair task in its local queue file.
     tasks = load_tasks(state_file)
-    for task_id in load_queue_ids(queue_file):
+    queued_ids = load_queue_ids(queue_file) | load_remote_queue_ids(queue_file)
+    for task_id in queued_ids:
         if not task_id.startswith(PREFIX):
             continue
         entry = tasks.get(task_id)
@@ -220,6 +267,56 @@ def selftest() -> int:
         assert enqueue_repair(
             goals, state_file, stamp="20261230T120002Z", queue_file=queue_file
         ) is None
+
+        # A failed repair task still pending on origin/main must block a new
+        # trigger even when the dirty local checkout's queue file lags behind.
+        git_repo = work / "lagging-repo"
+        (git_repo / "agent-queue").mkdir(parents=True)
+        remote_queue = git_repo / "agent-queue" / "queue.json"
+        pending_id = f"{PREFIX}-pending-remote"
+        remote_queue.write_text(
+            json.dumps({"tasks": [{"id": pending_id}]}),
+            encoding="utf-8",
+        )
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "repair-test",
+            "GIT_AUTHOR_EMAIL": "repair@test.localhost",
+            "GIT_COMMITTER_NAME": "repair-test",
+            "GIT_COMMITTER_EMAIL": "repair@test.localhost",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+        }
+        subprocess.run(
+            ["git", "-C", str(git_repo), "init", "-q", "-b", "main"],
+            env=git_env, check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(git_repo), "add", "-A"], env=git_env, check=True
+        )
+        subprocess.run(
+            ["git", "-C", str(git_repo), "commit", "-q", "-m", "remote pending"],
+            env=git_env, check=True,
+        )
+        subprocess.run(
+            [
+                "git", "-C", str(git_repo), "update-ref",
+                "refs/remotes/origin/main", "HEAD",
+            ],
+            env=git_env, check=True,
+        )
+        # Local working tree lags: pending task is absent locally.
+        remote_queue.write_text(
+            json.dumps({"tasks": [{"id": "unrelated-local-task"}]}),
+            encoding="utf-8",
+        )
+        state_file.write_text(
+            json.dumps({"tasks": {pending_id: {"status": "failed"}}}),
+            encoding="utf-8",
+        )
+        assert enqueue_repair(
+            goals, state_file, stamp="20261230T120002Z", queue_file=remote_queue
+        ) is None, "pending remote repair task did not dedupe trigger"
 
         # A completed repair task still present in a lagging local queue file
         # must not block future repair triggers forever.

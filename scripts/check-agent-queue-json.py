@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -156,8 +157,46 @@ def validate(path: str, raw: str) -> int:
                 errors.append(
                     f"{label}: optional metadata '{field}' must be a non-empty string or list of strings"
                 )
+        push = task.get("push")
+        if push is not None and not isinstance(push, bool):
+            errors.append(f"{label}: optional push must be a boolean")
+        timeout_seconds = task.get("timeout_seconds")
+        if timeout_seconds is not None:
+            if isinstance(timeout_seconds, bool):
+                errors.append(
+                    f"{label}: optional timeout_seconds must be a positive number"
+                )
+            else:
+                try:
+                    timeout_value = float(timeout_seconds)
+                except (TypeError, ValueError):
+                    timeout_value = -1.0
+                if not math.isfinite(timeout_value) or timeout_value <= 0:
+                    errors.append(
+                        f"{label}: optional timeout_seconds must be a positive number"
+                    )
+        for field in ("verify_hosts", "verify_units"):
+            value = task.get(field)
+            if value is None:
+                continue
+            values = [value] if isinstance(value, str) else value
+            if not isinstance(values, list) or not all(
+                isinstance(item, str) and item.strip() for item in values
+            ):
+                errors.append(
+                    f"{label}: optional '{field}' must be a non-empty string or list of strings"
+                )
         task_text = task.get("task")
         acceptance = task.get("acceptance")
+        if isinstance(task_text, str) and isinstance(acceptance, str):
+            compact_task = "".join(task_text.split())
+            compact_acceptance = "".join(acceptance.split())
+            if len(compact_task) < 8:
+                errors.append(f"{label}: task text is trivial or too short")
+            if len(compact_acceptance) < 8:
+                errors.append(f"{label}: acceptance text is trivial or too short")
+            if len(compact_task) + len(compact_acceptance) < 20:
+                errors.append(f"{label}: task and acceptance together are too short")
         if isinstance(task_text, str) and len(task_text) > MAX_RECOMMENDED_CHARS:
             print(
                 f"{path}: warning: {label} task is {len(task_text)} chars "

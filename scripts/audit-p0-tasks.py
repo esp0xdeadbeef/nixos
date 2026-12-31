@@ -379,16 +379,22 @@ def worker_log_done_evidence(
 ) -> tuple[bool, str]:
     """Require this task's worker.log with a matching final task-done marker."""
     text = log_path.read_text(encoding="utf-8", errors="replace")
-    if not re.search(
-        rf"(?:^|\] )starting task {re.escape(task_id)}(?:\s|$)",
-        text,
-        re.MULTILINE,
-    ):
+    starts = list(
+        re.finditer(
+            rf"(?:^|\] )starting task {re.escape(task_id)}(?:\s|$)",
+            text,
+            re.MULTILINE,
+        )
+    )
+    if not starts:
         return False, f"worker.log does not record starting task {task_id}: {log_path}"
+    # Only the final run in this log counts: an earlier successful run must
+    # not hide a later restart/attempt that never recorded task done.
+    tail = text[starts[-1].start():]
     done_matches = list(
         re.finditer(
             r"^\[[^\n]+\] task done(?:\s+commit=([0-9a-fA-F]{7,40}))?(?:\s|$)",
-            text,
+            tail,
             re.MULTILINE,
         )
     )
@@ -399,7 +405,7 @@ def worker_log_done_evidence(
     terminal = list(
         re.finditer(
             r"^\[[^\n]+\] task (done|failed|blocked)(?:[\s:]|$)",
-            text,
+            tail,
             re.MULTILINE,
         )
     )

@@ -17,6 +17,7 @@ let
     name = "s-agents-p0-cleanup-verifier-repair";
     runtimeInputs = [
       pkgs.python3
+      pkgs.git
       pkgs.coreutils
     ];
     text = ''
@@ -79,6 +80,7 @@ in
     unitConfig.RequiresMountsFor = [ "/persist" "/persist/agent-queue" ];
     path = [
       pkgs.python3
+      pkgs.git
       pkgs.coreutils
     ];
     environment = {

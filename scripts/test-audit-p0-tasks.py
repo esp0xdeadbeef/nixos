@@ -414,6 +414,30 @@ def main() -> int:
     assert not two_markers_ok, (
         f"final mismatched done marker accepted: {two_markers_note}"
     )
+    restarted_dir = work / "restarted-job"
+    restarted_dir.mkdir()
+    (restarted_dir / "worker.log").write_text(
+        "starting task p0-restarted repo nixos\n"
+        f"[2026-01-01T00:00:00+00:00] task done commit={solution}\n"
+        "starting task p0-restarted repo nixos\n"
+        "[2026-01-01T00:01:00+00:00] attempt 1/7 level=off\n",
+        encoding="utf-8",
+    )
+    restarted_ok, restarted_note = audit.acceptance_evidence(
+        "p0-restarted",
+        {
+            "status": "done",
+            "job_dir": str(restarted_dir),
+            "commit": solution,
+        },
+        jobs,
+        None,
+        solution,
+        repo,
+    )
+    assert not restarted_ok, (
+        f"truncated later restart accepted earlier done marker: {restarted_note}"
+    )
 
     # Immutable task text may mention a public URL; extra URLs/credentials in
     # the written goal still fail closed.

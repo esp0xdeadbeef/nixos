@@ -102,8 +102,24 @@ def main() -> int:
         dict(base, priority="P999", branch="main"),
         dict(base, priority="P999", branch="testing", notify=[""]),
         dict(base, priority="P100", branch="preprod/x", linked_issue=7),
+        dict(base, priority="P000", task="short"),
+        dict(base, priority="P000", acceptance="ok"),
+        dict(base, priority="P000", timeout_seconds=0),
+        dict(base, priority="P000", timeout_seconds=True),
+        dict(base, priority="P000", timeout_seconds="not-a-number"),
+        dict(base, priority="P000", push="yes"),
+        dict(base, priority="P000", verify_hosts=""),
+        dict(base, priority="P000", verify_units=[1]),
     ):
         assert checker_rc(bad) != 0, f"checker accepted invalid task: {bad}"
+    assert checker_rc(dict(
+        base,
+        priority="P000",
+        push=False,
+        timeout_seconds=30,
+        verify_hosts=["s-agents"],
+        verify_units=["agent-queue"],
+    )) == 0
 
     # Queue lane validation: P200-P999 only in testing-queue.json; P000-P199
     # must not be placed in the testing queue (otherwise the worker looks in

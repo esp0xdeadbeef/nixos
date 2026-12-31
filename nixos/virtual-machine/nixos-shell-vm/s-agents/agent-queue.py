@@ -724,6 +724,8 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
     Stale failed state from an old malformed-priority revision must not keep a
     now-valid queued item skipped forever. A failed task stays in the queue
     until it passes its test gates; this cooldown prevents a tight retry loop.
+    Permanently invalid task/goal policy is skipped until the queue is fixed
+    instead of burning a worker slot on the same rejection every cooldown.
     """
     if entry is None:
         return True
@@ -731,7 +733,10 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
         return False
     try:
         validate_task_push_policy(task)
-    except PushPolicyError:
+        task_allows_subagents(task)
+        validate_goal_task(task)
+        task_timeout_seconds(task)
+    except (PushPolicyError, GoalRejected):
         return False
     finished = entry.get("finished_at")
     if isinstance(finished, str) and finished.strip():
@@ -4868,17 +4873,33 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "p0-b", "p0-d", "p1-a", "p1-e", "p2-c", "p2-f"
         ], f"band ordering/FIFO wrong: {ordered}"
 
-        assert task_retry_allowed({"priority": "P001"}, None) is True
+        retry_task = {
+            "id": "retry-policy-task",
+            "repo": "nixos",
+            "priority": "P001",
+            "subagents": False,
+            "task": "Retry a failed queued task after cooldown.",
+            "acceptance": "Show the check output after retry.",
+        }
+        assert task_retry_allowed(retry_task, None) is True
         assert task_retry_allowed(
-            {"priority": "P001"},
+            retry_task,
             {"status": "failed", "error": "push policy rejected: non-P0 priority P1"},
         ) is True
         assert task_retry_allowed(
-            {"priority": "P100", "branch": "main"},
+            dict(retry_task, priority="P100", branch="main"),
             {"status": "failed", "error": "push policy rejected: stale"},
         ) is False
-        assert task_retry_allowed({"priority": "P001"}, {"status": "done"}) is False
-        assert task_retry_allowed({"priority": "P001"}, {"status": "running"}) is False
+        assert task_retry_allowed(retry_task, {"status": "done"}) is False
+        assert task_retry_allowed(retry_task, {"status": "running"}) is False
+        for invalid_retry in (
+            {k: v for k, v in retry_task.items() if k != "subagents"},
+            dict(retry_task, acceptance="ok"),
+            dict(retry_task, timeout_seconds=0),
+        ):
+            assert task_retry_allowed(
+                invalid_retry, {"status": "failed", "error": "goal rejected"}
+            ) is False, f"permanently invalid task was retried: {invalid_retry}"
         failed_trigger_task = {
             "id": "trigger-retry",
             "repo": "nixos",
@@ -4907,7 +4928,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ) is False
         recent_failure = datetime.now(timezone.utc).isoformat(timespec="seconds")
         assert task_retry_allowed(
-            {"priority": "P001"},
+            retry_task,
             {"status": "failed", "finished_at": recent_failure},
         ) is False
         old_failure = datetime.fromtimestamp(
@@ -4915,7 +4936,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             timezone.utc,
         ).isoformat(timespec="seconds")
         assert task_retry_allowed(
-            {"priority": "P001"},
+            retry_task,
             {"status": "failed", "finished_at": old_failure},
         ) is True
 
