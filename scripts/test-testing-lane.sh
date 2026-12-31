@@ -34,9 +34,12 @@ root = Path(sys.argv[5])
 
 for name in ("s-k3s-sigma-prod", "s-infra", "s-nebula", "s-agents", "s-router-vpn-egress", "s-gameserver"):
     assert sigma[name]["startOnBoot"] is True, (name, sigma[name])
-for name in ("s-k3s-sigma", "s-k3s-sigma-testing", "s-k3s-tau", "s-k3s-tau-testing", "s-router-clab", "s-router-nixos", "s-router-test-clients", "s-test", "s-testing-lowprio"):
+for name in ("s-k3s-sigma", "s-k3s-sigma-testing", "s-router-clab", "s-router-nixos", "s-router-test-clients", "s-test", "s-testing-lowprio"):
     assert name in sigma, f"s-sigma missing {name}"
     assert sigma[name]["startOnBoot"] is False, f"{name} unexpectedly starts on boot"
+# s-tau's k3s guests are excluded from s-sigma's generation closure.
+for name in ("s-k3s-tau", "s-k3s-tau-prod", "s-k3s-tau-testing"):
+    assert name not in sigma, f"s-sigma unexpectedly carries s-tau guest {name}"
 assert sigma["s-testing-lowprio"]["serviceConfig"]["Nice"] == 19
 assert sigma["s-testing-lowprio"]["serviceConfig"]["CPUWeight"] == 10
 assert sigma["s-testing-lowprio"]["serviceConfig"]["IOWeight"] == 10
