@@ -3316,11 +3316,15 @@ def cleanup_consumed_trigger(
     if source_path is None:
         return
     try:
-        if source_path.exists() and (
-            archive_path is None or archive_path.exists()
-        ):
+        if archive_path is None or not archive_path.exists():
+            return
+        if not source_path.exists():
+            return
+        # Only remove the original file if it is the archived inode; a fresh
+        # trigger reusing the same filename is pending work and must stay.
+        if os.path.samefile(source_path, archive_path):
             source_path.unlink()
-    except FileNotFoundError:
+    except (FileNotFoundError, OSError):
         return
 
 
@@ -3890,12 +3894,12 @@ def run_task(
                 # post-check, pre-prod validation and verified push have all
                 # succeeded and the goal reached GOAL DONE. Failed/timed-out/
                 # blocked/unverified tasks stay queued instead of disappearing.
-                if from_queue and blocked_result is None:
+                if blocked_result is None:
                     ensure_clean_repo(
                         queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
                     )
                     try:
-                        consume_queue_entry(
+                        consumed = consume_queue_entry(
                             task_id,
                             queue_repo_dir,
                             queue_branch,
@@ -3914,8 +3918,15 @@ def run_task(
                                 f"queue consume failed: {msg}"
                             ) from exc
                         raise
-                    log.write(f"[{now()}] consumed task {task_id}\n")
-                    log.flush()
+                    if consumed is not None:
+                        log.write(f"[{now()}] consumed task {task_id}\n")
+                        log.flush()
+                    elif not from_queue:
+                        log.write(
+                            f"[{now()}] trigger task {task_id} not in queue; "
+                            "nothing to consume\n"
+                        )
+                        log.flush()
                 elif from_queue:
                     log.write(
                         f"[{now()}] task blocked; keeping queue entry {task_id} "
@@ -6051,6 +6062,13 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
         cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
         assert not claimed_source.exists()
+        # A fresh trigger reusing the claimed filename during the run is new
+        # pending work and must not be deleted by the old run's cleanup.
+        fresh_trigger = trigger_dir / "task.json"
+        fresh_trigger.write_text(json.dumps(trigger_task) + "\n", encoding="utf-8")
+        cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
+        assert fresh_trigger.exists(), "cleanup deleted a fresh trigger with same filename"
+        fresh_trigger.unlink()
         unrelated = trigger_dir / "operator-note.txt"
         unrelated.write_text("keep me\n", encoding="utf-8")
         cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
@@ -6152,6 +6170,44 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert not blocked_source.exists(), "BLOCKED trigger remained in watch dir"
         assert not list(trigger_dir3.iterdir())
         assert record_count(record_bl) == 1
+
+        # Explicit trigger retry of a still-queued task: on GOAL DONE the
+        # matching queue entry must be consumed instead of left behind as
+        # stale done work in the queue.
+        queued_retry_task = dict(goal_task_base)
+        queued_retry_task["id"] = "goal-trigger-queued-retry"
+        bare_tq, _root_tq = make_goal_repo(
+            "trigger-queued-retry", [queued_retry_task, keep_task]
+        )
+        trigger_dir4 = work / "trigger-goals-queued-retry"
+        trigger_dir4.mkdir(parents=True, exist_ok=True)
+        (trigger_dir4 / "queued-retry.json").write_text(
+            json.dumps(queued_retry_task), encoding="utf-8"
+        )
+        os.environ["FAKE_PI_MODE"] = "success"
+        record_tq = work / "record-trigger-queued-retry.jsonl"
+        os.environ["FAKE_PI_RECORD"] = str(record_tq)
+        claimed_tq = claim_trigger_file(trigger_dir4)
+        assert claimed_tq is not None
+        tq_task, tq_job, tq_source, tq_archive = claimed_tq
+        state_tq: dict = {"tasks": {}}
+        run_task(
+            tq_task,
+            state_tq,
+            job_dir=tq_job,
+            from_queue=False,
+            trigger_source=tq_source,
+            trigger_archive=tq_archive,
+            goals_dir=trigger_dir4,
+        )
+        assert state_tq["tasks"][tq_task["id"]]["status"] == "done", state_tq
+        assert [t["id"] for t in json.loads(
+            read_bare_text(bare_tq, "agent-queue/queue.json")
+        )["tasks"]] == [keep_task["id"]], (
+            "trigger retry of a queued task left the consumed queue entry behind"
+        )
+        assert not list(trigger_dir4.iterdir())
+        assert record_count(record_tq) == 1
 
         # BLOCKED queue task: blocker commit is pushed, but the queue entry is
         # retained (not consumed) and not auto-retried as if it succeeded.
