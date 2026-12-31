@@ -55,7 +55,10 @@ in
       User = "deadbeef";
       Group = "users";
       WorkingDirectory = "/persist/agent-queue";
-      TimeoutStartSec = "300";
+      # Worker selftest + behavior probes can exceed 5 min while the queue is
+      # saturated with parallel pi agents; do not kill the verifier before it
+      # can write its audit/alert record.
+      TimeoutStartSec = "900";
       Nice = 10;
     };
     script = ''

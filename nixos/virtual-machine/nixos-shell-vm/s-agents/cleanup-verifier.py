@@ -59,6 +59,11 @@ CREDENTIAL_RE = re.compile(
 )
 TERMINAL_STATUSES = {"done", "failed", "blocked", "completed"}
 STALE_QUEUE_STATUSES = {"done", "completed"}
+# The worker selftest can take several minutes while the queue is saturated
+# with parallel pi agents; keep it below the systemd unit timeout but generous.
+WORKER_SELFTEST_TIMEOUT_SECONDS = int(
+    os.environ.get("AGENT_QUEUE_WORKER_SELFTEST_TIMEOUT_SECONDS", "600")
+)
 
 
 def now() -> str:
@@ -273,7 +278,9 @@ def static_review(source_text: str) -> list[str]:
     return findings
 
 
-def run_worker_selftest(source_path: Path, timeout: int = 180) -> tuple[bool, str]:
+def run_worker_selftest(
+    source_path: Path, timeout: int = WORKER_SELFTEST_TIMEOUT_SECONDS
+) -> tuple[bool, str]:
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
@@ -1022,6 +1029,11 @@ def start_mock_smtp() -> tuple[socket.socket, int, list[dict], threading.Event, 
 
 
 def selftest() -> int:
+    if "AGENT_QUEUE_WORKER_SELFTEST_TIMEOUT_SECONDS" not in os.environ:
+        assert WORKER_SELFTEST_TIMEOUT_SECONDS >= 600, (
+            "default worker selftest timeout is too short under load: "
+            f"{WORKER_SELFTEST_TIMEOUT_SECONDS}s"
+        )
     script_dir = Path(__file__).resolve().parent
     source = Path(
         os.environ.get(
