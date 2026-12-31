@@ -719,17 +719,16 @@ def validate_task_push_policy(task: dict) -> tuple[str, str]:
 
 
 def task_retry_allowed(task: dict, entry: dict | None) -> bool:
-    """Retry failed queued tasks only after a cooldown and valid policy.
+    """Launch new or retry failed queued tasks only with a valid policy.
 
     Stale failed state from an old malformed-priority revision must not keep a
     now-valid queued item skipped forever. A failed task stays in the queue
     until it passes its test gates; this cooldown prevents a tight retry loop.
     Permanently invalid task/goal policy is skipped until the queue is fixed
-    instead of burning a worker slot on the same rejection every cooldown.
+    instead of burning a worker slot on the same rejection every cooldown,
+    including for a brand-new malformed queue entry with no ledger state yet.
     """
-    if entry is None:
-        return True
-    if entry.get("status") != "failed":
+    if entry is not None and entry.get("status") != "failed":
         return False
     try:
         validate_task_push_policy(task)
@@ -738,6 +737,8 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
         task_timeout_seconds(task)
     except (PushPolicyError, GoalRejected):
         return False
+    if entry is None:
+        return True
     finished = entry.get("finished_at")
     if isinstance(finished, str) and finished.strip():
         try:
@@ -4900,6 +4901,9 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             assert task_retry_allowed(
                 invalid_retry, {"status": "failed", "error": "goal rejected"}
             ) is False, f"permanently invalid task was retried: {invalid_retry}"
+            assert task_retry_allowed(invalid_retry, None) is False, (
+                f"brand-new invalid queue task was launched: {invalid_retry}"
+            )
         failed_trigger_task = {
             "id": "trigger-retry",
             "repo": "nixos",
