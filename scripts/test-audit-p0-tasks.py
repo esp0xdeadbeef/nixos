@@ -100,6 +100,47 @@ def main() -> int:
             "commit": ("HEAD" if tid == "p0-done" else None),
         }
 
+    # A blocked task edited in the queue by the operator after its run must
+    # keep its historical goal snapshot valid when the recorded spec_hash
+    # still matches the goal/context files the worker ran.
+    edited_tid = "p0-blocked-edited"
+    tasks.append(
+        {
+            "id": edited_tid,
+            "repo": "nixos",
+            "priority": "P000",
+            "subagents": False,
+            "task": "Updated operator task text.",
+            "acceptance": "Updated acceptance criteria.",
+        }
+    )
+    edited_job = jobs / f"{edited_tid}-1"
+    edited_job.mkdir()
+    edited_goal = (
+        "# Immutable P0 goal\n\n"
+        "## Task (immutable)\nOld operator task text.\n\n"
+        "## Acceptance (immutable)\nOld acceptance criteria.\n\n"
+        "## Execution rules (immutable)\nPush to main.\n"
+    )
+    edited_context = (
+        "===== BEGIN MANDATORY P0 DOC docs/agent-watchers.md =====\n"
+        "watchers fixture\n"
+        "===== END MANDATORY P0 DOC docs/agent-watchers.md =====\n"
+    )
+    (edited_job / "goal.md").write_text(edited_goal, encoding="utf-8")
+    (edited_job / "p0-context.md").write_text(edited_context, encoding="utf-8")
+    edited_spec = __import__("hashlib").sha256(
+        (edited_goal + edited_context).encode("utf-8")
+    ).hexdigest()
+    state_tasks[edited_tid] = {
+        "status": "blocked",
+        "job_dir": str(edited_job),
+        "goal_file": str(edited_job / "goal.md"),
+        "context_file": str(edited_job / "p0-context.md"),
+        "spec_hash": edited_spec,
+        "finished_at": "2026-01-01T00:00:00+00:00",
+    }
+
     # Real solution commit for p0-done, pushed to remote main.
     (repo / "solution.txt").write_text("done\n", encoding="utf-8")
     git(repo, "add", "-A")
@@ -135,6 +176,14 @@ def main() -> int:
     (repo / "docs").mkdir(parents=True, exist_ok=True)
     (repo / "docs" / "p0-breakglass.md").write_text("docs\n", encoding="utf-8")
     (repo / "docs" / "p0-context.md").write_text("context\n", encoding="utf-8")
+    (repo / "docs" / "agent-watchers.md").write_text("watchers\n", encoding="utf-8")
+    worker_source = (
+        repo / "nixos" / "virtual-machine" / "nixos-shell-vm" / "s-agents" / "agent-queue.py"
+    )
+    worker_source.parent.mkdir(parents=True, exist_ok=True)
+    worker_source.write_text(
+        'P0_MANDATORY_DOCS = ("docs/agent-watchers.md",)\n', encoding="utf-8"
+    )
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "fix: align p0-cleanup-verifier and audit-p0-tasks docs", "-m",
         "Update docs/p0-breakglass.md, docs/p0-context.md and p0-cleanup-verifier.service notes.")
@@ -175,6 +224,10 @@ def main() -> int:
     assert "acceptance: PASS" in blocks["p0-done"], blocks["p0-done"]
     assert "main: PASS" in blocks["p0-done"], blocks["p0-done"]
     assert "remote: PASS" in blocks["p0-done"], blocks["p0-done"]
+    assert "goal-spec: PASS" in blocks[edited_tid], blocks[edited_tid]
+    assert "goal-spec: FAIL" not in blocks[edited_tid], blocks[edited_tid]
+    assert "spec-binding: PASS spec_hash" in blocks[edited_tid], blocks[edited_tid]
+    assert "acceptance: GAP task status=blocked" in blocks[edited_tid], blocks[edited_tid]
 
     for phantom in ("p0-tasks", "p0-breakglass", "p0-context", "p0-cleanup-verifier"):
         assert phantom not in blocks, f"phantom task {phantom} appeared in audit: {out}"

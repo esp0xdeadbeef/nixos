@@ -625,8 +625,28 @@ def main(argv: list[str] | None = None) -> int:
             candidate_goal = Path(str(entry["goal_file"]))
         elif entry.get("job_dir") and (Path(str(entry["job_dir"])) / "goal.md").is_file():
             candidate_goal = Path(str(entry["job_dir"])) / "goal.md"
+        candidate_context = None
+        if tid == current_task_id and context_file is not None:
+            candidate_context = context_file
+        elif entry.get("context_file"):
+            candidate_context = Path(str(entry["context_file"]))
+        elif entry.get("job_dir") and (Path(str(entry["job_dir"])) / "p0-context.md").is_file():
+            candidate_context = Path(str(entry["job_dir"])) / "p0-context.md"
         if candidate_goal is not None:
             spec_ok, spec_note = goal_file_check(candidate_goal, queue_task or {})
+            if not spec_ok and spec_note == "goal file does not contain immutable task text":
+                # A queued failed/blocked task may be edited by the operator
+                # after the run was snapshotted. If the recorded spec hash still
+                # proves the goal/context files are the ones the worker ran,
+                # validate those historical snapshots instead of comparing
+                # them to the newer queue text.
+                snapshot_ok, _snapshot_note = recorded_spec_check(
+                    candidate_goal, candidate_context, entry
+                )
+                if snapshot_ok:
+                    spec_ok, spec_note = goal_file_check(candidate_goal, {})
+                    if spec_ok:
+                        spec_note += " (queue task updated after recorded snapshot)"
             if spec_ok:
                 emit(f"  goal-spec: PASS {spec_note}")
             else:
@@ -639,13 +659,6 @@ def main(argv: list[str] | None = None) -> int:
             )
             task_gap = True
 
-        candidate_context = None
-        if tid == current_task_id and context_file is not None:
-            candidate_context = context_file
-        elif entry.get("context_file"):
-            candidate_context = Path(str(entry["context_file"]))
-        elif entry.get("job_dir") and (Path(str(entry["job_dir"])) / "p0-context.md").is_file():
-            candidate_context = Path(str(entry["job_dir"])) / "p0-context.md"
         if candidate_context is not None:
             ctx_ok, ctx_note = context_snapshot_check(candidate_context, required_context_docs)
             if ctx_ok:
