@@ -1,3 +1,18 @@
 {
-  "tasks": []
+  "tasks": [
+    {
+      "id": "p0-prod-neon-pins-eval-before-rollout",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Evaluate and prove the correct production pins and rendered network for s-router-neon-prod BEFORE any rollout, switch, or reboot; prod must stay online. Current running state: s-sigma booted gen 1446 (`/nix/store/nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a`), s-router-neon-prod-vm.service active with known-good prod image `4w2khgm...`; the old P000 reboot task is removed. Do NOT reboot s-sigma, stop/restart s-router-neon-prod or s-agents, change the system profile/boot generation, run SAT, perform a live rollout, touch s-gamma, read/decrypt/print SOPS values, or edit protected prod-network/prod or prod-network/current paths. First verify current prod state read-only via SSH/overlay to s-sigma and capture baseline (host/VM service, manager phase/current image, container/health/DHCP/WAN/overlay connectivity). Then evaluate the fixed production pipeline from the pinned repo with --no-write-lock-file --no-update-lock-file: verify s-router-neon-prod/renderers.nix passes deploymentHosts into vmNicsPlatformBinding and keeps its fail-closed uplink assertion; evaluate/build the exact s-router-neon-prod image non-activating; inspect rendered-host.json (uplinks trunk+upstream-core, 11 transitBridges, 57 netdevs/59 networks, physical eth0/eth1/br-lan-trunk/br-wan6 units, all extraVeths have matching 40-*.network units and bridge netdevs) and compare against the known-good gen 1446 image; verify the prod pins are the intended fixed `-prod` set (not a broken/mismatched legacy/prod combination); run targeted evals/tests and `nebula-overlay-check --selftest` plus overlay health checks (do not print public IPs/addresses; fix multi-WAN false-positive check if needed). Report exact commands/output and green evidence, then stop and propose an operator-approved staged rollout; do not execute rollout or reboot yourself.",
+      "acceptance": "Show baseline and post-eval evidence with exact commands and observed output: current prod remains online and unchanged (s-sigma gen 1446, s-router-neon-prod active, manager current image unchanged, overlay/DHCP/WAN health); non-activating eval/build of s-router-neon-prod proves deploymentHosts wiring, fail-closed assertion, correct prod pins, rendered-host topology (2 uplinks, 11 transit bridges, 57 netdevs/59 networks, physical eth0/eth1/bridges) and 40-*.network extraVeth attachments; comparison with known-good gen 1446 image and targeted eval/tests/selftests pass; no SOPS values/public IPs printed, no protected-path edits, no s-gamma changes, no reboot/prod stop/switch/SAT/rollout. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
+      "acceptance_checks": [
+        "concrete infra test run against affected host/service with exact commands and observed output"
+      ]
+    }
+  ]
 }
