@@ -59,8 +59,10 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
   with a redacted operator alert. Pass writes a pass record and sends no email.
 - Stale-state remediation (bounded, idempotent): when a stale consumed task
   remains in `queue.json`, a queue entry is marked terminal instead of deleted,
-  or a consumed/terminal trigger remains in `/persist/agent-queue/goals/` (a
-  crash leftover), the verifier runs, in order: (1) safe detection under the
+  or a consumed trigger (state `done`/`completed`) remains in
+  `/persist/agent-queue/goals/` (a crash leftover; failed retry and blocked
+  operator-retained triggers are legitimate pending work and are never
+  quarantined), the verifier runs, in order: (1) safe detection under the
   worker's own `/persist/agent-queue/.lock` (an exclusive non-blocking probe —
   an active worker fails the mutation closed, never touching running, valid
   pending, retry-cooldown or operator-owned/protected entries); (2) exactly one

@@ -837,7 +837,10 @@ def check_live_state(
                 continue
             state_entry = state_tasks.get(task_id)
             status = state_entry.get("status") if isinstance(state_entry, dict) else None
-            if status in TERMINAL_STATUSES or status == "running":
+            # Only consumed tasks are stale triggers. Failed tasks are retried
+            # and blocked tasks are retained for operator retry, so a new
+            # trigger for either is legitimate pending work, not a leftover.
+            if status in STALE_QUEUE_STATUSES:
                 findings.append(
                     f"consumed goal/trigger file remains in watched directory: "
                     f"file={entry_path.name} task={task_id} state_status={status}"
@@ -1232,7 +1235,7 @@ def prune_queue_entries(queue_path: Path, ids: set[str]) -> bool:
 
 
 def find_stale_triggers(goals_dir: Path, state_tasks: dict) -> list[tuple[Path, str, str]]:
-    """Return (path, task_id, state_status) for consumed/terminal triggers."""
+    """Return (path, task_id, state_status) for consumed triggers only."""
     stale: list[tuple[Path, str, str]] = []
     if not goals_dir.is_dir():
         return stale
@@ -1253,7 +1256,7 @@ def find_stale_triggers(goals_dir: Path, state_tasks: dict) -> list[tuple[Path, 
             continue
         state_entry = state_tasks.get(task_id)
         status = state_entry.get("status") if isinstance(state_entry, dict) else None
-        if status in TERMINAL_STATUSES or status == "running":
+        if status in STALE_QUEUE_STATUSES:
             stale.append((entry_path, task_id, status))
     return stale
 
@@ -2503,21 +2506,66 @@ def selftest() -> int:
         mixed_state.write_text(json.dumps({
             "tasks": {
                 "cooldown-task": {"status": "failed", "error": "retry later"},
+                "blocked-task": {"status": "blocked", "blocked": True},
                 "running-task": {"status": "running"},
                 "done-task": {"status": "done"},
             }
         }), encoding="utf-8")
-        mixed_repo = make_repo("mixed-repo", good_source, [
+        mixed_tasks = [
             {"id": "valid-pending", "repo": "nixos", "priority": "P000", "subagents": False, "task": "pending", "acceptance": "ok"},
             {"id": "cooldown-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "retry", "acceptance": "ok"},
+            {"id": "blocked-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "blocked", "acceptance": "ok"},
             {"id": "running-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "active", "acceptance": "ok"},
             {"id": "done-task", "repo": "nixos", "priority": "P000", "subagents": False, "task": "done", "acceptance": "ok"},
-        ])
-        mixed_findings, _ = check_live_state(mixed_repo, mixed_state, work / "mixed-goals", pass_jobs)
+        ]
+        mixed_repo = make_repo("mixed-repo", good_source, mixed_tasks)
+        mixed_goals = work / "mixed-goals"
+        mixed_goals.mkdir()
+        for trigger_task in mixed_tasks[1:]:
+            (mixed_goals / f"{trigger_task['id']}.json").write_text(
+                json.dumps(trigger_task), encoding="utf-8"
+            )
+        mixed_findings, _ = check_live_state(mixed_repo, mixed_state, mixed_goals, pass_jobs)
         assert any("done-task" in f for f in mixed_findings), "stale done-task not flagged"
         assert not any("valid-pending" in f for f in mixed_findings), "pending task wrongly flagged"
         assert not any("cooldown-task" in f for f in mixed_findings), "cooldown task wrongly flagged"
+        assert not any("blocked-task" in f for f in mixed_findings), "blocked task wrongly flagged"
         assert not any("running-task" in f for f in mixed_findings), "running task wrongly flagged"
+        assert not any(
+            f.startswith("consumed goal/trigger") and ("cooldown-task" in f or "blocked-task" in f)
+            for f in mixed_findings
+        ), f"retryable trigger flagged as consumed stale state: {mixed_findings}"
+        mixed_stale_triggers = find_stale_triggers(
+            mixed_goals,
+            {
+                "cooldown-task": {"status": "failed"},
+                "blocked-task": {"status": "blocked"},
+                "running-task": {"status": "running"},
+                "done-task": {"status": "done"},
+            },
+        )
+        assert [p.name for p, _tid, _s in mixed_stale_triggers] == ["done-task.json"], (
+            f"only consumed triggers may be quarantined: {mixed_stale_triggers}"
+        )
+        mixed_lock = work / "mixed.lock"
+        mixed_lock.write_text("", encoding="utf-8")
+        mixed_record = remediate_stale_state(
+            mixed_repo,
+            state_file=mixed_state,
+            goals_dir=mixed_goals,
+            audit_file=work / "mixed-audit.jsonl",
+            alert_cmd="true",
+            remediation_state_file=work / "mixed-remediation.json",
+            quarantine_dir=work / "mixed-quarantine",
+            lock_file=mixed_lock,
+            repair_cmd="true",
+        )
+        assert mixed_record["quarantined"] == ["done-task.json"], mixed_record
+        assert {
+            p.name for p in mixed_goals.iterdir()
+        } == {"cooldown-task.json", "blocked-task.json", "running-task.json"}, (
+            "remediation quarantined a failed/blocked pending trigger"
+        )
 
         # Protected/operator entry preserved verbatim through remediation.
         protect_entry = {
