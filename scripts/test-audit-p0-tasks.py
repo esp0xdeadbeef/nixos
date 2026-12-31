@@ -206,6 +206,25 @@ def main() -> int:
         assert "acceptance: PASS" not in explicit_block[tid], explicit_block[tid]
         assert "acceptance: GAP" in explicit_block[tid], explicit_block[tid]
 
+    # A job directory for a longer task id sharing this task's prefix must not
+    # satisfy acceptance evidence (p0-done must not match p0-done-extra-*).
+    prefix_jobs = work / "prefix-jobs"
+    other_job = prefix_jobs / "p0-done-extra-123456"
+    other_job.mkdir(parents=True)
+    (other_job / "worker.log").write_text(
+        "starting task p0-done-extra\n[2026-01-01T00:00:00+00:00] task done commit=deadbeef\n",
+        encoding="utf-8",
+    )
+    prefix_ok, prefix_note = audit.acceptance_evidence(
+        "p0-done",
+        {"status": "done"},
+        prefix_jobs,
+        None,
+        None,
+        repo,
+    )
+    assert not prefix_ok, f"prefix-colliding job log satisfied acceptance: {prefix_note}"
+
     # Unit-level guard: consume commits are filtered from history evidence and
     # filename-like prose is filtered by the canonical allowed task IDs.
     history = audit.history_task_ids(repo)

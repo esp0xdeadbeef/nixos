@@ -266,6 +266,9 @@ def acceptance_evidence(
         candidates = sorted(jobs_dir.glob(f"{task_id}-*"), reverse=True)
         checked_logs: list[Path] = []
         for candidate in candidates:
+            suffix = candidate.name[len(task_id) + 1 :] if candidate.name.startswith(task_id + "-") else ""
+            if not suffix.isdigit():
+                continue
             log_path = candidate / "worker.log"
             if not log_path.is_file():
                 continue

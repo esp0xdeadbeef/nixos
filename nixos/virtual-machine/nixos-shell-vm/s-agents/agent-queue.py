@@ -3414,7 +3414,7 @@ def poll_queue(state: dict) -> list[dict] | None:
             testing_result = read_testing_queue()
             with STATE_LOCK:
                 state["testing_queue"] = {"status": "ok", "at": now()}
-        except InternalGitError as exc:
+        except (InternalGitError, RuntimeError) as exc:
             reason = sanitize_reason(str(exc)) or "testing queue unavailable"
             print(
                 f"[{now()}] testing queue unavailable (keeping main queue): {reason}",
@@ -3443,7 +3443,7 @@ def poll_queue(state: dict) -> list[dict] | None:
             state["endpoint"] = {"status": "ok", "at": now()}
         save_state(state)
         return combined
-    except InternalGitError as exc:
+    except (InternalGitError, RuntimeError) as exc:
         reason = sanitize_reason(str(exc)) or "queue endpoint unavailable"
         print(
             f"[{now()}] queue endpoint unavailable (retrying): {reason}",
@@ -3897,15 +3897,22 @@ def run_task(
                 )
             log.write(f"[{now()}] goal rejected: {reason}\n")
         except InternalGitError as exc:
-            reason = sanitize_reason(str(exc))
+            reason = sanitize_reason(str(exc)) or "queue endpoint unavailable"
             with STATE_LOCK:
-                state["tasks"].pop(task_id, None)
+                state["tasks"][task_id].update(
+                    {
+                        "status": "failed",
+                        "finished_at": now(),
+                        "error": reason[:1000],
+                        "endpoint_error": True,
+                    }
+                )
                 state["endpoint"] = {
                     "status": "blocked",
-                    "reason": reason or "queue endpoint unavailable",
+                    "reason": reason,
                     "at": now(),
                 }
-            log.write(f"[{now()}] queue endpoint unavailable (retrying): {reason}\n")
+            log.write(f"[{now()}] task failed: {reason}\n")
         except Exception as exc:
             reason = sanitize_reason(str(exc))
             with STATE_LOCK:
@@ -4141,7 +4148,7 @@ def selftest() -> int:
                 elif self.path.split("?", 1)[0] == (
                     "/api/v1/repos/owner/nixos/raw/agent-queue/queue.json"
                 ):
-                    body = queue_payload
+                    body = http_state.get("queue_body", queue_payload)
                     code = 200
                 else:
                     body = b"not found"
@@ -4171,6 +4178,17 @@ def selftest() -> int:
         http_state["accepted"] = {previous_psk}
         tasks = read_queue()
         assert len(tasks) == 1 and tasks[0]["id"] == "selftest"
+
+        # Malformed queue JSON must fail closed as a retried endpoint error,
+        # not crash the long-running worker process.
+        http_state["queue_body"] = b"{not valid json"
+        http_state["accepted"] = {active_psk}
+        state_bad_json: dict = {"tasks": {}}
+        assert poll_queue(state_bad_json) is None
+        assert state_bad_json["endpoint"]["status"] == "blocked"
+        assert "not valid JSON" in state_bad_json["endpoint"]["reason"]
+        assert not PAUSE_FILE.exists()
+        http_state.pop("queue_body", None)
 
         # Unreachable configured internal endpoint is logged/retried and must
         # never self-pause the queue (only an explicit operator pause may).
@@ -5701,6 +5719,56 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ], "queue task was removed despite remote verification failure"
         assert record_count(record_rm) == 1
 
+        # A queue-consume push failure after the solution push must leave a
+        # failed state with a finish time (cooldown retry), not pop the entry
+        # and immediately relaunch the task in a tight loop.
+        def install_consume_fail_hook(bare_path: Path) -> None:
+            hook = bare_path / "hooks" / "pre-receive"
+            hook.write_text(
+                "#!/bin/sh\n"
+                "while read old new ref; do\n"
+                "  subj=$(git log -1 --pretty=%s \"$new\" 2>/dev/null || true)\n"
+                "  case \"$subj\" in\n"
+                "    chore\\(agent-queue\\):\\ consume\\ *) echo consume-rejected >&2; exit 1 ;;\n"
+                "  esac\n"
+                "done\n",
+                encoding="utf-8",
+            )
+            hook.chmod(0o755)
+
+        bare_cf, task_cf, state_cf, record_cf, job_cf = run_case(
+            "consume-failure",
+            "success",
+            setup=install_consume_fail_hook,
+        )
+        entry_cf = state_cf["tasks"][task_cf["id"]]
+        assert entry_cf["status"] == "failed", f"consume failure state wrong: {entry_cf}"
+        assert "queue consume failed" in entry_cf.get("error", ""), entry_cf
+        assert entry_cf.get("finished_at"), "consume failure missing finished_at cooldown"
+        assert entry_cf.get("job_dir") == str(job_cf)
+        assert task_retry_allowed(task_cf, entry_cf) is False, (
+            "consume failure would relaunch before retry cooldown"
+        )
+        assert [t["id"] for t in json.loads(read_bare_text(bare_cf, "agent-queue/queue.json"))["tasks"]] == [
+            task_cf["id"],
+            keep_task["id"],
+        ], "consume failure unexpectedly removed queue entry"
+        assert record_count(record_cf) == 1
+        cf_head = subprocess.run(
+            ["git", "--git-dir", str(bare_cf), "rev-parse", "main"],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.strip()
+        assert "chore(agent-queue): consume" not in subprocess.run(
+            ["git", "--git-dir", str(bare_cf), "log", "-1", "--pretty=%s", cf_head],
+            env=bare_env,
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout
+
         # Chunked RPC stdout must be reassembled into complete JSON lines even
         # when emissions arrive in fragments, without a reader thread/fd race.
         bare_ch, task_ch, state_ch, record_ch, job_ch = run_case(
@@ -5974,6 +6042,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
             "remote-mismatch, timeout, trivial-goal rejection, single-consumption, "
             "queue-entry retention until post-check/validation and atomic cleanup, "
+            "consume-failure cooldown state retention, malformed-queue retry, "
             "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene, "
             "foreign-repo mandatory doc fallback, bounded git timeout and chunked RPC fd cleanup"
         )
