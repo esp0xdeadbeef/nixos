@@ -23,6 +23,12 @@ DEFAULT_GOALS_DIR = Path(
     os.environ.get("AGENT_QUEUE_GOALS_DIR", str(DEFAULT_STATE_DIR / "goals"))
 )
 DEFAULT_STATE_FILE = DEFAULT_STATE_DIR / "state.json"
+DEFAULT_QUEUE_FILE = Path(
+    os.environ.get(
+        "P0_CLEANUP_REPAIR_QUEUE",
+        "/persist/home/deadbeef/github/nixos/agent-queue/queue.json",
+    )
+)
 PREFIX = "p0-cleanup-verifier-repair"
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 TERMINAL_STATUSES = {"done", "failed", "blocked", "completed"}
@@ -55,11 +61,36 @@ def load_tasks(state_file: Path) -> dict:
     return tasks if isinstance(tasks, dict) else {}
 
 
-def repair_pending(goals_dir: Path, state_file: Path) -> bool:
+def load_queue_ids(queue_file: Path | None) -> set[str]:
+    if queue_file is None or not queue_file.is_file():
+        return set()
+    try:
+        data = json.loads(queue_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    tasks = data.get("tasks") if isinstance(data, dict) else data
+    if not isinstance(tasks, list):
+        return set()
+    return {
+        task.get("id")
+        for task in tasks
+        if isinstance(task, dict) and isinstance(task.get("id"), str)
+    }
+
+
+def repair_pending(
+    goals_dir: Path,
+    state_file: Path,
+    queue_file: Path | None = None,
+) -> bool:
     if goals_dir.is_dir() and any(
         entry.is_file() and entry.name.startswith(PREFIX + "-")
         for entry in goals_dir.iterdir()
     ):
+        return True
+    # A failed repair task stays in the queue for retry (state status is
+    # terminal "failed", but the queue entry is still pending).
+    if any(task_id.startswith(PREFIX) for task_id in load_queue_ids(queue_file)):
         return True
     for task_id, entry in load_tasks(state_file).items():
         if not isinstance(task_id, str) or not task_id.startswith(PREFIX):
@@ -73,8 +104,9 @@ def enqueue_repair(
     goals_dir: Path,
     state_file: Path,
     stamp: str | None = None,
+    queue_file: Path | None = None,
 ) -> Path | None:
-    if repair_pending(goals_dir, state_file):
+    if repair_pending(goals_dir, state_file, queue_file):
         return None
     stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     tasks = load_tasks(state_file)
@@ -144,7 +176,22 @@ def selftest() -> int:
             json.dumps({"tasks": {f"{PREFIX}-old": {"status": "failed"}}}),
             encoding="utf-8",
         )
-        second = enqueue_repair(goals, state_file, stamp="20261230T120003Z")
+        queue_file = work / "queue.json"
+        queue_file.write_text(
+            json.dumps({"tasks": [{"id": f"{PREFIX}-still-queued"}]}),
+            encoding="utf-8",
+        )
+        assert enqueue_repair(
+            goals, state_file, stamp="20261230T120002Z", queue_file=queue_file
+        ) is None
+
+        queue_file.write_text(
+            json.dumps({"tasks": [{"id": "unrelated-task"}]}),
+            encoding="utf-8",
+        )
+        second = enqueue_repair(
+            goals, state_file, stamp="20261230T120003Z", queue_file=queue_file
+        )
         assert second is not None and second.is_file()
         assert json.loads(second.read_text(encoding="utf-8"))["id"] != task["id"]
         print("cleanup-verifier-repair self-test passed")
@@ -162,11 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--goals-dir", default=str(DEFAULT_GOALS_DIR))
     parser.add_argument("--state", default=str(DEFAULT_STATE_FILE))
+    parser.add_argument("--queue", default=str(DEFAULT_QUEUE_FILE))
     parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args(argv)
     if args.selftest:
         return selftest()
-    created = enqueue_repair(Path(args.goals_dir), Path(args.state))
+    created = enqueue_repair(
+        Path(args.goals_dir), Path(args.state), queue_file=Path(args.queue)
+    )
     if created is None:
         print("cleanup-verifier repair task already queued or running")
     else:

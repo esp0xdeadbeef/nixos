@@ -225,6 +225,38 @@ def main() -> int:
     )
     assert not prefix_ok, f"prefix-colliding job log satisfied acceptance: {prefix_note}"
 
+    # A done task whose recorded job_dir has no worker.log must not fall back to
+    # an explicit evidence file or matching job logs without a done marker.
+    missing_log_dir = work / "missing-log-job"
+    missing_log_dir.mkdir()
+    missing_ok, missing_note = audit.acceptance_evidence(
+        "p0-missing-log",
+        {"status": "done", "job_dir": str(missing_log_dir)},
+        jobs,
+        explicit,
+        None,
+        repo,
+    )
+    assert not missing_ok, f"missing worker.log accepted explicit evidence: {missing_note}"
+
+    # A done task with no job_dir but a matching job log lacking a done marker
+    # must stay GAP even when an explicit evidence file is supplied.
+    failed_jobs = work / "failed-jobs"
+    failed_job = failed_jobs / "p0-done-stale-123"
+    failed_job.mkdir(parents=True)
+    (failed_job / "worker.log").write_text(
+        "starting task p0-done-stale\ntask failed: refused\n", encoding="utf-8"
+    )
+    no_marker_ok, no_marker_note = audit.acceptance_evidence(
+        "p0-done-stale",
+        {"status": "done"},
+        failed_jobs,
+        explicit,
+        None,
+        repo,
+    )
+    assert not no_marker_ok, f"fallback evidence accepted without done marker: {no_marker_note}"
+
     # Unit-level guard: consume commits are filtered from history evidence and
     # filename-like prose is filtered by the canonical allowed task IDs.
     history = audit.history_task_ids(repo)
@@ -236,7 +268,7 @@ def main() -> int:
     for phantom in ("p0-tasks", "p0-breakglass", "p0-context", "p0-cleanup-verifier"):
         assert phantom not in filtered, filtered
 
-    print("audit-p0-tasks test passed: failed/running/no-marker explicit acceptance stay GAP; done evidence passes; phantom filename tasks excluded")
+    print("audit-p0-tasks test passed: failed/running/no-marker/missing-log/explicit-only acceptance stay GAP; done evidence passes; phantom filename tasks excluded")
     return 0
 
 

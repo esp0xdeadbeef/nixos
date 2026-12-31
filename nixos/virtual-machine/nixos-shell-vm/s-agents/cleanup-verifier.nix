@@ -78,6 +78,7 @@ in
       HOME = "/home/deadbeef";
       AGENT_QUEUE_STATE_DIR = "/persist/agent-queue";
       AGENT_QUEUE_GOALS_DIR = "/persist/agent-queue/goals";
+      P0_CLEANUP_REPAIR_QUEUE = "/persist/home/deadbeef/github/nixos/agent-queue/queue.json";
     };
     serviceConfig = {
       Type = "oneshot";

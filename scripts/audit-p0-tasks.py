@@ -254,14 +254,15 @@ def acceptance_evidence(
     job_dir_value = entry.get("job_dir")
     if job_dir_value:
         log_path = Path(job_dir_value) / "worker.log"
-        if log_path.is_file():
-            if _worker_log_has_done(log_path):
-                return True, f"recorded in {log_path} (task done)"
+        if not log_path.is_file():
             return False, (
-                f"worker.log has no task-done marker despite status=done: {log_path}"
+                f"worker.log missing despite status=done: {log_path}"
             )
-    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
-        return True, f"recorded in {explicit}"
+        if _worker_log_has_done(log_path):
+            return True, f"recorded in {log_path} (task done)"
+        return False, (
+            f"worker.log has no task-done marker despite status=done: {log_path}"
+        )
     if jobs_dir is not None and jobs_dir.is_dir():
         candidates = sorted(jobs_dir.glob(f"{task_id}-*"), reverse=True)
         checked_logs: list[Path] = []
@@ -280,10 +281,8 @@ def acceptance_evidence(
                 f"worker.log has no task-done marker despite status=done: "
                 f"{checked_logs[-1]}"
             )
-    if commit:
-        body = commit_body(repo, commit)
-        if "acceptance evidence" in body.lower() or "acceptance:" in body.lower():
-            return True, f"recorded in commit {commit[:12]} message"
+    # An explicit evidence file or a commit-message mention is not proof that
+    # the worker completed the task; require a recorded task-done worker marker.
     return False, "no recorded task-done acceptance evidence found"
 
 
