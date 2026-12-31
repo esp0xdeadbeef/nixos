@@ -1617,9 +1617,38 @@ def remediate_stale_state(
                 },
             )
         else:
-            cleanup_ok = not ambiguous_terminal
+            # Revalidate under the same exclusive lock as the mutation so a
+            # worker/task state change during the alert phase cannot make us
+            # prune an entry that is no longer terminal-consumed.
+            fresh_state = load_json(state_file, {})
+            fresh_tasks = (
+                fresh_state.get("tasks", {})
+                if isinstance(fresh_state, dict)
+                and isinstance(fresh_state.get("tasks"), dict)
+                else {}
+            )
+            fresh_queue_data, fresh_queue_source, fresh_behind = (
+                authoritative_queue_data(repo, queue_path)
+            )
+            if not fresh_behind:
+                fresh_queue_tasks, _wrapper = read_queue_file(queue_path)
+            elif isinstance(fresh_queue_data, dict):
+                fresh_queue_tasks = [
+                    t for t in fresh_queue_data.get("tasks", []) if isinstance(t, dict)
+                ]
+            elif isinstance(fresh_queue_data, list):
+                fresh_queue_tasks = [
+                    t for t in fresh_queue_data if isinstance(t, dict)
+                ]
+            else:
+                fresh_queue_tasks = []
+            prunable_now, ambiguous_now, _notes_now = classify_stale(
+                fresh_queue_tasks, fresh_tasks
+            )
+            stale_triggers_now = find_stale_triggers(goals_dir, fresh_tasks)
+            cleanup_ok = not ambiguous_now
             try:
-                if prunable and checkout_behind:
+                if prunable_now and fresh_behind:
                     # The stale entry is on the consumed branch itself; pruning
                     # the preserved local mirror cannot fix it (and would dirty
                     # the mirror repo-watch refuses to fast-forward). Escalate.
@@ -1631,19 +1660,19 @@ def remediate_stale_state(
                             "event": "p0_cleanup_remediation_cleanup",
                             "status": "failed",
                             "reason": (
-                                f"stale entry present on {queue_source}; local "
+                                f"stale entry present on {fresh_queue_source}; local "
                                 "checkout cannot push the removal"
                             ),
                             "finding_key": finding_key,
                         },
                     )
-                elif prunable:
-                    before = {str(t.get("id")) for t in prunable if t.get("id")}
+                elif prunable_now:
+                    before = {str(t.get("id")) for t in prunable_now if t.get("id")}
                     if prune_queue_entries(queue_path, before):
                         pruned_ids = sorted(before)
                     else:
                         cleanup_ok = False
-                for path, _tid, _status in stale_triggers:
+                for path, _tid, _status in stale_triggers_now:
                     dest = quarantine_trigger(path, quarantine_dir)
                     if dest is not None:
                         quarantined.append(path.name)
@@ -2244,13 +2273,18 @@ def selftest() -> int:
         race_lock = work / "race.lock"
         race_lock.write_text("", encoding="utf-8")
         race_ok = work / "race-ok.txt"
+        race_release = work / "race-release.txt"
         race_script = (
-            "import fcntl,os,time; "
-            "h=open(" + repr(str(race_lock)) + ",'r+'); "
-            "fcntl.flock(h, fcntl.LOCK_EX); "
-            "open(" + repr(str(race_ok)) + ",'w').write('held'); "
-            "time.sleep(2); "
-            "fcntl.flock(h, fcntl.LOCK_UN); h.close()"
+            "import fcntl,os,time\n"
+            "h=open(" + repr(str(race_lock)) + ",'r+')\n"
+            "fcntl.flock(h, fcntl.LOCK_EX)\n"
+            "open(" + repr(str(race_ok)) + ",'w').write('held')\n"
+            "deadline=time.time()+30\n"
+            "while time.time()<deadline and not os.path.exists("
+            + repr(str(race_release))
+            + "): time.sleep(0.05)\n"
+            "fcntl.flock(h, fcntl.LOCK_UN)\n"
+            "h.close()\n"
         )
         holder = subprocess.Popen([sys.executable, "-c", race_script])
         for _ in range(50):
@@ -2284,7 +2318,58 @@ def selftest() -> int:
                 "race quarantined trigger while worker lock held"
             )
         finally:
-            holder.wait(timeout=10)
+            race_release.write_text("release\n", encoding="utf-8")
+            try:
+                holder.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                holder.terminate()
+                holder.wait(timeout=5)
+
+        # State changes between detection/alert and the locked mutation must
+        # be revalidated: a task that became active must not be pruned from the
+        # earlier stale snapshot.
+        reval_state = work / "reval-state.json"
+        reval_state.write_text(
+            json.dumps({"tasks": {"reval-task": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        reval_task = dict(stale_task)
+        reval_task["id"] = "reval-task"
+        reval_repo = make_repo("reval-repo", good_source, [reval_task, active_task])
+        reval_goals = work / "reval-goals"
+        reval_goals.mkdir()
+        reval_lock = work / "reval.lock"
+        reval_lock.write_text("", encoding="utf-8")
+        saved_reval_send = send_remediation_alert
+
+        def mutating_send(**kwargs):
+            if kwargs.get("kind") == "cleanup-stale-notice":
+                reval_state.write_text(
+                    json.dumps({"tasks": {"reval-task": {"status": "running"}}}),
+                    encoding="utf-8",
+                )
+            return True
+
+        send_remediation_alert = mutating_send
+        try:
+            reval_record = remediate_stale_state(
+                reval_repo,
+                state_file=reval_state,
+                goals_dir=reval_goals,
+                audit_file=work / "reval-audit.jsonl",
+                alert_cmd="true",
+                remediation_state_file=work / "reval-remediation.json",
+                quarantine_dir=work / "reval-quarantine",
+                lock_file=reval_lock,
+                repair_cmd="true",
+            )
+        finally:
+            send_remediation_alert = saved_reval_send
+        reval_queue = json.loads(reval_repo.joinpath(QUEUE_REL).read_text(encoding="utf-8"))
+        assert reval_queue["tasks"] == [reval_task, active_task], (
+            f"cleanup pruned a task that became active during alerting: {reval_queue['tasks']!r}"
+        )
+        assert reval_record["pruned"] == [], reval_record
 
         # ---- Failed cleanup (broken prune) also escalates to the fixer.
         fail_state = work / "fail-state.json"

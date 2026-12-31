@@ -439,7 +439,92 @@ def main() -> int:
     for phantom in ("p0-tasks", "p0-breakglass", "p0-context", "p0-cleanup-verifier"):
         assert phantom not in filtered, filtered
 
-    print("audit-p0-tasks test passed: failed/running/no-marker/missing-log/explicit-only acceptance stay GAP; done evidence passes; phantom filename tasks excluded")
+    # A commitless done marker must stay GAP even when no expected commit is
+    # supplied by the caller.
+    commitless_dir = work / "commitless-no-expect-job"
+    commitless_dir.mkdir()
+    (commitless_dir / "worker.log").write_text(
+        "starting task p0-commitless-no-expect repo nixos\n"
+        "[2026-01-01T00:00:00+00:00] task done\n",
+        encoding="utf-8",
+    )
+    commitless_ok, commitless_note = audit.acceptance_evidence(
+        "p0-commitless-no-expect",
+        {"status": "done", "job_dir": str(commitless_dir)},
+        jobs,
+        None,
+        None,
+        repo,
+    )
+    assert not commitless_ok, (
+        f"commitless done marker accepted without expected commit: {commitless_note}"
+    )
+
+    # Recorded spec_hash and context_docs manifest must match the on-disk
+    # goal/context files; a swapped or tampered snapshot must FAIL binding.
+    binding_dir = work / "binding-job"
+    binding_dir.mkdir()
+    binding_goal = binding_dir / "goal.md"
+    binding_context = binding_dir / "p0-context.md"
+    doc_text = "# mandatory doc\ncontent line\n"
+    doc_sha = __import__("hashlib").sha256(doc_text.encode()).hexdigest()
+    binding_goal.write_text("# Goal\nimmutable task\n", encoding="utf-8")
+    binding_context.write_text(
+        f"===== BEGIN MANDATORY P0 DOC docs/agent-watchers.md sha256={doc_sha} =====\n"
+        + doc_text
+        + "===== END MANDATORY P0 DOC docs/agent-watchers.md =====\n",
+        encoding="utf-8",
+    )
+    spec_hash = __import__("hashlib").sha256(
+        (binding_goal.read_text(encoding="utf-8") + binding_context.read_text(encoding="utf-8")).encode("utf-8")
+    ).hexdigest()
+    binding_entry = {
+        "status": "done",
+        "spec_hash": spec_hash,
+        "context_docs": [
+            {
+                "path": "docs/agent-watchers.md",
+                "bytes": len(doc_text.encode()),
+                "sha256": doc_sha,
+            }
+        ],
+    }
+    bind_ok, bind_note = audit.recorded_spec_check(
+        binding_goal, binding_context, binding_entry
+    )
+    assert bind_ok, f"matching recorded spec binding failed: {bind_note}"
+    wrong_spec = dict(binding_entry, spec_hash="0" * 64)
+    bad_spec_ok, _bad_spec_note = audit.recorded_spec_check(
+        binding_goal, binding_context, wrong_spec
+    )
+    assert not bad_spec_ok, "mismatched recorded spec_hash accepted"
+    wrong_doc = dict(
+        binding_entry,
+        context_docs=[
+            {
+                "path": "docs/agent-watchers.md",
+                "bytes": len(doc_text.encode()),
+                "sha256": "1" * 64,
+            }
+        ],
+    )
+    bad_doc_ok, _bad_doc_note = audit.recorded_spec_check(
+        binding_goal, binding_context, wrong_doc
+    )
+    assert not bad_doc_ok, "mismatched context_docs manifest accepted"
+    tampered_context = binding_dir / "p0-context-tampered.md"
+    tampered_context.write_text(
+        f"===== BEGIN MANDATORY P0 DOC docs/agent-watchers.md sha256={doc_sha} =====\n"
+        "tampered doc\n"
+        "===== END MANDATORY P0 DOC docs/agent-watchers.md =====\n",
+        encoding="utf-8",
+    )
+    tampered_ok, _tampered_note = audit.recorded_spec_check(
+        binding_goal, tampered_context, binding_entry
+    )
+    assert not tampered_ok, "tampered context snapshot content accepted by manifest check"
+
+    print("audit-p0-tasks test passed: failed/running/no-marker/missing-log/explicit-only acceptance stay GAP; commitless done marker and tampered spec/context binding stay FAIL; done evidence passes; phantom filename tasks excluded")
     return 0
 
 

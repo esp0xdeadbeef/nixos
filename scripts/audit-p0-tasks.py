@@ -241,6 +241,106 @@ def context_snapshot_check(path: Path, required_docs: list[str]) -> tuple[bool, 
     return True, f"{path} docs={','.join(required_docs)}"
 
 
+DOC_BLOCK_RE = re.compile(
+    r"^===== BEGIN MANDATORY P0 DOC (?P<rel>\S+)"
+    r"(?: sha256=(?P<sha>[0-9a-f]{64}))? =====\n"
+    r"(?P<body>.*?)^===== END MANDATORY P0 DOC (?P=rel) =====(?:\n|$)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def context_docs_match(
+    text: str, manifest: object
+) -> list[str]:
+    """Return manifest doc paths whose snapshot content/hash/bytes disagree."""
+    if not isinstance(manifest, list):
+        return []
+    blocks = list(DOC_BLOCK_RE.finditer(text))
+    mismatched: list[str] = []
+    for item in manifest:
+        if not isinstance(item, dict):
+            continue
+        rel = str(item.get("path") or "")
+        expected_sha = str(item.get("sha256") or "")
+        expected_bytes = item.get("bytes")
+        if not rel or not expected_sha:
+            continue
+        names = (rel, *DOC_ALIASES.get(rel, ()))
+        matched = False
+        for block in blocks:
+            if block.group("rel") not in names:
+                continue
+            marker_sha = block.group("sha")
+            if marker_sha and marker_sha != expected_sha:
+                continue
+            body = block.group("body")
+            candidates = [body]
+            # The worker appends a newline separator only when the source doc
+            # did not already end with one; accept either exact variant.
+            if body.endswith("\n"):
+                candidates.append(body[:-1])
+            for candidate in candidates:
+                raw = candidate.encode("utf-8")
+                if hashlib.sha256(raw).hexdigest() != expected_sha:
+                    continue
+                if expected_bytes is not None and len(raw) != expected_bytes:
+                    continue
+                matched = True
+                break
+            if matched:
+                break
+        if not matched:
+            mismatched.append(rel)
+    return mismatched
+
+
+def recorded_spec_check(
+    goal_path: Path | None,
+    context_path: Path | None,
+    entry: dict,
+) -> tuple[bool, str]:
+    """Verify audit inputs still match the worker-recorded spec/manifest hashes."""
+    if not isinstance(entry, dict):
+        return True, ""
+    checked: list[str] = []
+    spec_hash = entry.get("spec_hash")
+    if isinstance(spec_hash, str) and spec_hash:
+        if (
+            goal_path is None
+            or context_path is None
+            or not goal_path.is_file()
+            or not context_path.is_file()
+        ):
+            return False, "recorded spec_hash present but goal/context file missing"
+        goal_text = goal_path.read_text(encoding="utf-8")
+        context_text = context_path.read_text(encoding="utf-8")
+        calculated = hashlib.sha256(
+            (goal_text + context_text).encode("utf-8")
+        ).hexdigest()
+        if calculated != spec_hash:
+            return False, (
+                "goal/context sha256 does not match recorded spec_hash "
+                f"({calculated[:12]} != {spec_hash[:12]})"
+            )
+        checked.append("spec_hash")
+    manifest = entry.get("context_docs")
+    if isinstance(manifest, list) and manifest:
+        if context_path is None or not context_path.is_file():
+            return False, "recorded context_docs present but context file missing"
+        mismatched = context_docs_match(
+            context_path.read_text(encoding="utf-8"), manifest
+        )
+        if mismatched:
+            return False, (
+                "context snapshot does not match recorded context_docs: "
+                + ", ".join(mismatched)
+            )
+        checked.append("context_docs")
+    if checked:
+        return True, ", ".join(checked) + " match recorded worker state"
+    return True, ""
+
+
 def rpc_path_check(repo: Path, commit: str) -> tuple[bool, str]:
     source_path = AGENT_QUEUE_REL
     proc = git(repo, ["show", f"{commit}:{source_path}"])
@@ -306,24 +406,21 @@ def worker_log_done_evidence(
         return False, (
             f"worker.log ends in a non-done task marker despite status=done: {log_path}"
         )
-    if expected_commit:
-        # Use the final task-done marker, not any earlier matching one: a log
-        # that later records a different/no commit must not pass acceptance.
-        final_marker = done_matches[-1]
-        marker_commit = final_marker.group(1)
-        if not marker_commit:
-            return False, (
-                f"worker.log task-done marker has no commit for recorded "
-                f"{expected_commit[:12]}: {log_path}"
-            )
-        if not (
-            expected_commit.startswith(marker_commit)
-            or marker_commit.startswith(expected_commit)
-        ):
-            return False, (
-                f"worker.log task-done commit does not match recorded commit "
-                f"{expected_commit[:12]}: {log_path}"
-            )
+    # Use the final task-done marker, not any earlier matching one: a log
+    # that later records a different/no commit must not pass acceptance, and
+    # a commitless done marker is never sufficient acceptance evidence.
+    final_marker = done_matches[-1]
+    marker_commit = final_marker.group(1)
+    if not marker_commit:
+        return False, f"worker.log task-done marker has no commit: {log_path}"
+    if expected_commit and not (
+        expected_commit.startswith(marker_commit)
+        or marker_commit.startswith(expected_commit)
+    ):
+        return False, (
+            f"worker.log task-done commit does not match recorded commit "
+            f"{expected_commit[:12]}: {log_path}"
+        )
     return True, f"recorded in {log_path} (task done)"
 
 
@@ -556,6 +653,16 @@ def main(argv: list[str] | None = None) -> int:
                 "no per-run p0-context.md recorded (not rewritten)"
             )
             task_gap = True
+
+        binding_ok, binding_note = recorded_spec_check(
+            candidate_goal, candidate_context, entry
+        )
+        if binding_note:
+            if binding_ok:
+                emit(f"  spec-binding: PASS {binding_note}")
+            else:
+                emit(f"  spec-binding: FAIL {binding_note}")
+                task_fail = True
 
         if tid == current_task_id and chosen and commit_exists(repo, chosen):
             rpc_ok, rpc_note = rpc_path_check(repo, chosen)
