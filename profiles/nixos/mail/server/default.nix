@@ -25,6 +25,11 @@ let
   mailTlsFullchainPath = cfg.tls.fullchainPath;
   mailTlsKeyPath = cfg.tls.keyPath;
   sharedSenderLoginMap = "${postfixRuntimeDir}/shared-vaccounts";
+  trashFirstSieveScript = pkgs.runCommandLocal "dovecot-trash-first.sieve" { } ''
+    mkdir -p $out
+    cp ${./rules/trash-first.sieve} $out/trash-first.sieve
+  '';
+  trashFirstSieveBinDir = "/var/lib/dovecot/sieve-bin";
 
   mailEnvPath = config.sops.secrets.${cfg.mailEnvSecretName}.path;
   networkAddressEnvPath = config.sops.secrets.${cfg.networkAddress.secretName}.path;
@@ -230,6 +235,17 @@ in
       '';
     };
 
+    trashFirst = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Deliver new inbound mail into Trash before classification (Trash-first
+        arrival). A Dovecot Sieve script files every LMTP delivery into Trash;
+        the classifier promotes messages to Inbox or a Sorted folder on the
+        next run. Nothing is rejected, bounced or expunged.
+      '';
+    };
+
     networkAddress = {
       secretName = lib.mkOption {
         type = lib.types.str;
@@ -365,6 +381,9 @@ in
       "d /var/lib/dovecot 0755 root root -"
       "d /var/lib/dovecot/db 0770 virtualMail virtualMail -"
       "Z /var/lib/dovecot/db - virtualMail virtualMail -"
+    ]
+    ++ lib.optionals cfg.trashFirst [
+      "d ${trashFirstSieveBinDir} 0750 virtualMail virtualMail -"
     ];
 
     systemd.services.${mailRuntimeConfigService} = {
@@ -736,6 +755,21 @@ in
       settings = {
         dovecot_config_version = config.services.dovecot2.package.version;
         dovecot_storage_version = config.services.dovecot2.package.version;
+        # Trash-first arrival: the global Sieve script files every LMTP
+        # delivery into Trash before the classifier runs. It only picks a
+        # mailbox, so it cannot bounce, relay or auto-reply.
+        sieve_extensions = lib.mkIf cfg.trashFirst { fileinto = true; };
+        sieve_global_extensions = lib.mkIf cfg.trashFirst { fileinto = true; };
+        # Dovecot 2.4 pigeonhole: global Sieve scripts are configured as
+        # named sieve_script storages. This one runs after the user script
+        # (which nobody uses here) and files every LMTP delivery into Trash.
+        "sieve_script trash" = lib.mkIf cfg.trashFirst {
+          sieve_script_storage = "trash";
+          sieve_script_type = "after";
+          sieve_script_driver = "file";
+          sieve_script_path = toString (trashFirstSieveScript + "/trash-first.sieve");
+          sieve_script_bin_path = trashFirstSieveBinDir;
+        };
 
         protocols = {
           imap = true;
@@ -834,6 +868,7 @@ in
         };
 
         "protocol imap".mail_plugins.imap_acl = true;
+        "protocol lmtp".mail_plugins = lib.mkIf cfg.trashFirst { sieve = true; };
 
         ssl = "required";
         ssl_server_cert_file = mailTlsFullchainPath;
@@ -841,6 +876,11 @@ in
         ssl_min_protocol = "TLSv1.2";
       };
     };
+
+    environment.systemPackages = lib.mkIf cfg.trashFirst [
+      pkgs.dovecot_pigeonhole
+    ];
+
 
     networking.firewall.allowedTCPPorts = [
       25

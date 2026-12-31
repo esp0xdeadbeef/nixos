@@ -68,6 +68,12 @@
       keyPath = config.sGamma.certs.mail.keyPath;
     };
 
+    # Trash-first arrival: the operator-requested policy. New inbound mail is
+    # filed into Trash by a Dovecot Sieve script at LMTP delivery and the
+    # classifier promotes it to Inbox/Sorted on the next run. Nothing is
+    # bounced, rejected or expunged, so a false positive stays recoverable.
+    trashFirst = true;
+
     # Inbox cleanup is move-only. No account secret may enable server-side
     # expunge/retention on this host.
     retention = {

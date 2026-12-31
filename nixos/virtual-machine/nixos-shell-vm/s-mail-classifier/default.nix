@@ -60,6 +60,10 @@
     enable = true;
     dryRun = false;
     timer.enable = true;
+    # New mail is filed into Trash by the mail host and promoted by the
+    # classifier; a failed message is retried a bounded number of times and
+    # then quarantined so the account never stalls.
+    trashFirst = true;
 
     ollama = {
       baseUrl = "http://192.168.3.11:11434";

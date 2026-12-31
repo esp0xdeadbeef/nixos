@@ -8,9 +8,11 @@ import imaplib
 import json
 import os
 import re
+import socket
 import ssl
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -159,6 +161,80 @@ def mailbox_hash(mailbox: str) -> str:
     return hashlib.sha256(
         mailbox.encode("utf-8", errors="surrogateescape")
     ).hexdigest()[:12]
+
+
+def message_id(uid: bytes) -> str:
+    return hashlib.sha256(uid).hexdigest()[:12]
+
+
+class ModelRequestError(RuntimeError):
+    """Ollama answered, but the response was not usable for this message."""
+
+
+class ModelTransportError(RuntimeError):
+    """Ollama itself is unreachable or unhealthy; retrying later is the fix."""
+
+
+def model_request(url: str, payload: dict[str, Any], timeout: int) -> str:
+    """POST one Ollama JSON request and return the parsed inner response string."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.load(response)
+    except urllib.error.HTTPError as error:
+        if 400 <= error.code < 500:
+            raise ModelRequestError(f"HTTPError:{error.code}") from error
+        raise ModelTransportError(f"HTTPError:{error.code}") from error
+    except (urllib.error.URLError, TimeoutError, socket.timeout) as error:
+        raise ModelTransportError(type(error).__name__) from error
+    except (json.JSONDecodeError, UnicodeError) as error:
+        raise ModelTransportError(type(error).__name__) from error
+    inner = body.get("response") if isinstance(body, dict) else None
+    if not isinstance(inner, str):
+        raise ModelRequestError("invalid_response")
+    return inner
+
+
+def parse_model_json(inner: str) -> dict[str, Any]:
+    try:
+        result = json.loads(inner)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise ModelRequestError("invalid_json") from error
+    if not isinstance(result, dict):
+        raise ModelRequestError("invalid_json")
+    return result
+
+
+def load_poison_state(path: str | None) -> dict[str, dict[str, Any]]:
+    if not path or not os.path.isfile(path):
+        return {}
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(key): value
+        for key, value in data.items()
+        if isinstance(value, dict)
+    }
+
+
+def save_poison_state(path: str | None, state: dict[str, dict[str, Any]]) -> None:
+    if not path:
+        return
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    temporary = f"{path}.tmp.{os.getpid()}"
+    Path(temporary).write_text(json.dumps(state, sort_keys=True))
+    os.replace(temporary, path)
 
 
 def decode_imap_atom(atom: bytes) -> str:
@@ -550,26 +626,17 @@ def build_reply_draft(
     return draft.as_bytes(policy=email.policy.SMTP)
 
 
-def post_json(url: str, payload: dict[str, Any], timeout: int) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.load(response)
-
-
 def get_json(url: str, timeout: int) -> dict[str, Any]:
     with urllib.request.urlopen(url, timeout=timeout) as response:
         return json.load(response)
 
 
-def require_model(tags: dict[str, Any], required_model: str) -> None:
+def require_model(tags: Any, required_model: str) -> None:
+    if not isinstance(tags, dict):
+        raise ModelTransportError("invalid_model_inventory")
     models = tags.get("models")
     if not isinstance(models, list):
-        raise RuntimeError("Ollama returned an invalid model inventory")
+        raise ModelTransportError("invalid_model_inventory")
 
     names = {
         model.get("name")
@@ -593,7 +660,12 @@ class OllamaClassifier:
         ]
 
     def verify_model(self) -> None:
-        tags = get_json(f"{self.base_url}/api/tags", self.timeout)
+        try:
+            tags = get_json(f"{self.base_url}/api/tags", self.timeout)
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as error:
+            raise ModelTransportError(type(error).__name__) from error
+        except (json.JSONDecodeError, UnicodeError) as error:
+            raise ModelTransportError(type(error).__name__) from error
         require_model(tags, self.model)
 
     def safety_check(self, message: dict[str, str]) -> tuple[bool, str]:
@@ -622,7 +694,7 @@ class OllamaClassifier:
             "required": ["is_malicious", "reason"],
             "additionalProperties": False,
         }
-        response = post_json(
+        inner = model_request(
             f"{self.base_url}/api/generate",
             {
                 "model": self.model,
@@ -635,7 +707,7 @@ class OllamaClassifier:
             },
             self.timeout,
         )
-        result = json.loads(response["response"])
+        result = parse_model_json(inner)
         return (
             bool(result.get("is_malicious", False)),
             single_line(str(result.get("reason", "")), 500),
@@ -689,7 +761,7 @@ class OllamaClassifier:
             ],
             "additionalProperties": False,
         }
-        response = post_json(
+        inner = model_request(
             f"{self.base_url}/api/generate",
             {
                 "model": self.model,
@@ -702,21 +774,22 @@ class OllamaClassifier:
             },
             self.timeout,
         )
-        result = json.loads(response["response"])
+        result = parse_model_json(inner)
         label = result.get("label")
-        confidence = float(result.get("confidence", 0))
+        try:
+            confidence = float(result.get("confidence", 0))
+        except (TypeError, ValueError) as error:
+            raise ModelRequestError("invalid_confidence") from error
         reason = single_line(str(result.get("reason", "")), 500)
         reply_recommended = result.get("reply_recommended")
         reply_body = str(result.get("reply_body", "")).strip()[:4000]
         if label not in self.model_labels or not 0 <= confidence <= 1:
-            raise RuntimeError(
-                "Ollama returned a result outside the classification schema"
-            )
+            raise ModelRequestError("invalid_schema")
         if not reason or not isinstance(reply_recommended, bool):
-            raise RuntimeError("Ollama returned incomplete classifier feedback")
+            raise ModelRequestError("incomplete_feedback")
         reply_recommended = reply_recommended and label not in NON_REPLY_LABELS
         if reply_recommended and not reply_body:
-            raise RuntimeError("Ollama recommended a reply without drafting one")
+            raise ModelRequestError("missing_reply_body")
         return Classification(
             label=label,
             confidence=confidence,
@@ -750,6 +823,11 @@ class ImapMailbox:
         self.processed = 0
         self.quarantined = 0
         self.rescued = 0
+        self._poison: dict[str, dict[str, Any]] | None = None
+
+    @property
+    def poison_path(self) -> str | None:
+        return self.config.get("stateFile") or None
 
     def connect(self) -> None:
         context = ssl.create_default_context()
@@ -867,11 +945,103 @@ class ImapMailbox:
             return relative
         return f"{source}/{relative}"
 
+    def trash_destination(self, source: str) -> str:
+        relative = self.config.get("trashMailbox") or "Trash"
+        if source == "INBOX":
+            return relative
+        return f"{source}/{relative}"
+
+    def arrival_mailbox(self, source: str) -> str:
+        """Where new mail lands before the classifier promotes it."""
+        if self.config.get("trashFirst"):
+            return self.trash_destination(source)
+        return source
+
     def auxiliary_destination(self, source: str, config_key: str) -> str:
         relative = self.config[config_key]
         if source == "INBOX":
             return relative
         return f"{source}/{relative}"
+
+    def _poison_key(self, source: str, uid: bytes, raw_message: bytes) -> str:
+        digest = classification_fingerprint(source, uid, raw_message)
+        return f"{self.account_id}:{digest}"
+
+    def _poison_record(self, source: str, uid: bytes, raw_message: bytes) -> dict[str, Any] | None:
+        if self._poison is None:
+            self._poison = load_poison_state(self.poison_path)
+        return self._poison.get(self._poison_key(source, uid, raw_message))
+
+    def _record_poison_failure(
+        self, source: str, uid: bytes, raw_message: bytes, error_name: str
+    ) -> int:
+        if self._poison is None:
+            self._poison = load_poison_state(self.poison_path)
+        key = self._poison_key(source, uid, raw_message)
+        attempts = int((self._poison.get(key) or {}).get("attempts") or 0) + 1
+        self._poison[key] = {
+            "attempts": attempts,
+            "last_error": error_name,
+            "updated_at": int(time.time()),
+        }
+        save_poison_state(self.poison_path, self._poison)
+        return attempts
+
+    def _clear_poison(self, source: str, uid: bytes, raw_message: bytes) -> None:
+        if self._poison is None:
+            self._poison = load_poison_state(self.poison_path)
+        key = self._poison_key(source, uid, raw_message)
+        if key in self._poison:
+            del self._poison[key]
+            save_poison_state(self.poison_path, self._poison)
+
+    def poison_attempt(self, source: str, uid: bytes, raw_message: bytes) -> tuple[str, int]:
+        record = self._poison_record(source, uid, raw_message)
+        attempts = int((record or {}).get("attempts") or 0)
+        if attempts >= int(self.config.get("poisonMaxAttempts", 3)):
+            return "quarantine", attempts
+        return "retry", attempts
+
+    def handle_message_failure(
+        self, source: str, uid: bytes, raw_message: bytes | None, error_name: str
+    ) -> None:
+        """Bounded retry for a poison message, then quarantined and cleared."""
+        attempts = (
+            self._record_poison_failure(source, uid, raw_message, error_name)
+            if raw_message is not None
+            else int(self.config.get("poisonMaxAttempts", 3))
+        )
+        decision = (
+            self.poison_attempt(source, uid, raw_message)[0]
+            if raw_message is not None
+            else "quarantine"
+        )
+        if decision == "retry":
+            emit(
+                "message_retry_scheduled",
+                account=self.account_id,
+                source="private" if source == "INBOX" else "shared",
+                source_id=mailbox_hash(source),
+                message_id=message_id(uid),
+                attempts=attempts,
+                error=error_name,
+            )
+            return
+        if self.quarantine_message(source, uid, error_name):
+            if raw_message is not None:
+                self._clear_poison(source, uid, raw_message)
+            return
+        self.failures += 1
+        emit(
+            "message_failed",
+            account=self.account_id,
+            source="private" if source == "INBOX" else "shared",
+            source_id=mailbox_hash(source),
+            message_id=message_id(uid),
+            attempts=attempts,
+            error=error_name,
+            state="quarantine_failed",
+        )
 
     def ensure_destination(self, destination: str) -> None:
         status, data = self.imap.list('""', quote_mailbox(destination))
@@ -950,6 +1120,7 @@ class ImapMailbox:
         *,
         model_label: str | None = None,
         model_confidence: float | None = None,
+        origin: str | None = None,
     ) -> bool:
         """Move by an operator rule unless the model wins the precedence check.
 
@@ -965,14 +1136,17 @@ class ImapMailbox:
         destination = mail_rules.rule_destination_path(
             rule, source, self.config["destinations"]
         )
+        arrival = origin or self.arrival_mailbox(source)
         rule_fields = {
             "account": self.account_id,
             "source": "private" if source == "INBOX" else "shared",
             "source_id": mailbox_hash(source),
+            "message_id": message_id(uid),
             "rule_id": int(rule.get("id") or 0),
             "rule_version": int(rule.get("version") or 0),
             "override": bool(rule.get("override")),
             "priority": int(rule.get("priority") or 0),
+            "destination_mailbox": destination if not self.config["dryRun"] else "unsent",
         }
         if destination == source:
             emit("rule_kept_in_inbox", **rule_fields)
@@ -983,13 +1157,17 @@ class ImapMailbox:
             self.processed += 1
             return True
         self.ensure_destination(destination)
-        self.move_uid(source, uid, destination)
+        self.move_uid(arrival, uid, destination)
         emit("rule_moved", **rule_fields)
         self.processed += 1
         return True
 
-    def process_message(self, source: str, uid: bytes) -> None:
-        raw_message = self.fetch_message(uid)
+    def process_message(
+        self, source: str, uid: bytes, raw_message: bytes | None = None
+    ) -> None:
+        arrival = self.arrival_mailbox(source)
+        if raw_message is None:
+            raw_message = self.fetch_message(uid)
         original = BytesParser(policy=email.policy.default).parsebytes(raw_message)
         rule = self.rule_for_message(original)
         category = self.trusted_category(original)
@@ -1007,13 +1185,13 @@ class ImapMailbox:
                 self.processed += 1
                 return
             self.ensure_destination(destination)
-            self.move_uid(source, uid, destination)
+            self.move_uid(arrival, uid, destination)
             emit("trusted_moved", **fields)
             self.processed += 1
             return
         if rule is not None and rule.get("override"):
             # An explicit operator override beats the model label outright.
-            if self.apply_rule(source, uid, original, rule):
+            if self.apply_rule(source, uid, original, rule, origin=arrival):
                 return
         model_message = message_for_model(
             raw_message,
@@ -1061,6 +1239,7 @@ class ImapMailbox:
                 rule,
                 model_label=label,
                 model_confidence=classification.confidence,
+                origin=arrival,
             ):
                 return
         reply_recommended = should_create_reply(
@@ -1075,6 +1254,7 @@ class ImapMailbox:
             "account": self.account_id,
             "source": "private" if source == "INBOX" else "shared",
             "source_id": mailbox_hash(source),
+            "message_id": message_id(uid),
             "label": label,
             "confidence": round(classification.confidence, 3),
             "reply_recommended": reply_recommended,
@@ -1129,7 +1309,7 @@ class ImapMailbox:
                 reason="missing_recipient",
             )
 
-        status, _ = self.imap.select(quote_mailbox(source), readonly=False)
+        status, _ = self.imap.select(quote_mailbox(arrival), readonly=False)
         if status != "OK":
             raise RuntimeError("unable to reselect source mailbox before MOVE")
         status, _ = self.imap.uid("MOVE", uid, quote_mailbox(destination))
@@ -1139,13 +1319,14 @@ class ImapMailbox:
         self.processed += 1
 
     def quarantine_message(self, source: str, uid: bytes, error_name: str) -> bool:
-        """Move a poison message to the review mailbox instead of blocking the account."""
-        destination = self.destination(source, self.config["lowConfidenceLabel"])
+        """Move a poison message to the quarantine mailbox instead of blocking the account."""
+        destination = self.auxiliary_destination(source, "quarantineMailbox")
+        arrival = self.arrival_mailbox(source)
         if self.config["dryRun"]:
             return False
         try:
             self.ensure_destination(destination)
-            status, _ = self.imap.select(quote_mailbox(source), readonly=False)
+            status, _ = self.imap.select(quote_mailbox(arrival), readonly=False)
             if status != "OK":
                 return False
             status, _ = self.imap.uid("MOVE", uid, quote_mailbox(destination))
@@ -1159,8 +1340,9 @@ class ImapMailbox:
             account=self.account_id,
             source="private" if source == "INBOX" else "shared",
             source_id=mailbox_hash(source),
+            message_id=message_id(uid),
             error=error_name,
-            destination=destination,
+            destination=self.config["quarantineMailbox"],
         )
         return True
 
@@ -1225,11 +1407,13 @@ class ImapMailbox:
                 account=self.account_id,
                 shared_sources=max(len(sources) - 1, 0),
                 dry_run=self.config["dryRun"],
+                trash_first=bool(self.config.get("trashFirst")),
             )
             abort_account = False
             for source in sources:
+                arrival = self.arrival_mailbox(source)
                 try:
-                    uids = self.message_uids(source)
+                    uids = self.message_uids(arrival)
                 except (imaplib.IMAP4.error, RuntimeError, ValueError) as error:
                     self.failures += 1
                     emit(
@@ -1242,28 +1426,76 @@ class ImapMailbox:
                     continue
 
                 for uid in uids:
-                    try:
-                        self.process_message(source, uid)
-                    except urllib.error.HTTPError as error:
-                        if 400 <= error.code < 500 and self.quarantine_message(
-                            source, uid, f"HTTPError:{error.code}"
-                        ):
+                    if self.config.get("trashFirst"):
+                        # Inbound boundary drops new mail in Trash without
+                        # scanning it. A trusted sender is promoted straight
+                        # to its destination so the model never sees it.
+                        try:
+                            header = self.fetch_sender_header(uid)
+                            original = BytesParser(
+                                policy=email.policy.default
+                            ).parsebytes(header)
+                            category = self.trusted_category(original)
+                        except (imaplib.IMAP4.error, RuntimeError) as error:
+                            self.failures += 1
+                            emit(
+                                "message_failed",
+                                account=self.account_id,
+                                source="private" if source == "INBOX" else "shared",
+                                source_id=mailbox_hash(source),
+                                message_id=message_id(uid),
+                                error=type(error).__name__,
+                            )
                             continue
-                        self.failures += 1
-                        abort_account = True
-                        emit(
-                            "message_failed",
-                            account=self.account_id,
-                            source="private" if source == "INBOX" else "shared",
-                            source_id=mailbox_hash(source),
-                            error=type(error).__name__,
+                        if category is not None:
+                            fields = {
+                                "account": self.account_id,
+                                "source": "private" if source == "INBOX" else "shared",
+                                "source_id": mailbox_hash(source),
+                                "message_id": message_id(uid),
+                                "category": category,
+                            }
+                            destination = self.trusted_destination(source, category)
+                            if self.config["dryRun"]:
+                                emit("trusted_dry_run", **fields)
+                                self.processed += 1
+                                continue
+                            try:
+                                self.ensure_destination(destination)
+                                self.move_uid(arrival, uid, destination)
+                            except (imaplib.IMAP4.error, RuntimeError) as error:
+                                self.failures += 1
+                                emit(
+                                    "message_failed",
+                                    account=self.account_id,
+                                    source="private" if source == "INBOX" else "shared",
+                                    source_id=mailbox_hash(source),
+                                    message_id=message_id(uid),
+                                    error=type(error).__name__,
+                                )
+                                continue
+                            emit("trusted_moved", **fields)
+                            self.processed += 1
+                            continue
+                    raw_message: bytes | None = None
+                    try:
+                        raw_message = self.fetch_message(uid)
+                        self.process_message(source, uid, raw_message=raw_message)
+                    except ModelRequestError as error:
+                        # Ollama answered but the payload was unusable for this
+                        # message: bounded retry, then quarantine, never stall.
+                        self.handle_message_failure(
+                            source, uid, raw_message, str(error) or "ModelRequestError"
                         )
-                        break
-                    except urllib.error.URLError as error:
+                    except (ModelTransportError, urllib.error.URLError) as error:
+                        # The model endpoint itself is unhealthy. Quarantine is
+                        # pointless: every message would fail. Abort the account
+                        # and let the timer retry; the first message is retried
+                        # on the next run without burning its attempt budget.
                         self.failures += 1
                         abort_account = True
                         emit(
-                            "message_failed",
+                            "model_unavailable",
                             account=self.account_id,
                             source="private" if source == "INBOX" else "shared",
                             source_id=mailbox_hash(source),
@@ -1275,16 +1507,10 @@ class ImapMailbox:
                         KeyError,
                         RuntimeError,
                         UnicodeError,
+                        ValueError,
                     ) as error:
-                        if self.quarantine_message(source, uid, type(error).__name__):
-                            continue
-                        self.failures += 1
-                        emit(
-                            "message_failed",
-                            account=self.account_id,
-                            source="private" if source == "INBOX" else "shared",
-                            source_id=mailbox_hash(source),
-                            error=type(error).__name__,
+                        self.handle_message_failure(
+                            source, uid, raw_message, type(error).__name__
                         )
                     except imaplib.IMAP4.error as error:
                         self.failures += 1
@@ -1293,6 +1519,7 @@ class ImapMailbox:
                             account=self.account_id,
                             source="private" if source == "INBOX" else "shared",
                             source_id=mailbox_hash(source),
+                            message_id=message_id(uid),
                             error=type(error).__name__,
                         )
                 if abort_account:

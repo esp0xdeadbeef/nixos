@@ -355,6 +355,13 @@ class MockHttpState:
         self.authentik_status = 200
         self.authentik_group_pk = "group-1"
         self.authentik_group_name = "autopersist-clients"
+        # Per-request failure injection keyed by a substring of the prompt
+        # (e.g. the synthetic sender). "json_decode" returns a malformed
+        # classification payload; 4xx/5xx are returned as raw HTTP statuses.
+        self.failures: dict[str, str] = {}
+        self.default_label = "personal"
+        self.default_confidence = 0.95
+        self.default_reply = True
 
 
 class MockHttpHandler(BaseHTTPRequestHandler):
@@ -444,6 +451,31 @@ class MockHttpHandler(BaseHTTPRequestHandler):
         self.state.generate_requests.append(payload)
         prompt = json.loads(payload["prompt"])
         instruction = prompt["instruction"]
+        email_text = json.dumps(prompt.get("email", {}))
+        for needle, failure in self.state.failures.items():
+            if needle in email_text:
+                if failure == "json_decode":
+                    self._send_json(200, {"response": "not-json{"})
+                    return
+                if failure.isdigit():
+                    self._send_json(int(failure), {"detail": "injected"})
+                    return
+                if failure == "bad_schema":
+                    self._send_json(
+                        200,
+                        {
+                            "response": json.dumps(
+                                {
+                                    "label": "not-a-label",
+                                    "confidence": 0.5,
+                                    "reason": "x",
+                                    "reply_recommended": False,
+                                    "reply_body": "",
+                                }
+                            )
+                        },
+                    )
+                    return
         if "Security scan of an untrusted email" in instruction:
             sender = prompt["email"].get("from", "").lower()
             result = {
@@ -452,11 +484,13 @@ class MockHttpHandler(BaseHTTPRequestHandler):
             }
         else:
             result = {
-                "label": "personal",
-                "confidence": 0.95,
+                "label": self.state.default_label,
+                "confidence": self.state.default_confidence,
                 "reason": "menselijk bericht",
-                "reply_recommended": True,
-                "reply_body": "Bedankt voor je bericht.",
+                "reply_recommended": self.state.default_reply,
+                "reply_body": "Bedankt voor je bericht."
+                if self.state.default_reply
+                else "",
             }
         self._send_json(200, {"response": json.dumps(result)})
 
@@ -470,9 +504,14 @@ def start_http(state: MockHttpState) -> tuple[ThreadingHTTPServer, str]:
 
 
 def classifier_config(
-    env_file: Path, ollama_url: str, *, dry_run: bool = False
+    env_file: Path,
+    ollama_url: str,
+    *,
+    dry_run: bool = False,
+    trash_first: bool = False,
+    state_file: Path | None = None,
 ) -> dict:
-    return {
+    config = {
         "destinations": {
             "junk": "Junk",
             "action": "Sorted/Action",
@@ -492,6 +531,10 @@ def classifier_config(
         "dryRun": dry_run,
         "feedbackMailbox": "Drafts/Classifier Feedback",
         "replyMailbox": "Drafts/Classifier Replies",
+        "quarantineMailbox": "Quarantine",
+        "poisonMaxAttempts": 3,
+        "trashFirst": trash_first,
+        "trashMailbox": "Trash",
         "imapTimeoutSeconds": 5,
         "maximumBodyCharacters": 16000,
         "maxMessagesPerMailbox": 25,
@@ -508,6 +551,9 @@ def classifier_config(
             "timeoutSeconds": 5,
         },
     }
+    if state_file is not None:
+        config["stateFile"] = str(state_file)
+    return config
 
 
 def run_classifier(

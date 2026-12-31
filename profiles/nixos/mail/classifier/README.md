@@ -116,6 +116,36 @@ be rolled back in the portal database. Rule evaluation keeps the move-only
 safety boundary: destinations are only `INBOX`/`Sorted/*`/`Trash`/`Junk` and
 nothing is ever copied, deleted or expunged.
 
+## Poison messages and model errors
+
+Every message failure is bounded, so one bad message can never stall an
+account:
+
+- A malformed/failed model response (`JSONDecodeError`, schema/HTTP 4xx) is a
+  per-message error. The message's attempt count is persisted in
+  `stateFile` (`/var/lib/mail-classifier/poison-state.json`), the account keeps
+  processing the rest of its mail, and after `poisonMaxAttempts` failed runs
+  the message is moved to `quarantineMailbox` (`Quarantine`) and its state is
+  cleared. The journal records only the opaque `message_id` (a hash of the
+  UID), account/source ids and error name — never sender, subject or body.
+- A model transport error (unreachable endpoint, timeout, 5xx) aborts the
+  account without touching the message: every message would fail, so
+  quarantining would only lose mail. The timer retries the account.
+- The service no longer uses `Restart=on-failure` (which flapped
+  active/auto-restarting on a single bad message). The timer keys off
+  `OnUnitInactiveSec`, and a one-shot retry timer re-runs a failed service
+  after `failureRetrySec`.
+
+## Trash-first arrival
+
+With `trashFirst = true`, new inbound mail is filed into `Trash` at delivery
+(a Dovecot Sieve script on the mail host, `rules/trash-first.sieve`). The
+classifier then promotes each message from `Trash` to `Inbox`/`Sorted/*` (or
+`Junk`/quarantine). Nothing is rejected, bounced, relayed or expunged, so a
+false positive stays recoverable in `Trash` (or `Quarantine`); the operator
+can move it back or add an `inbox` sorting rule. The Sieve script only picks a
+mailbox — it never emits a DSN, auto-reply or forward.
+
 ## Tests
 
 The hermetic test suite uses synthetic addresses and local mock IMAP/HTTP
@@ -127,6 +157,7 @@ python3 profiles/nixos/mail/classifier/classifier.py --self-test
 python3 profiles/nixos/mail/classifier/rules.py
 python3 profiles/nixos/mail/classifier/test_trusted_senders.py
 python3 profiles/nixos/mail/classifier/test_rules.py
+python3 profiles/nixos/mail/classifier/test_recovery.py
 ```
 
 ## Discovery and scheduling

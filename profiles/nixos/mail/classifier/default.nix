@@ -8,6 +8,7 @@
 let
   cfg = config.profiles.mail.classifier;
   serviceName = "mail-classifier";
+  retryTimerName = "${serviceName}-retry";
   user = serviceName;
   group = serviceName;
 
@@ -29,6 +30,7 @@ let
       rulesSource = ./rules.py;
       trustedSenderTests = ./test_trusted_senders.py;
       ruleTests = ./test_rules.py;
+      recoveryTests = ./test_recovery.py;
     }
     ''
       ${lib.getExe classifier} --self-test >/dev/null
@@ -39,8 +41,11 @@ let
       cp "$rulesSource" rule-tests/rules.py
       cp "$trustedSenderTests" rule-tests/test_trusted_senders.py
       cp "$ruleTests" rule-tests/test_rules.py
+      cp "$recoveryTests" rule-tests/test_recovery.py
       MAIL_CLASSIFIER_SOURCE="$PWD/rule-tests/classifier.py" \
         python3 rule-tests/test_rules.py >/dev/null
+      MAIL_CLASSIFIER_SOURCE="$PWD/rule-tests/classifier.py" \
+        python3 rule-tests/test_recovery.py >/dev/null
 
       python3 - "$source" <<'PY'
       import ast
@@ -117,9 +122,14 @@ let
       maximumBodyCharacters
       maxMessagesPerMailbox
       minimumConfidence
+      poisonMaxAttempts
+      quarantineMailbox
       replyMailbox
       sharedNamespacePrefix
+      trashFirst
+      trashMailbox
       ;
+    stateFile = "${stateDir}/poison-state.json";
     trustedSendersEnvFile = trustedSendersEnvFile;
     rulesDbPath = cfg.rulesDbPath;
     trustedDestinations = {
@@ -166,6 +176,8 @@ let
   );
 
   allowList = lib.concatStringsSep " " cfg.mailboxSetAllowList;
+
+  stateDir = "/var/lib/${serviceName}";
 
   requireReadableSecrets = ''
     for secret_path in ${lib.concatMapStringsSep " " lib.escapeShellArg secretPaths}; do
@@ -458,6 +470,43 @@ in
       description = "Subscribed mailbox containing ready-to-review replies for legitimate human mail.";
     };
 
+    quarantineMailbox = lib.mkOption {
+      type = lib.types.str;
+      default = "Quarantine";
+      description = ''
+        Recoverable mailbox for poison messages that failed their bounded
+        retry budget. Nothing is expunged: the operator reviews and restores
+        or trashes these by hand.
+      '';
+    };
+
+    poisonMaxAttempts = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 3;
+      description = ''
+        Bounded retry budget for a message the model cannot process. After
+        this many failed runs the message is moved to quarantineMailbox and
+        its persisted failure state is cleared so healthy mail keeps flowing.
+      '';
+    };
+
+    trashFirst = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Treat Trash as the arrival mailbox. New mail is dropped there by the
+        inbound boundary before classification; the classifier promotes it to
+        Inbox/Sorted destinations on the next run. Nothing is expunged, so a
+        misclassified message stays recoverable in Trash.
+      '';
+    };
+
+    trashMailbox = lib.mkOption {
+      type = lib.types.str;
+      default = "Trash";
+      description = "Relative Trash mailbox used for Trash-first arrival.";
+    };
+
     imapTimeoutSeconds = lib.mkOption {
       type = lib.types.ints.positive;
       default = 30;
@@ -543,6 +592,10 @@ in
           && cfg.feedbackMailbox != cfg.replyMailbox;
         message = "profiles.mail.classifier draft mailboxes must be distinct children of Drafts/.";
       }
+      {
+        assertion = cfg.quarantineMailbox != "" && !(builtins.elem cfg.quarantineMailbox (builtins.attrValues cfg.destinations));
+        message = "profiles.mail.classifier.quarantineMailbox must be a dedicated mailbox, not a sorting destination.";
+      }
     ];
 
     users.groups.${group} = { };
@@ -576,6 +629,8 @@ in
         User = user;
         Group = group;
         ExecStart = lib.getExe runner;
+        StateDirectory = serviceName;
+        StateDirectoryMode = "0700";
         LockPersonality = true;
         NoNewPrivileges = true;
         PrivateDevices = true;
@@ -591,6 +646,7 @@ in
         # The operator-owned sorting rules live in the private portal database
         # outside the Nix store; the classifier only needs read access.
         ReadOnlyPaths = [ cfg.rulesDbPath ];
+        ReadWritePaths = [ stateDir ];
         RestrictAddressFamilies = [
           "AF_INET"
           "AF_INET6"
@@ -598,21 +654,42 @@ in
         RestrictNamespaces = true;
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
-        Restart = "on-failure";
-        RestartSec = cfg.timer.failureRetrySec;
+        # A oneshot with Restart=on-failure flapped active/auto-restarting
+        # whenever the model or one poison message failed. Model/API retries
+        # are now bounded in-process, and the timer below re-arms after every
+        # run (OnUnitInactiveSec) so a failed run is retried on the next tick
+        # instead of respawning in a tight loop.
+        Restart = "no";
         SystemCallArchitectures = "native";
         UMask = "0077";
       };
+      unitConfig.OnFailure = lib.optional
+        cfg.timer.enable "${retryTimerName}.timer";
     };
 
+    # OnUnitActiveSec never re-arms for a oneshot that exits immediately; the
+    # timer must key off OnUnitInactiveSec so every run schedules the next one.
     systemd.timers.${serviceName} = lib.mkIf cfg.timer.enable {
       description = "Periodically inspect hosted IMAP inboxes";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnBootSec = cfg.timer.onBootSec;
-        OnUnitActiveSec = cfg.timer.interval;
+        OnUnitInactiveSec = cfg.timer.interval;
         AccuracySec = "1s";
         RandomizedDelaySec = "5s";
+        Unit = "${serviceName}.service";
+      };
+    };
+
+    # A failed classifier run is retried sooner than the normal interval. The
+    # timer is one-shot and resolved by the retry run itself; it never restarts
+    # the service in a tight loop.
+    systemd.timers.${retryTimerName} = lib.mkIf cfg.timer.enable {
+      description = "Retry a failed mailbox classifier run";
+      timerConfig = {
+        OnActiveSec = cfg.timer.failureRetrySec;
+        AccuracySec = "1s";
+        Unit = "${serviceName}.service";
       };
     };
 
