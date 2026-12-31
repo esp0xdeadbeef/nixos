@@ -144,6 +144,17 @@ in
         timeout = 30;
       }
       {
+        id = "nebula-overlay";
+        kind = "command_output_empty";
+        # l-esp roams over a dynamic underlay (random high UDP port), so only
+        # its reachability is checked here; stale lighthouse endpoint detection
+        # runs on the static WAN hosts (s-sigma, s-tau).
+        command = [
+          "/run/current-system/sw/bin/nebula-overlay-check"
+        ];
+        timeout = 40;
+      }
+      {
         id = "agent-queue-service";
         kind = "command_exit_zero";
         command = [ "systemctl" "is-active" "agent-queue" ];

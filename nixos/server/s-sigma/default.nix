@@ -90,6 +90,14 @@ in
         timeout = 30;
       }
       {
+        id = "nebula-overlay";
+        kind = "command_output_empty";
+        command = [
+          "/run/current-system/sw/bin/nebula-overlay-check"
+        ];
+        timeout = 40;
+      }
+      {
         id = "vm-fleet";
         kind = "command_output_empty";
         command = [ "/run/current-system/sw/bin/nixos-shell-vm-fleet-check" ];

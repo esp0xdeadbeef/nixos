@@ -13,6 +13,13 @@ let
   renderedConfig = "nebula-mesh.json";
   serviceName = "nebula-mesh";
   restartUnits = [ "${serviceName}.service" ];
+  overlayCheck = pkgs.writeShellApplication {
+    name = "nebula-overlay-check";
+    runtimeInputs = [ pkgs.python3 pkgs.iputils pkgs.curl ];
+    text = ''
+      exec python3 ${../../nixos/server/nebula-overlay-check.py} "$@"
+    '';
+  };
   # Temporary while clients are being onboarded and mesh paths are tested.
   firewallRules = [
     {
@@ -23,7 +30,7 @@ let
   ];
 in
 {
-  environment.systemPackages = [ pkgs.nebula ];
+  environment.systemPackages = [ pkgs.nebula overlayCheck ];
 
   sops.secrets = {
     ${caSecret} = {
