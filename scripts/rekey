@@ -1366,10 +1366,60 @@ MAIL_ACCOUNT_ENV_KEY = "mail/account/env"
 MAILBOX_ENV_KEY = "mailbox/env"
 
 
+def secret_walk(data: dict, slashed: str) -> tuple[list[str], bool]:
+    """Resolve a sops-nix `a/b/c` key against the decrypted document.
+
+    sops-nix recursively descends nested mappings for slash-separated keys; a
+    decrypted SOPS YAML object is nested (`rotation: {notify: {email: ...}}`),
+    not a flat map of `rotation/notify/email` strings. A literal flat key is
+    still accepted for documents written that way.
+    """
+    parts = slashed.split("/")
+    node: object = data
+    for depth, part in enumerate(parts):
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+            continue
+        if depth == 0 and slashed in data:
+            return [slashed], True
+        return parts, False
+    return parts, True
+
+
+def secret_get(data: object, slashed: str) -> object:
+    if not isinstance(data, dict):
+        return None
+    parts, found = secret_walk(data, slashed)
+    if not found:
+        return None
+    node: object = data
+    for part in parts:
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def secret_set(data: dict, slashed: str, value: object) -> dict:
+    parts, found = secret_walk(data, slashed)
+    if found and parts == [slashed]:
+        result = dict(data)
+        result[slashed] = value
+        return result
+    result = dict(data)
+    node = result
+    for part in parts[:-1]:
+        child = node.get(part)
+        node[part] = dict(child) if isinstance(child, dict) else {}
+        node = node[part]
+    node[parts[-1]] = value
+    return result
+
+
 def validate_mail_account_data(data: object, path: Path) -> str:
     if not isinstance(data, dict):
         raise RekeyError(f"{path.relative_to(REPO)} is not a JSON object")
-    env = data.get(MAIL_ACCOUNT_ENV_KEY)
+    env = secret_get(data, MAIL_ACCOUNT_ENV_KEY)
     if not isinstance(env, str) or not env:
         raise RekeyError(f"{path.relative_to(REPO)} has no {MAIL_ACCOUNT_ENV_KEY}")
     if not re.search(r"(?m)^\s*(?:export\s+)?MAIL_ACCOUNT_PASSWORD\s*=", env):
@@ -1397,14 +1447,14 @@ def rotate_mail_env_password(env: str, new_password: str) -> str:
 
 
 def rotate_mail_account_data(data: dict) -> dict:
-    env = data.get(MAIL_ACCOUNT_ENV_KEY)
+    env = secret_get(data, MAIL_ACCOUNT_ENV_KEY)
     if not isinstance(env, str):
         raise RekeyError("mail account env is missing")
-    rotated = dict(data)
-    rotated[MAIL_ACCOUNT_ENV_KEY] = rotate_mail_env_password(
-        env, pysecrets.token_urlsafe(32)
+    return secret_set(
+        data,
+        MAIL_ACCOUNT_ENV_KEY,
+        rotate_mail_env_password(env, pysecrets.token_urlsafe(32)),
     )
-    return rotated
 
 
 def mail_account_paths(account_refs: list[str] | None) -> list[Path]:
@@ -1428,8 +1478,8 @@ def mail_account_paths(account_refs: list[str] | None) -> list[Path]:
 def rotation_notify_validate(data: object) -> tuple[str, str, str]:
     if not isinstance(data, dict):
         raise RekeyError("rotation-notify secret is not a JSON object")
-    email = data.get("rotation/notify/email")
-    domain = data.get("rotation/notify/portal-domain")
+    email = secret_get(data, "rotation/notify/email")
+    domain = secret_get(data, "rotation/notify/portal-domain")
     if not isinstance(email, str) or not email.strip():
         raise RekeyError("rotation-notify secret has no rotation/notify/email")
     if not isinstance(domain, str) or not domain.strip():
@@ -1502,7 +1552,7 @@ def send_rotation_notification(
 ) -> str:
     email, _domain, portal_link = rotation_notify_validate(rotation_notify_data)
     account_env = validate_mail_account_data(sender_account_data, MAIL_ACCOUNT_SENDER_SECRET)
-    mailbox_env = sender_mailbox_data.get(MAILBOX_ENV_KEY)
+    mailbox_env = secret_get(sender_mailbox_data, MAILBOX_ENV_KEY)
     if not isinstance(mailbox_env, str) or not mailbox_env:
         raise RekeyError("sender mailbox env secret is empty")
     body = build_rotation_notification_body(rotated_refs, wifi_data, portal_link)
@@ -1642,7 +1692,7 @@ def cmd_email_rotate(args: argparse.Namespace) -> int:
         sender_account_data = sops_decrypt_json(sender_account_path)
     validate_mail_account_data(sender_account_data, sender_account_path)
     sender_mailbox_data = sops_decrypt_json(MAILBOX_SENDER_SECRET)
-    if not isinstance(sender_mailbox_data.get(MAILBOX_ENV_KEY), str):
+    if not isinstance(secret_get(sender_mailbox_data, MAILBOX_ENV_KEY), str):
         raise RekeyError("sender mailbox secret has no mailbox/env")
 
     payloads = {
@@ -1813,25 +1863,39 @@ def _selftest_email_rotation() -> None:
         secrets_dir.mkdir(parents=True)
         fixtures = {
             "mail-account-001.yaml": {
-                "mail/account/env": (
-                    "MAIL_ACCOUNT_LOCALPART=alert\n"
-                    "MAIL_ACCOUNT_SERVER=false\n"
-                    "MAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n"
-                    "MAIL_ACCOUNT_PASSWORD=old-pass-001\n"
-                )
+                "mail": {
+                    "account": {
+                        "env": (
+                            "MAIL_ACCOUNT_LOCALPART=alert\n"
+                            "MAIL_ACCOUNT_SERVER=false\n"
+                            "MAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n"
+                            "MAIL_ACCOUNT_PASSWORD=old-pass-001\n"
+                        )
+                    }
+                }
             },
             "mail-account-002.yaml": {
-                "mail/account/env": (
-                    "MAIL_ACCOUNT_LOCALPART=second\n"
-                    "MAIL_ACCOUNT_SERVER=false\n"
-                    "MAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n"
-                    "MAIL_ACCOUNT_PASSWORD=old-pass-002\n"
-                )
+                "mail": {
+                    "account": {
+                        "env": (
+                            "MAIL_ACCOUNT_LOCALPART=second\n"
+                            "MAIL_ACCOUNT_SERVER=false\n"
+                            "MAIL_ACCOUNT_SMTP_HOST=127.0.0.1\n"
+                            "MAIL_ACCOUNT_PASSWORD=old-pass-002\n"
+                        )
+                    }
+                }
             },
-            "mailbox-001.yaml": {"mailbox/env": "MAILBOX_DOMAIN=selftest.localhost\n"},
+            "mailbox-001.yaml": {
+                "mailbox": {"env": "MAILBOX_DOMAIN=selftest.localhost\n"}
+            },
             "rotation-notify.yaml": {
-                "rotation/notify/email": "operator@selftest.localhost",
-                "rotation/notify/portal-domain": "portal.selftest.invalid",
+                "rotation": {
+                    "notify": {
+                        "email": "operator@selftest.localhost",
+                        "portal-domain": "portal.selftest.invalid",
+                    }
+                }
             },
             "s-router-cobalt-wifi.yaml": {
                 "generations": {
@@ -2052,8 +2116,11 @@ def _selftest_email_rotation() -> None:
 
         rotated_001 = json.loads((secrets_dir / "mail-account-001.yaml").read_text())
         rotated_002 = json.loads((secrets_dir / "mail-account-002.yaml").read_text())
-        env_001 = rotated_001["mail/account/env"]
-        env_002 = rotated_002["mail/account/env"]
+        env_001 = rotated_001["mail"]["account"]["env"]
+        env_002 = rotated_002["mail"]["account"]["env"]
+        assert "mail/account/env" not in rotated_001, (
+            "rotation must keep the nested SOPS document shape"
+        )
         assert "old-pass-001" not in env_001 and "MAIL_ACCOUNT_PASSWORD=" in env_001
         assert "MAIL_ACCOUNT_LOCALPART=alert" in env_001
         assert "old-pass-002" not in env_002 and "MAIL_ACCOUNT_PASSWORD=" in env_002

@@ -23,7 +23,13 @@ let
   portalCli = pkgs.writeShellApplication {
     name = "wifi-portal";
     runtimeInputs = [ pkgs.python3 ];
+    # Same runtime files as the service unit, so `wifi-portal invite ...` works
+    # on the portal host without the operator repeating the paths/domain.
     text = ''
+      export PORTAL_DB="''${PORTAL_DB:-${cfg.stateDir}/portal.db}"
+      export PORTAL_WIFI_FILE="''${PORTAL_WIFI_FILE:-${cfg.runtimeDir}/wifi.json}"
+      export PORTAL_DOMAIN_FILE="''${PORTAL_DOMAIN_FILE:-${domainSecretPath}}"
+      export PORTAL_SCHEME="''${PORTAL_SCHEME:-${cfg.scheme}}"
       exec python3 ${portalApp}/portal.py "$@"
     '';
   };

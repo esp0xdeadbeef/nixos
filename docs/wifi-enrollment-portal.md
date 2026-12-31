@@ -26,10 +26,12 @@ cable. It is not tied to a hardcoded domain or credential.
 ## Operation
 
 Enable the profile on the chosen portal host and proxy its loopback listener
-through nginx. Create a one-time invite on that host:
+through nginx. Create a one-time invite on that host (the state DB, runtime
+WiFi JSON and SOPS domain file are owned by the `${hostname}-portal` service
+user, so run the CLI as that user):
 
 ```bash
-wifi-portal invite --role parent --site cobalt
+sudo -u "$(hostname)-portal" wifi-portal invite --role parent --site cobalt
 ```
 
 The command prints the one-time link using the SOPS domain. The authenticated
