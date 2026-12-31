@@ -33,4 +33,4 @@ cron watchdog (`/etc/config/crontab`) and the LXC `start-host` hook live is
 not mounted on `s-sigma`. The container root maps to uid 1004:100 and
 cannot start the host-owned `lxc-start`. The tracked publish/update/3-core/
 isolation contract remains verified by `scripts/check-qnap-node-k3s-join.sh`
-and `scripts/test-qnap-node-publish-update.sh` (both PASS).
+and `scripts/test-qnap-node-join-verify.sh` (both PASS).

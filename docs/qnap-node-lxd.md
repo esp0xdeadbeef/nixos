@@ -225,6 +225,13 @@ mounted (no `homes`/`Public`/`Container`/QTS mounts), every credential is on
 the share, `nebula.testing` is up, and the k3s agent/preflight units are
 active.
 
+Hermetic contract test for the join verification itself (fakes the mount,
+`ip` and `systemctl` seams; no QNAP host needed):
+
+```sh
+scripts/test-qnap-node-join-verify.sh
+```
+
 ## Cluster-box and caching role
 
 `s-qnap-node` is intended to be integrated into the k3s cluster as a

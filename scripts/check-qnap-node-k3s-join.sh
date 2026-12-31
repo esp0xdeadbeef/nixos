@@ -209,7 +209,7 @@ if "fileSystems" in lxd_node or "bindMounts" in lxd_node:
     fail("lxd-node declares an unexpected host filesystem/mount")
 
 # Update flow and credential provisioning scripts remain executable and share-only.
-for script in ("scripts/qnap-node-update-bundle.sh", "scripts/qnap-node-credentials.sh", "scripts/qnap-node-join-verify.sh"):
+for script in ("scripts/qnap-node-update-bundle.sh", "scripts/qnap-node-credentials.sh", "scripts/qnap-node-join-verify.sh", "scripts/test-qnap-node-join-verify.sh"):
     p = root / script
     if not p.is_file() or not os.access(p, os.X_OK):
         fail(f"{script} missing or not executable")

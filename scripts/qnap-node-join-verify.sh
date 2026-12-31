@@ -9,6 +9,11 @@ mode=${1:---node}
 node_name=${QNAP_NODE_NAME:-s-qnap-node}
 share=${QNAP_SHARE_MOUNT:-/mnt/qnap-node}
 creds="$share/credentials"
+# Input seams for the hermetic self-test; default to the real system.
+mountinfo=${QNAP_MOUNTINFO:-/proc/self/mountinfo}
+MOUNTPOINT_BIN=${QNAP_MOUNTPOINT_BIN:-mountpoint}
+IP_BIN=${QNAP_IP_BIN:-ip}
+SYSTEMCTL_BIN=${QNAP_SYSTEMCTL_BIN:-systemctl}
 
 fail() {
   echo "qnap-node-join-verify: FAIL: $*" >&2
@@ -39,7 +44,7 @@ check_cluster_ready() {
 
 case "$mode" in
   --node)
-    mountpoint -q "$share" || fail "$share is not mounted"
+    "$MOUNTPOINT_BIN" -q "$share" || fail "$share is not mounted"
     while IFS= read -r line; do
       target=$(printf '%s\n' "$line" | awk '{print $5}')
       case "$target" in
@@ -48,7 +53,7 @@ case "$mode" in
       if printf '%s\n' "$target" | grep -Eq '^/(home|share|Public|Container|QTS)|/mnt/(homes|Public|Container|QTS)'; then
         fail "forbidden host path mounted at $target"
       fi
-    done < /proc/self/mountinfo
+    done < "$mountinfo"
 
     for f in \
       "$creds/k3s/token" \
@@ -61,11 +66,11 @@ case "$mode" in
     [ ! -e "$share/homes" ] && [ ! -e "$share/Public" ] && [ ! -e "$share/Container" ] \
       || fail "QNAP host directory exposed on the share mount"
 
-    ip link show nebula.testing >/dev/null 2>&1 || fail "nebula.testing interface is not up"
-    systemctl is-active --quiet nebula-testing.service || fail "nebula-testing.service is not active"
-    systemctl is-active --quiet k3s.service || systemctl is-active --quiet k3s-agent.service \
+    "$IP_BIN" link show nebula.testing >/dev/null 2>&1 || fail "nebula.testing interface is not up"
+    "$SYSTEMCTL_BIN" is-active --quiet nebula-testing.service || fail "nebula-testing.service is not active"
+    "$SYSTEMCTL_BIN" is-active --quiet k3s.service || "$SYSTEMCTL_BIN" is-active --quiet k3s-agent.service \
       || fail "k3s agent service is not active"
-    systemctl is-active --quiet k3s-secret-preflight.service || fail "k3s-secret-preflight.service is not active"
+    "$SYSTEMCTL_BIN" is-active --quiet k3s-secret-preflight.service || fail "k3s-secret-preflight.service is not active"
 
     if check_cluster_ready; then
       echo "qnap-node-join-verify: PASS (node $node_name active locally and Ready in cluster)"
