@@ -375,6 +375,7 @@ def worker_log_done_evidence(
     log_path: Path,
     task_id: str,
     expected_commit: str | None = None,
+    repo: Path | None = None,
 ) -> tuple[bool, str]:
     """Require this task's worker.log with a matching final task-done marker."""
     text = log_path.read_text(encoding="utf-8", errors="replace")
@@ -413,6 +414,11 @@ def worker_log_done_evidence(
     marker_commit = final_marker.group(1)
     if not marker_commit:
         return False, f"worker.log task-done marker has no commit: {log_path}"
+    if repo is not None and not commit_exists(repo, marker_commit):
+        return False, (
+            f"worker.log task-done commit {marker_commit[:12]} is not present "
+            f"in this checkout: {log_path}"
+        )
     if expected_commit and not (
         expected_commit.startswith(marker_commit)
         or marker_commit.startswith(expected_commit)
@@ -447,7 +453,7 @@ def acceptance_evidence(
             return False, (
                 f"worker.log missing despite status=done: {log_path}"
             )
-        ok, note = worker_log_done_evidence(log_path, task_id, expected_commit)
+        ok, note = worker_log_done_evidence(log_path, task_id, expected_commit, repo)
         return ok, note
     if jobs_dir is not None and jobs_dir.is_dir():
         candidates = sorted(jobs_dir.glob(f"{task_id}-*"), reverse=True)
@@ -461,7 +467,7 @@ def acceptance_evidence(
             if not log_path.is_file():
                 continue
             checked_logs.append(log_path)
-            ok, note = worker_log_done_evidence(log_path, task_id, expected_commit)
+            ok, note = worker_log_done_evidence(log_path, task_id, expected_commit, repo)
             if ok:
                 return True, note
             last_note = note

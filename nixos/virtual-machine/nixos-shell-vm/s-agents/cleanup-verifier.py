@@ -1630,25 +1630,62 @@ def remediate_stale_state(
             fresh_queue_data, fresh_queue_source, fresh_behind = (
                 authoritative_queue_data(repo, queue_path)
             )
-            if not fresh_behind:
-                fresh_queue_tasks, _wrapper = read_queue_file(queue_path)
-            elif isinstance(fresh_queue_data, dict):
-                fresh_queue_tasks = [
-                    t for t in fresh_queue_data.get("tasks", []) if isinstance(t, dict)
-                ]
-            elif isinstance(fresh_queue_data, list):
-                fresh_queue_tasks = [
-                    t for t in fresh_queue_data if isinstance(t, dict)
-                ]
+            fresh_valid = False
+            fresh_queue_tasks: list[dict] = []
+            if fresh_behind:
+                if isinstance(fresh_queue_data, dict):
+                    raw_tasks = fresh_queue_data.get("tasks")
+                    if isinstance(raw_tasks, list):
+                        fresh_valid = True
+                        fresh_queue_tasks = [
+                            t for t in raw_tasks if isinstance(t, dict)
+                        ]
+                elif isinstance(fresh_queue_data, list):
+                    fresh_valid = True
+                    fresh_queue_tasks = [
+                        t for t in fresh_queue_data if isinstance(t, dict)
+                    ]
             else:
-                fresh_queue_tasks = []
-            prunable_now, ambiguous_now, _notes_now = classify_stale(
-                fresh_queue_tasks, fresh_tasks
-            )
-            stale_triggers_now = find_stale_triggers(goals_dir, fresh_tasks)
-            cleanup_ok = not ambiguous_now
+                fresh_raw = load_json(queue_path, None)
+                if isinstance(fresh_raw, dict):
+                    raw_tasks = fresh_raw.get("tasks")
+                    if isinstance(raw_tasks, list):
+                        fresh_valid = True
+                        fresh_queue_tasks = [
+                            t for t in raw_tasks if isinstance(t, dict)
+                        ]
+                elif isinstance(fresh_raw, list):
+                    fresh_valid = True
+                    fresh_queue_tasks = [
+                        t for t in fresh_raw if isinstance(t, dict)
+                    ]
+            if fresh_valid:
+                prunable_now, ambiguous_now, _notes_now = classify_stale(
+                    fresh_queue_tasks, fresh_tasks
+                )
+                stale_triggers_now = find_stale_triggers(goals_dir, fresh_tasks)
+                cleanup_ok = not ambiguous_now
+            else:
+                prunable_now, ambiguous_now = [], []
+                stale_triggers_now = []
+                cleanup_ok = False
+                append_audit(
+                    audit_file,
+                    {
+                        "timestamp": stamp,
+                        "event": "p0_cleanup_remediation_cleanup",
+                        "status": "failed",
+                        "reason": (
+                            f"refusing to mutate: queue is unreadable or invalid "
+                            f"({fresh_queue_source})"
+                        ),
+                        "finding_key": finding_key,
+                    },
+                )
             try:
-                if prunable_now and fresh_behind:
+                if not fresh_valid:
+                    pass
+                elif prunable_now and fresh_behind:
                     # The stale entry is on the consumed branch itself; pruning
                     # the preserved local mirror cannot fix it (and would dirty
                     # the mirror repo-watch refuses to fast-forward). Escalate.
@@ -2370,6 +2407,56 @@ def selftest() -> int:
             f"cleanup pruned a task that became active during alerting: {reval_queue['tasks']!r}"
         )
         assert reval_record["pruned"] == [], reval_record
+
+        # Invalid queue JSON appearing before the locked mutation must fail
+        # closed (no "fixed" claim, no mutation, fixer escalation).
+        badq_state = work / "badq-state.json"
+        badq_state.write_text(
+            json.dumps({"tasks": {"badq-task": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        badq_task = dict(stale_task)
+        badq_task["id"] = "badq-task"
+        badq_repo = make_repo("badq-repo", good_source, [badq_task, active_task])
+        badq_goals = work / "badq-goals"
+        badq_goals.mkdir()
+        badq_lock = work / "badq.lock"
+        badq_lock.write_text("", encoding="utf-8")
+        saved_badq_send = send_remediation_alert
+
+        def corrupting_send(**kwargs):
+            if kwargs.get("kind") == "cleanup-stale-notice":
+                (badq_repo / QUEUE_REL).write_text("{not-json", encoding="utf-8")
+            return True
+
+        send_remediation_alert = corrupting_send
+        try:
+            badq_record = remediate_stale_state(
+                badq_repo,
+                state_file=badq_state,
+                goals_dir=badq_goals,
+                audit_file=work / "badq-audit.jsonl",
+                alert_cmd="true",
+                remediation_state_file=work / "badq-remediation.json",
+                quarantine_dir=work / "badq-quarantine",
+                lock_file=badq_lock,
+                repair_cmd="true",
+            )
+        finally:
+            send_remediation_alert = saved_badq_send
+        assert badq_record["cleanup_status"] == "failed", badq_record
+        assert badq_record["result"] == "escalated", badq_record
+        assert badq_record["pruned"] == [], badq_record
+        assert (badq_repo / QUEUE_REL).read_text(encoding="utf-8") == "{not-json", (
+            "invalid queue was mutated instead of failing closed"
+        )
+        badq_records = read_jsonl(work / "badq-audit.jsonl")
+        assert any(
+            r.get("event") == "p0_cleanup_remediation_cleanup"
+            and r.get("status") == "failed"
+            and "unreadable or invalid" in str(r.get("reason", ""))
+            for r in badq_records
+        ), f"invalid fresh queue not audited as failed: {badq_records!r}"
 
         # ---- Failed cleanup (broken prune) also escalates to the fixer.
         fail_state = work / "fail-state.json"

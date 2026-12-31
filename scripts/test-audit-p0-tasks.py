@@ -460,6 +460,25 @@ def main() -> int:
         f"commitless done marker accepted without expected commit: {commitless_note}"
     )
 
+    # A task-done marker naming a commit that does not exist in the checkout
+    # must stay GAP even when no expected commit is supplied by state.
+    bogus_marker_dir = work / "bogus-marker-job"
+    bogus_marker_dir.mkdir()
+    (bogus_marker_dir / "worker.log").write_text(
+        "starting task p0-bogus-marker repo nixos\n"
+        "[2026-01-01T00:00:00+00:00] task done commit=deadbeef\n",
+        encoding="utf-8",
+    )
+    bogus_ok, bogus_note = audit.acceptance_evidence(
+        "p0-bogus-marker",
+        {"status": "done", "job_dir": str(bogus_marker_dir)},
+        jobs,
+        None,
+        None,
+        repo,
+    )
+    assert not bogus_ok, f"nonexistent done-marker commit accepted: {bogus_note}"
+
     # Recorded spec_hash and context_docs manifest must match the on-disk
     # goal/context files; a swapped or tampered snapshot must FAIL binding.
     binding_dir = work / "binding-job"
@@ -524,7 +543,7 @@ def main() -> int:
     )
     assert not tampered_ok, "tampered context snapshot content accepted by manifest check"
 
-    print("audit-p0-tasks test passed: failed/running/no-marker/missing-log/explicit-only acceptance stay GAP; commitless done marker and tampered spec/context binding stay FAIL; done evidence passes; phantom filename tasks excluded")
+    print("audit-p0-tasks test passed: failed/running/no-marker/missing-log/explicit-only acceptance stay GAP; commitless/nonexistent done marker and tampered spec/context binding stay FAIL; done evidence passes; phantom filename tasks excluded")
     return 0
 
 

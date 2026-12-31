@@ -751,13 +751,13 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
 def trigger_task_should_launch(
     task: dict, entry: dict | None, active: bool
 ) -> bool:
-    """A new trigger file may retry a previously failed task id, but must not
-    relaunch an active or already completed task (duplicate trigger cleanup)."""
+    """A new trigger file is an explicit retry for a failed/blocked task id,
+    but must not relaunch an active or already completed task."""
     if active:
         return False
     if entry is None:
         return True
-    return entry.get("status") == "failed"
+    return entry.get("status") in {"failed", "blocked"}
 
 
 def task_metadata(task: dict) -> dict:
@@ -4883,6 +4883,12 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             failed_trigger_task, {"status": "failed"}, False
         ) is True
         assert trigger_task_should_launch(
+            failed_trigger_task, {"status": "blocked"}, False
+        ) is True
+        assert trigger_task_should_launch(
+            failed_trigger_task, {"status": "blocked"}, True
+        ) is False
+        assert trigger_task_should_launch(
             failed_trigger_task, {"status": "done"}, False
         ) is False
         assert trigger_task_should_launch(
@@ -6215,7 +6221,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
             "remote-mismatch, timeout, trivial-goal rejection, single-consumption, "
             "queue-entry retention until post-check/validation and atomic cleanup, "
-            "consume-failure cooldown state retention, malformed-queue retry, failed-trigger retry, "
+            "consume-failure cooldown state retention, malformed-queue retry, failed/blocked-trigger retry, "
             "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene, "
             "foreign-repo mandatory doc fallback, bounded git timeout and chunked RPC fd cleanup"
         )

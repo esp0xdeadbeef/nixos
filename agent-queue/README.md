@@ -136,7 +136,8 @@ cooldown (`AGENT_QUEUE_FAILED_RETRY_SECONDS`, default 300s) while their current
 priority/push policy is valid; permanently invalid policy tasks remain visible
 for operator re-routing. A task that ends `GOAL BLOCKED` is recorded as
 `status: blocked` and stays queued for an operator retry instead of being
-consumed or auto-launched in a loop. `scripts/check-agent-queue-json.py` also
+consumed or auto-launched in a loop; a new trigger file for the same task id
+is an explicit operator retry and is accepted for failed or blocked ids. `scripts/check-agent-queue-json.py` also
 enforces queue lanes: `P000`-`P199` only in `agent-queue/queue.json` and
 `P200`-`P999` only in `agent-queue/testing-queue.json`.
 
