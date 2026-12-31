@@ -57,20 +57,6 @@
       ]
     },
     {
-      "id": "p2-router-host-naming",
-      "repo": "nixos",
-      "priority": "P204",
-      "subagents": false,
-      "branch": "testing",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Prepare the router host naming migration plan (s-router-prod -> s-router-neon-prod, s-router-neon -> s-router-neon-new, etc.) without touching protected prod-network/prod, prod-network/current, protected host configs or prod secrets. The plan must wait for explicit per-session operator permission naming exact protected files and a rebuild window.",
-      "acceptance": "Publish the migration checklist covering host discovery, SOPS path rules/anchors, SSH keys/manifest, VM inventory and rollback, with explicit confirmation that no protected path was changed in this issue; if permission is absent, stop with a blocker record rather than editing protected files. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p2-renderer-fleet-upstream-contract",
       "repo": "nixos",
       "priority": "P205",
