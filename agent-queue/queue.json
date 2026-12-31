@@ -185,6 +185,20 @@
       "acceptance_checks": [
         "concrete infra test run against affected host/service with exact commands and observed output"
       ]
+    },
+    {
+      "id": "p0-nebula-overlay-dead-analysis",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "The Nebula mesh overlay from l-esp (100.64.0.10) to s-sigma (100.64.0.16) is dead: l-esp SSH/ping to 100.64.0.16 and 192.168.1.98 time out, and l-esp nebula-mesh logs only handshake timeouts to the configured lighthouse endpoints/static host map. Do NOT assume s-sigma is down: s-agents is online and pushing commits through GitHub, and an s-agents commit shows successful SSH to 192.168.1.98 and s-sigma VMs. Perform a decent root-cause analysis of the dead overlay in the owning layer(s), not a guess and not a reboot. From l-esp inspect nebula-mesh service state/config/keys/certs/CA validity, static_host_map and lighthouse public-IP secrets versus actual current WAN/lighthouse reachability, handshake/relay/tunnel logs, routing, UDP/NAT/WiFi/firewall/MTU, and the timeline around 2026-12-31 03:33-04:45 when the prod router VM rollout/reconnect happened. Use the online s-agents/s-sigma path read-only where needed to inspect Nebula/lighthouse health, router VM/manager/generation state and logs, and confirm which path component failed; do not stop/restart/reload the prod router, do not reboot any host, do not run SAT, and do not edit protected prod-network/prod or prod-network/current paths or print secrets/public IPs in repo/logs/queue. If the lighthouse public IP/endpoint rotated or a stale static_host_map/NAT/firewall/MTU/cert/route defect is found, fix it declaratively in the owning host/config/secret-rotation layer, add/repair a fail-closed overlay health/peer-reachability check and monitoring/alerting that detects dead overlay paths and stale lighthouse endpoints, and document the root cause and recovery/prevention procedure. Restore verified overlay reachability from l-esp to s-sigma/s-agents/fleet peers and report exact evidence; if an operator-only action is genuinely required, stop and report the exact blocker and evidence instead of claiming success.",
+      "acceptance": "Show the root-cause analysis and timeline with exact commands and observed output (l-esp Nebula config/logs/state, lighthouse endpoint/public-IP comparison, routing/UDP/NAT/firewall/cert checks, and s-sigma/s-agents read-only evidence); identify the first wrong owning layer and fix it declaratively without rebooting hosts, stopping prod, running SAT, touching protected prod-network paths, or exposing secrets/public IPs; show the overlay restored from l-esp to s-sigma (100.64.0.16, e.g. SSH/ping or Nebula peer handshake/tunnel state) and to s-agents/other peers; show the added/repaired overlay health check/monitoring fails on the dead state and passes after the fix, plus documentation/AGENTS/prevention update. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
+      "acceptance_checks": [
+        "concrete infra test run against affected host/service with exact commands and observed output"
+      ]
     }
   ]
 }
