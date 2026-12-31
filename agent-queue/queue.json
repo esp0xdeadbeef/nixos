@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-autopersist-prod-online",
-      "repo": "autonomous-pentesting-service",
-      "priority": "P000",
-      "task": "Make the production public site serve the current main version of esp0xdeadbeef/autonomous-pentesting-service by aligning the environment branches from main to pre-prod and prod. The operator explicitly granted permission to align everything in ~/github/autonomous-pentesting-service from main to pre-prod and prod: promote main to staging (pre-prod), then promote to prod (production), so all environment branches carry the same tree as main. staging and prod currently contain cherry-picked deploy-fix commits with different hashes; promote safely (for example merge main into staging and prod, or fast-forward where possible) without dropping unrelated work, rewriting history or losing rollback capability. Run the repository checks/tests and the repository pre-push privacy hook. Push the updated staging and prod branches (and main if a change is needed). Diagnose why the production public site returns 404 while the pre-prod and testing public sites work; the production edge routes the production hosts to the production k3s upstream. Ensure the prod deployment from this repository actually rolls out and comes online per the deployment contract (deploy/sync-runtime.sh and the k3s runtime sync) and verify the production, pre-prod and testing public sites (including www variants) serve the expected pages. Resolve environment domains only from environment secrets/runtime config; never put domain names, private URLs or secrets in the task, commits, logs or report. Follow the repository AGENTS.md and safety rules. Do not modify agent-queue/queue.json from this task. If the online verification needs an operator-only action or is blocked, report the exact evidence and gap honestly instead of claiming success.",
-      "acceptance": "Show branch SHAs and tree equality proving main, staging and prod are aligned and pushed; show the repository checks/tests and pre-push results; show the root cause of the production 404 and the deployment evidence; verify with curl that the production, pre-prod and testing public sites (including www variants) return the expected page; report any operator-only blocker or remaining gap honestly without domain names, secrets or private URLs. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-cleanup-verifier-repair-20261230T112147Z",
       "repo": "nixos",
       "priority": "P000",
