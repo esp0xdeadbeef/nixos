@@ -135,20 +135,6 @@
       ]
     },
     {
-      "id": "p0-mail-rules-webui",
-      "repo": "nixos",
-      "priority": "P003",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Add per-domain/per-sender mail sorting rules that can be updated through the authenticated private WebUI and are fed as context to the mailbox analyzer. Operators/authorized private users can view and edit rules for specific hosted domains/senders/subjects (destination Inbox/Sorted folder/Trash/Junk, priority/override, notes/confidence) without code changes; changes are validated, audited, versioned/rollback-capable and applied on the next analyzer run without restart loops. Store rules in declarative/SOPS-backed config or the private portal database, never in repo plaintext; integrate with the classifier context and existing move-only safety boundary; UI sits behind a private-context authenticated ingress (no public unauthenticated access), server-side role checks, CSRF/rate-limit and audit logs without message payloads/secrets. Include tests for rule CRUD/validation/versioning/rollback, analyzer applying domain/sender rules, conflict/precedence with model labels, auth/cross-context denial, audit/no-secret-leak, and live configuration update without code changes.",
-      "acceptance": "Show authenticated private-WebUI rule CRUD/versioning/rollback and analyzer integration, precedence/conflict tests, per-domain/sender rule application, auth/cross-context denial, audit without secrets/payloads, and no plaintext rules/secrets in repo. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-tax-portal-foundation",
       "repo": "nixos",
       "priority": "P004",
