@@ -805,24 +805,44 @@
           name = "fmt-nix-only";
           runtimeInputs = [ pkgs.nixpkgs-fmt ];
           text = ''
-            if [ "$#" -eq 0 ]; then
-              exec nixpkgs-fmt .
-            fi
-
+            # Flags (`--check`, `--explain`) must reach nixpkgs-fmt instead of
+            # being silently dropped, so `nix fmt -- --check <files>` really
+            # fails on drift rather than reporting nothing and rewriting.
+            flags=()
             nix_files=()
             for path in "$@"; do
               case "$path" in
+                --*) flags+=("$path") ;;
                 *.nix) nix_files+=("$path") ;;
               esac
             done
 
+            # `--check` with no file args checks the whole tree, mirroring
+            # bare `nix fmt`; bare `nix fmt` with no args formats the tree.
+            if [ "''${#flags[@]}" -gt 0 ] && [ "''${#nix_files[@]}" -eq 0 ]; then
+              exec nixpkgs-fmt "''${flags[@]}" .
+            fi
+
             if [ "''${#nix_files[@]}" -eq 0 ]; then
+              if [ "$#" -eq 0 ]; then
+                exec nixpkgs-fmt .
+              fi
               echo "No .nix files supplied; skipping formatter." >&2
               exit 0
             fi
 
-            exec nixpkgs-fmt "''${nix_files[@]}"
+            exec nixpkgs-fmt "''${flags[@]}" "''${nix_files[@]}"
           '';
+        }
+      );
+
+      # Formatting gate: `nix flake check` runs this and fails on nixpkgs-fmt
+      # drift. The check lives in root default.nix to keep flake.nix small.
+      checks = forAllSystems (
+        system:
+        import ./default.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          src = ./.;
         }
       );
 

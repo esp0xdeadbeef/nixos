@@ -191,7 +191,8 @@ Conventional commits: `type(scope): description`
   app, which invokes nixpkgs-fmt on `.` or on explicit `.nix` file args). The
   pre-commit hook uses the same nixpkgs-fmt over the staged `.nix` files, so
   `nix fmt <files>` and a commit agree. ALWAYS format after edits. Never format
-  unmodified files.
+  unmodified files. The formatting gate (`checks.<system>.formatting`) and the
+  owner decision are in `docs/formatting-gate.md`.
 - **Indentation**: 2 spaces, no tabs.
 - **Line endings**: LF, final newline, trimmed trailing whitespace.
 - **Nix conventions**:
@@ -283,7 +284,9 @@ Conventional commits: `type(scope): description`
 - Prefer `rg` (ripgrep) over `grep` for code search — `grep` is slow on this
   tree. `grep` is still allowed when `rg` isn't suitable.
 - Format touched Nix files with `nix fmt` (runs nixpkgs-fmt on all .nix files, or on explicit file args).
-- Run `nix flake check --all-systems` after meaningful Nix changes.
+- Run `nix flake check --all-systems` after meaningful Nix changes; its
+  `checks.<system>.formatting` fails on nixpkgs-fmt drift (see
+  `docs/formatting-gate.md`).
 
 ### Failing tests are never "pre-existing, not mine"
 
