@@ -136,15 +136,22 @@ def sync_one(cfg: Config, repo: dict, env: dict[str, str]) -> dict:
             env=env,
             timeout=30,
         ).stdout.strip()
-        dirty = bool(
-            run(
-                [cfg.git_bin, "-C", str(dest), "status", "--porcelain"],
-                env=env,
-                timeout=60,
-            ).stdout.strip()
+        dirty_paths: set[str] = set()
+        status = run(
+            [cfg.git_bin, "-C", str(dest), "status", "--porcelain"],
+            env=env,
+            timeout=60,
         )
+        for line in status.stdout.splitlines():
+            path = line[3:].strip()
+            if " -> " in path:
+                old_path, new_path = path.split(" -> ", 1)
+                dirty_paths.update({old_path.strip(), new_path.strip()})
+            elif path:
+                dirty_paths.add(path)
+        dirty = bool(dirty_paths)
 
-        if current == branch and not dirty:
+        if current == branch:
             has_remote = run(
                 [
                     cfg.git_bin,
@@ -172,26 +179,54 @@ def sync_one(cfg: Config, repo: dict, env: dict[str, str]) -> dict:
                     timeout=60,
                 ).stdout.strip()
                 if ahead == "0":
-                    ff = run(
-                        [
-                            cfg.git_bin,
-                            "-C",
-                            str(dest),
-                            "merge",
-                            "--ff-only",
-                            f"origin/{branch}",
-                        ],
-                        env=env,
-                        timeout=120,
-                    )
-                    if ff.returncode == 0:
-                        result["action"] = "fetched+fast-forwarded"
-                    else:
-                        result.update(
-                            action="fetched",
-                            note=f"fast-forward skipped: {ff.stderr.strip() or ff.stdout.strip()}",
+                    # A dirty checkout may still fast-forward when the local
+                    # modifications touch paths the incoming commits do not.
+                    # This keeps the persistent agent checkout/queue current
+                    # without discarding local work.
+                    incoming_paths: set[str] = set()
+                    if dirty:
+                        incoming = run(
+                            [
+                                cfg.git_bin,
+                                "-C",
+                                str(dest),
+                                "diff",
+                                "--name-only",
+                                f"HEAD..origin/{branch}",
+                            ],
+                            env=env,
+                            timeout=60,
                         )
-                    return result
+                        incoming_paths = {
+                            line.strip()
+                            for line in incoming.stdout.splitlines()
+                            if line.strip()
+                        }
+                    if not dirty or not (dirty_paths & incoming_paths):
+                        ff = run(
+                            [
+                                cfg.git_bin,
+                                "-C",
+                                str(dest),
+                                "merge",
+                                "--ff-only",
+                                f"origin/{branch}",
+                            ],
+                            env=env,
+                            timeout=120,
+                        )
+                        if ff.returncode == 0:
+                            result["action"] = "fetched+fast-forwarded"
+                            if dirty:
+                                result["note"] = (
+                                    "dirty unrelated working tree preserved"
+                                )
+                        else:
+                            result.update(
+                                action="fetched",
+                                note=f"fast-forward skipped: {ff.stderr.strip() or ff.stdout.strip()}",
+                            )
+                        return result
 
         result["action"] = "fetched"
         if current != branch:
@@ -316,6 +351,22 @@ exit 2
         assert "dirty" in third["repos"][0].get("note", ""), third
         assert (root / "alpha" / "README.md").read_text(encoding="utf-8") == "local work\n"
 
+        # Dirty change on an unrelated path: fast-forward the clean paths while
+        # preserving the local modification (no overlap with incoming files).
+        subprocess.run(
+            ["git", "-C", str(root / "alpha"), "checkout", "--", "README.md"],
+            env=env,
+            check=True,
+        )
+        (root / "alpha" / "local.lock").write_text("local dirty\n", encoding="utf-8")
+        (seed / "README.md").write_text("v4\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(seed), "commit", "-q", "-am", "v4"], env=env, check=True)
+        subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], env=env, check=True)
+        fourth = sync_all(cfg)
+        assert fourth["repos"][0]["action"] == "fetched+fast-forwarded", fourth
+        assert (root / "alpha" / "README.md").read_text(encoding="utf-8") == "v4\n"
+        assert (root / "alpha" / "local.lock").read_text(encoding="utf-8") == "local dirty\n"
+
         # A directory that is not a git repo must not be deleted or overwritten.
         (root / "beta").mkdir()
         (root / "beta" / "keep.txt").write_text("keep\n", encoding="utf-8")
@@ -328,7 +379,7 @@ exit 2
         assert result["action"] == "error", result
         assert (root / "beta" / "keep.txt").read_text(encoding="utf-8") == "keep\n"
 
-        print("repo-watch self-test passed: clone, fetch/ff, dirty-preserve, non-git safety")
+        print("repo-watch self-test passed: clone, fetch/ff, dirty-preserve, dirty-unrelated-ff, non-git safety")
         return 0
     except Exception as exc:
         print(f"repo-watch self-test FAILED: {exc}", file=sys.stderr)

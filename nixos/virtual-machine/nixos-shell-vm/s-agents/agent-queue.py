@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import concurrent.futures
+import errno
 import fcntl
 import hashlib
 import json
@@ -745,6 +746,18 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
             if elapsed < FAILED_RETRY_SECONDS:
                 return False
     return True
+
+
+def trigger_task_should_launch(
+    task: dict, entry: dict | None, active: bool
+) -> bool:
+    """A new trigger file may retry a previously failed task id, but must not
+    relaunch an active or already completed task (duplicate trigger cleanup)."""
+    if active:
+        return False
+    if entry is None:
+        return True
+    return entry.get("status") == "failed"
 
 
 def task_metadata(task: dict) -> dict:
@@ -2682,6 +2695,38 @@ def terminate_process(proc: subprocess.Popen) -> None:
         pass
 
 
+def write_rpc_event_line(handle, path: Path, raw: str):
+    """Append one RPC event line; recover once if another fd close made the
+    long-lived event-log descriptor stale (EBADF)."""
+    try:
+        handle.write(raw + "\n")
+        handle.flush()
+        return handle
+    except ValueError as exc:
+        raise GoalRPCError(
+            "pi RPC event log write failed: " + sanitize_reason(str(exc))
+        ) from exc
+    except OSError as exc:
+        if exc.errno != errno.EBADF:
+            raise GoalRPCError(
+                "pi RPC event log write failed: " + sanitize_reason(str(exc))
+            ) from exc
+        try:
+            handle.close()
+        except (OSError, ValueError):
+            pass
+        handle = path.open("a", encoding="utf-8")
+        try:
+            handle.write(raw + "\n")
+            handle.flush()
+            return handle
+        except (OSError, ValueError) as retry_exc:
+            raise GoalRPCError(
+                "pi RPC event log write failed: "
+                + sanitize_reason(str(retry_exc))
+            ) from retry_exc
+
+
 def run_goal_rpc(
     goal_file: Path,
     context_file: Path,
@@ -2760,17 +2805,11 @@ def run_goal_rpc(
 
         def handle_line(raw_bytes: bytes) -> None:
             nonlocal prompt_response, verified_notification, last_assistant_text, settled
+            nonlocal events_file
             raw = raw_bytes.decode("utf-8", "replace").rstrip("\r\n")
             if not raw:
                 return
-            try:
-                events_file.write(raw + "\n")
-                events_file.flush()
-            except (OSError, ValueError) as exc:
-                raise GoalRPCError(
-                    "pi RPC event log write failed: "
-                    + sanitize_reason(str(exc))
-                ) from exc
+            events_file = write_rpc_event_line(events_file, events_path, raw)
             try:
                 record = json.loads(raw)
             except json.JSONDecodeError:
@@ -4822,6 +4861,26 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ) is False
         assert task_retry_allowed({"priority": "P001"}, {"status": "done"}) is False
         assert task_retry_allowed({"priority": "P001"}, {"status": "running"}) is False
+        failed_trigger_task = {
+            "id": "trigger-retry",
+            "repo": "nixos",
+            "priority": "P000",
+            "subagents": False,
+            "task": "Retry failed trigger.",
+            "acceptance": "Run once.",
+        }
+        assert trigger_task_should_launch(
+            failed_trigger_task, None, False
+        ) is True
+        assert trigger_task_should_launch(
+            failed_trigger_task, {"status": "failed"}, False
+        ) is True
+        assert trigger_task_should_launch(
+            failed_trigger_task, {"status": "done"}, False
+        ) is False
+        assert trigger_task_should_launch(
+            failed_trigger_task, None, True
+        ) is False
         recent_failure = datetime.now(timezone.utc).isoformat(timespec="seconds")
         assert task_retry_allowed(
             {"priority": "P001"},
@@ -6005,6 +6064,22 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "atomic queue rewrite left temp files behind"
         )
 
+        # EBADF on the long-lived RPC event log reopens append-only and keeps
+        # earlier lines instead of aborting the worker attempt.
+        event_log = work / "rpc-events.jsonl"
+        event_handle = event_log.open("w", encoding="utf-8")
+        event_handle.write("first-line\n")
+        event_handle.flush()
+        os.close(event_handle.fileno())
+        event_handle = write_rpc_event_line(
+            event_handle, event_log, "second-line"
+        )
+        event_handle.close()
+        assert event_log.read_text(encoding="utf-8").splitlines() == [
+            "first-line",
+            "second-line",
+        ], "EBADF event-log recovery lost or corrupted lines"
+
         # Trigger through run_task on a rejected goal: failure still leaves no
         # consumed trigger in the watched directory.
         bare_tg, _root_tg = make_goal_repo("trigger-failure", [keep_task])
@@ -6115,7 +6190,7 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "validation evidence gates, multi-segment queue-grab integration, verified push, missing-push, "
             "remote-mismatch, timeout, trivial-goal rejection, single-consumption, "
             "queue-entry retention until post-check/validation and atomic cleanup, "
-            "consume-failure cooldown state retention, malformed-queue retry, "
+            "consume-failure cooldown state retention, malformed-queue retry, failed-trigger retry, "
             "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene, "
             "foreign-repo mandatory doc fallback, bounded git timeout and chunked RPC fd cleanup"
         )
@@ -6258,8 +6333,8 @@ def main(argv: list[str] | None = None) -> int:
                 with ACTIVE_LOCK:
                     active = tid in ACTIVE_TASKS
                 with STATE_LOCK:
-                    seen = tid in state["tasks"]
-                if seen or active:
+                    entry = state["tasks"].get(tid)
+                if not trigger_task_should_launch(trigger_task, entry, active):
                     cleanup_consumed_trigger(GOALS_DIR, source, archive)
                     continue
                 launch_task(

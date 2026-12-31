@@ -733,6 +733,36 @@ def check_live_state(
     evidence: list[str] = []
     queue_path = repo / QUEUE_REL
     queue_data = load_json(queue_path, None)
+    queue_source = str(queue_path)
+    # The worker consumes queue entries on the remote branch, not in this
+    # persistent checkout. A dirty checkout can lag origin/main even though the
+    # task was already consumed remotely; inspect the origin ref when the local
+    # HEAD is a strict ancestor so stale local files cannot trigger a false
+    # cleanup/repair loop.
+    head_proc = git_proc(["rev-parse", "--verify", "HEAD"], cwd=repo, check=False)
+    origin_proc = git_proc(
+        ["rev-parse", "--verify", "refs/remotes/origin/main"], cwd=repo, check=False
+    )
+    if (
+        head_proc.returncode == 0
+        and origin_proc.returncode == 0
+        and head_proc.stdout.strip() != origin_proc.stdout.strip()
+        and git_proc(
+            ["merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"],
+            cwd=repo,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        remote_proc = git_proc(
+            ["show", f"refs/remotes/origin/main:{QUEUE_REL}"], cwd=repo, check=False
+        )
+        if remote_proc.returncode == 0:
+            try:
+                queue_data = json.loads(remote_proc.stdout)
+                queue_source = f"origin/main:{QUEUE_REL} (local checkout behind)"
+            except json.JSONDecodeError:
+                pass
     state_data = load_json(state_file, {})
     state_tasks = (
         state_data.get("tasks", {}) if isinstance(state_data, dict) else {}
@@ -804,8 +834,9 @@ def check_live_state(
     if jobs_dir.is_dir():
         jobs_count = sum(1 for _ in jobs_dir.iterdir())
     evidence.append(
-        f"live check: queue_tasks={len(queue_tasks)} state_tasks={len(state_tasks)} "
-        f"watched_goal_files={goals_count} jobs={jobs_count}"
+        f"live check: queue_source={queue_source} queue_tasks={len(queue_tasks)} "
+        f"state_tasks={len(state_tasks)} watched_goal_files={goals_count} "
+        f"jobs={jobs_count}"
     )
     return findings, evidence
 
@@ -2520,6 +2551,44 @@ def selftest() -> int:
             f"{policy_findings}"
         )
 
+        # A dirty persistent checkout behind origin/main still has a task that
+        # was already consumed remotely; it must not be reported stale.
+        with isolated_git_env(work):
+            bare_stale, _remotes_stale = make_bare_repo(
+                work,
+                "stale-checkout",
+                [stale_task, active_task],
+                (AGENT_QUEUE_REL,),
+            )
+            local_repo = work / "stale-checkout-local"
+            git_proc(["clone", "-q", str(bare_stale), str(local_repo)])
+            pusher = work / "stale-checkout-pusher"
+            git_proc(["clone", "-q", str(bare_stale), str(pusher)])
+            q_remote = pusher / QUEUE_REL
+            q_remote.write_text(
+                json.dumps({"tasks": [active_task]}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            git_proc(["add", "-A"], cwd=pusher)
+            git_proc(["commit", "-q", "-m", "consume stale task"], cwd=pusher)
+            git_proc(["push", "-q", "origin", "HEAD:refs/heads/main"], cwd=pusher)
+            git_proc(["fetch", "-q", "origin"], cwd=local_repo)
+            # Simulate a dirty unrelated file that keeps the checkout stale.
+            (local_repo / "flake.lock").write_text("dirty\n", encoding="utf-8")
+            stale_checkout_findings, stale_checkout_evidence = check_live_state(
+                local_repo,
+                stale_state,
+                work / "stale-checkout-goals",
+                pass_jobs,
+            )
+            assert stale_checkout_findings == [], (
+                "stale local checkout queue falsely flagged as live stale state: "
+                f"{stale_checkout_findings}"
+            )
+            assert any(
+                "origin/main" in item for item in stale_checkout_evidence
+            ), f"live check did not use origin/main queue: {stale_checkout_evidence!r}"
+
         assert all(
             "operator@selftest.localhost" in item["data"] for item in received
         ), f"test email not addressed to mock operator: {[item['data'] for item in received]!r}"
@@ -2531,7 +2600,7 @@ def selftest() -> int:
             "operator/pending/cooldown/protected entries, is idempotent on rerun, "
             "refuses mutation and dispatches a bounded fixer while the worker "
             "lock is held, escalates on failed cleanup, enforces fixer loop/depth "
-            "guards, and audits every action with no URL/secret leakage"
+            "guards, ignores a stale local checkout behind origin/main, and audits every action with no URL/secret leakage"
         )
         return 0
     except Exception as exc:
