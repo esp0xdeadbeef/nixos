@@ -1,20 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p2-formatter-gate",
-      "repo": "nixos",
-      "priority": "P200",
-      "subagents": false,
-      "branch": "testing",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Make the formatting gate real: decide with the owner whether flake.nix may gain a checks.<system>.formatting output, then make `nix flake check` / `nix fmt --check` fail on nixpkgs-fmt drift without reformatting unrelated files. Do not touch protected prod-network paths.",
-      "acceptance": "Owner decision recorded in docs; a deliberately misformatted test file fails the check and a formatted tree passes; checks use nix flake check / existing formatter wrapper (no hand-written CI system); show command output and diff. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p2-per-host-duplication-sweep",
       "repo": "nixos",
       "priority": "P201",
