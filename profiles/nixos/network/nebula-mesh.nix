@@ -17,7 +17,7 @@ let
     name = "nebula-overlay-check";
     runtimeInputs = [ pkgs.python3 pkgs.iputils pkgs.curl ];
     text = ''
-      exec python3 ${../../nixos/server/nebula-overlay-check.py} "$@"
+      exec python3 ${../../../nixos/server/nebula-overlay-check.py} "$@"
     '';
   };
   # Temporary while clients are being onboarded and mesh paths are tested.
