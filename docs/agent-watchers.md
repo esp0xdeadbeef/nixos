@@ -46,7 +46,11 @@ python3 nixos/virtual-machine/nixos-shell-vm/s-agents/repo-watch.py --selftest
   failed queue/trigger tasks (single consumption, queue entry deletion only
   after a verified `GOAL DONE`, retention on blocked/unverified/test failure,
   watched trigger deletion, no terminal marking, no relaunch), and the live
-  queue/state/watched-goal paths for stale consumed tasks. Stale queue checks
+  queue/state/watched-goal paths for stale consumed tasks. The hermetic
+  self-test exercises the worker from the live repo checkout
+  (`P0_CLEANUP_VERIFIER_REPO`) when present and only falls back to the
+  store-pinned copy otherwise, so a repo advanced by repo-watch is not
+  selftested through a stale deployed worker. Stale queue checks
   and remediation read the consumed branch (`origin/<branch>`) when the
   checkout is merely behind it: a preserved dirty mirror that lags the consumed
   branch is not a stale queue and is never pruned (remediation escalates
@@ -244,3 +248,4 @@ systemctl start mail-status-report.service
 jq . /persist/agent-queue/p-issues.json
 jq . /persist/agent-queue/infra-check-state.json
 ```
+
