@@ -47,6 +47,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 import queue as pyqueue
 import re
@@ -732,6 +733,7 @@ def task_retry_allowed(task: dict, entry: dict | None) -> bool:
         return False
     try:
         validate_task_push_policy(task)
+        validate_task_optional_fields(task)
         task_allows_subagents(task)
         validate_goal_task(task)
         task_timeout_seconds(task)
@@ -2398,12 +2400,11 @@ def integrate_segment_commit(
 def rebase_onto_remote(
     repo_dir: Path, branch: str, cfg: GitConfig, askpass: Path
 ) -> str:
-    probe = run_git(
+    probe = run_git_auth(
         ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
         cwd=repo_dir,
         cfg=cfg,
         askpass=askpass,
-        psk_file=cfg.psk_file,
     )
     if probe.returncode == 2:
         # A new preprod/task branch has no remote tip to rebase onto yet.
@@ -2412,12 +2413,11 @@ def rebase_onto_remote(
         raise RuntimeError(
             f"remote branch probe failed: {git_failure_detail(probe, cfg) or 'unknown error'}"
         )
-    proc = run_git(
+    proc = run_git_auth(
         ["fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"],
         cwd=repo_dir,
         cfg=cfg,
         askpass=askpass,
-        psk_file=cfg.psk_file,
     )
     if proc.returncode != 0:
         raise RuntimeError(
@@ -2617,6 +2617,41 @@ def run_segments(
     return blocked_result, rev_parse(repo_dir, "HEAD", cfg, askpass, cfg.psk_file)
 
 
+def validate_task_optional_fields(task: dict) -> None:
+    """Reject malformed optional task fields before launch (gate parity)."""
+    branch = task.get("branch")
+    if branch is not None and (not isinstance(branch, str) or not branch.strip()):
+        raise GoalRejected("optional branch must be a non-empty string")
+    for field in ("requester", "origin", "linked_issue", "promoted_from"):
+        value = task.get(field)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise GoalRejected(f"optional metadata {field} must be a non-empty string")
+    for field in ("notify", "notify_targets", "verify_hosts", "verify_units"):
+        value = task.get(field)
+        if value is None:
+            continue
+        values = [value] if isinstance(value, str) else value
+        if not isinstance(values, list) or not all(
+            isinstance(item, str) and item.strip() for item in values
+        ):
+            raise GoalRejected(
+                f"optional {field} must be a non-empty string or list of non-empty strings"
+            )
+    push = task.get("push")
+    if push is not None and not isinstance(push, bool):
+        raise GoalRejected("optional push must be a boolean")
+    timeout_seconds = task.get("timeout_seconds")
+    if timeout_seconds is not None:
+        if isinstance(timeout_seconds, bool):
+            raise GoalRejected("timeout_seconds must be a positive number")
+        try:
+            timeout_value = float(timeout_seconds)
+        except (TypeError, ValueError):
+            timeout_value = -1.0
+        if not math.isfinite(timeout_value) or timeout_value <= 0:
+            raise GoalRejected("timeout_seconds must be a finite positive number")
+
+
 def task_timeout_seconds(task: dict) -> float:
     raw = task.get("timeout_seconds")
     if raw is None:
@@ -2627,8 +2662,8 @@ def task_timeout_seconds(task: dict) -> float:
         value = float(raw)
     except (TypeError, ValueError):
         raise GoalRejected("timeout_seconds must be a positive number") from None
-    if value <= 0:
-        raise GoalRejected("timeout_seconds must be a positive number")
+    if not math.isfinite(value) or value <= 0:
+        raise GoalRejected("timeout_seconds must be a finite positive number")
     return value
 
 
@@ -3111,8 +3146,7 @@ def verify_remote_branch_contains(
     cfg: GitConfig,
     askpass: Path,
 ) -> None:
-    psk_file = cfg.psk_file
-    p = run_git(
+    p = run_git_auth(
         [
             "fetch",
             "--quiet",
@@ -3122,7 +3156,6 @@ def verify_remote_branch_contains(
         cwd=repo_dir,
         cfg=cfg,
         askpass=askpass,
-        psk_file=psk_file,
     )
     if p.returncode != 0:
         raise RuntimeError(
@@ -3133,14 +3166,14 @@ def verify_remote_branch_contains(
         f"refs/remotes/origin/{branch}",
         cfg,
         askpass,
-        psk_file,
+        cfg.psk_file,
     )
     p = run_git(
         ["merge-base", "--is-ancestor", commit, remote_tip],
         cwd=repo_dir,
         cfg=cfg,
         askpass=askpass,
-        psk_file=psk_file,
+        psk_file=cfg.psk_file,
     )
     if p.returncode != 0:
         raise RuntimeError(
@@ -3411,6 +3444,26 @@ def psk_attempts(cfg: GitConfig) -> list[Path]:
     return attempts
 
 
+def run_git_auth(
+    args: list[str],
+    *,
+    cwd: Path | None,
+    cfg: GitConfig,
+    askpass: Path,
+) -> subprocess.CompletedProcess:
+    """Run a remote git command, falling back to the previous PSK in grace."""
+    last: subprocess.CompletedProcess | None = None
+    for psk_file in psk_attempts(cfg):
+        proc = run_git(
+            args, cwd=cwd, cfg=cfg, askpass=askpass, psk_file=psk_file
+        )
+        if proc.returncode == 0:
+            return proc
+        last = proc
+    assert last is not None
+    return last
+
+
 def ensure_clean_repo(
     task_repo: str,
     dest: Path,
@@ -3577,6 +3630,7 @@ def run_task(
         log.flush()
         try:
             priority, branch = validate_task_push_policy(task)
+            validate_task_optional_fields(task)
             priority_number = int(priority[1:])
             metadata = task_metadata(task)
             with STATE_LOCK:
@@ -4897,6 +4951,14 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             {k: v for k, v in retry_task.items() if k != "subagents"},
             dict(retry_task, acceptance="ok"),
             dict(retry_task, timeout_seconds=0),
+            dict(retry_task, timeout_seconds="nan"),
+            dict(retry_task, timeout_seconds="inf"),
+            dict(retry_task, timeout_seconds=True),
+            dict(retry_task, branch=""),
+            dict(retry_task, push="no"),
+            dict(retry_task, notify=[""]),
+            dict(retry_task, verify_hosts=""),
+            dict(retry_task, linked_issue=7),
         ):
             assert task_retry_allowed(
                 invalid_retry, {"status": "failed", "error": "goal rejected"}
@@ -4904,6 +4966,19 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             assert task_retry_allowed(invalid_retry, None) is False, (
                 f"brand-new invalid queue task was launched: {invalid_retry}"
             )
+        assert task_retry_allowed(
+            dict(retry_task, timeout_seconds=30, push=False), None
+        ) is True
+        try:
+            task_timeout_seconds({"timeout_seconds": "inf"})
+            raise AssertionError("infinite task timeout accepted")
+        except GoalRejected:
+            pass
+        try:
+            task_timeout_seconds({"timeout_seconds": "nan"})
+            raise AssertionError("NaN task timeout accepted")
+        except GoalRejected:
+            pass
         failed_trigger_task = {
             "id": "trigger-retry",
             "repo": "nixos",
@@ -6121,6 +6196,54 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert not list(work.glob(f".{atomic_queue.name}.*.tmp")), (
             "atomic queue rewrite left temp files behind"
         )
+
+        # During PSK rotation grace, remote fetch/ls-remote/verify must fall
+        # back to the previous PSK when the active credential is rejected.
+        psk_cfg = GitConfig(
+            endpoint="https://env.invalid",
+            psk="active-psk",
+            previous_psk="previous-psk",
+            psk_file=work / "psk-active",
+            previous_psk_file=work / "psk-previous",
+        )
+        psk_cfg.psk_file.write_text("active-psk\n", encoding="utf-8")
+        psk_cfg.previous_psk_file.write_text("previous-psk\n", encoding="utf-8")
+        original_run_git = run_git
+        remote_calls: list[tuple[str, Path]] = []
+
+        def fake_auth_run_git(args, *, cwd, cfg, askpass, psk_file):
+            remote_calls.append((args[0], psk_file))
+            if psk_file == psk_cfg.psk_file and args[0] in {"fetch", "ls-remote"}:
+                return subprocess.CompletedProcess(["git", *args], 128, "", "auth rejected")
+            if args[0] == "ls-remote":
+                return subprocess.CompletedProcess(
+                    ["git", *args], 0, "abc123\trefs/heads/main\n", ""
+                )
+            if args[0] == "rev-parse":
+                return subprocess.CompletedProcess(["git", *args], 0, "abc123\n", "")
+            if args[0] == "merge-base":
+                return subprocess.CompletedProcess(["git", *args], 0, "", "")
+            return subprocess.CompletedProcess(["git", *args], 0, "", "")
+
+        globals()["run_git"] = fake_auth_run_git
+        try:
+            verify_remote_branch_contains(
+                work, "main", "abc123", psk_cfg, work / "askpass"
+            )
+            head_after_rebase = rebase_onto_remote(
+                work, "main", psk_cfg, work / "askpass"
+            )
+        finally:
+            globals()["run_git"] = original_run_git
+        assert head_after_rebase == "abc123"
+        assert any(
+            cmd == "fetch" and path == psk_cfg.previous_psk_file
+            for cmd, path in remote_calls
+        ), f"verify/rebase did not fall back to previous PSK: {remote_calls}"
+        assert any(
+            cmd == "ls-remote" and path == psk_cfg.previous_psk_file
+            for cmd, path in remote_calls
+        ), f"ls-remote did not fall back to previous PSK: {remote_calls}"
 
         # EBADF on the long-lived RPC event log reopens append-only and keeps
         # earlier lines instead of aborting the worker attempt.

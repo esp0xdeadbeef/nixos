@@ -259,11 +259,13 @@ def context_docs_match(
     mismatched: list[str] = []
     for item in manifest:
         if not isinstance(item, dict):
+            mismatched.append("<invalid-manifest-entry>")
             continue
         rel = str(item.get("path") or "")
         expected_sha = str(item.get("sha256") or "")
         expected_bytes = item.get("bytes")
         if not rel or not expected_sha:
+            mismatched.append(rel or "<invalid-manifest-entry>")
             continue
         names = (rel, *DOC_ALIASES.get(rel, ()))
         matched = False
@@ -642,14 +644,13 @@ def main(argv: list[str] | None = None) -> int:
             spec_ok, spec_note = goal_file_check(candidate_goal, queue_task or {})
             if not spec_ok and spec_note == "goal file does not contain immutable task text":
                 # A queued failed/blocked task may be edited by the operator
-                # after the run was snapshotted. If the recorded spec hash still
-                # proves the goal/context files are the ones the worker ran,
-                # validate those historical snapshots instead of comparing
-                # them to the newer queue text.
-                snapshot_ok, _snapshot_note = recorded_spec_check(
+                # after the run was snapshotted. Only accept the historical
+                # snapshot when a recorded spec_hash/context manifest proves
+                # it is the goal the worker actually ran.
+                snapshot_ok, snapshot_note = recorded_spec_check(
                     candidate_goal, candidate_context, entry
                 )
-                if snapshot_ok:
+                if snapshot_ok and snapshot_note:
                     spec_ok, spec_note = goal_file_check(candidate_goal, {})
                     if spec_ok:
                         spec_note += " (queue task updated after recorded snapshot)"

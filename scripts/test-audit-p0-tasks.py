@@ -620,6 +620,73 @@ def main() -> int:
     )
     assert not tampered_ok, "tampered context snapshot content accepted by manifest check"
 
+    # An operator-edited queue task must not fall back to a historical goal
+    # snapshot unless the state ledger records a spec_hash/context binding.
+    unbound_dir = work / "unbound-job"
+    unbound_dir.mkdir()
+    (unbound_dir / "goal.md").write_text(
+        "# Goal\n\n## Task (immutable)\nOld task text.\n\n"
+        "## Acceptance (immutable)\nOld acceptance.\n",
+        encoding="utf-8",
+    )
+    unbound_queue = work / "unbound-queue.json"
+    unbound_queue.write_text(
+        json.dumps(
+            {
+                "tasks": [
+                    {
+                        "id": "p0-unbound",
+                        "repo": "nixos",
+                        "priority": "P000",
+                        "subagents": False,
+                        "task": "New operator task text.",
+                        "acceptance": "New acceptance text.",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    unbound_state = work / "unbound-state.json"
+    unbound_state.write_text(
+        json.dumps(
+            {
+                "tasks": {
+                    "p0-unbound": {
+                        "status": "blocked",
+                        "job_dir": str(unbound_dir),
+                        "goal_file": str(unbound_dir / "goal.md"),
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_unbound = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "audit-p0-tasks.py"),
+            "--repo",
+            str(repo),
+            "--queue",
+            str(unbound_queue),
+            "--state",
+            str(unbound_state),
+            "--jobs-dir",
+            str(jobs),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc_unbound.returncode == 1, (proc_unbound.returncode, proc_unbound.stdout, proc_unbound.stderr)
+    unbound_block = {
+        block.splitlines()[0].strip(): block
+        for block in proc_unbound.stdout.split("TASK ")[1:]
+    }["p0-unbound"]
+    assert "goal-spec: FAIL" in unbound_block, unbound_block
+    assert "goal-spec: PASS" not in unbound_block, unbound_block
+
     print("audit-p0-tasks test passed: failed/running/no-marker/missing-log/explicit-only acceptance stay GAP; commitless/nonexistent done marker and tampered spec/context binding stay FAIL; done evidence passes; phantom filename tasks excluded")
     return 0
 
