@@ -1056,28 +1056,39 @@ def save_remediation_state(path: Path, state: dict) -> None:
         )
 
 
-def worker_lock_held(lock_file: Path) -> bool:
-    """True when a live agent-queue worker holds the queue lock.
+@contextlib.contextmanager
+def worker_lock(lock_file: Path):
+    """Yield True while holding the worker's exclusive lock, else False.
 
-    Reads state/queue under the same file lock the worker takes: an exclusive
-    non-blocking probe that we immediately release. When the lock is held we
-    must not mutate the queue at all (fail closed).
+    Uses the same lock file and flock protocol as agent-queue.py. A non-blocking
+    acquire means a live worker always wins and mutation fails closed; when
+    acquired, the lock is held for the whole read-modify-replace cleanup so a
+    worker cannot start midway through the mutation.
     """
-    if not lock_file.is_file():
-        return False
+    handle = None
+    acquired = False
     try:
-        with lock_file.open("r+") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-            finally:
+        try:
+            lock_file.parent.mkdir(parents=True, exist_ok=True)
+            handle = lock_file.open("a+")
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
+        except (BlockingIOError, OSError):
+            acquired = False
+        yield acquired
+    finally:
+        if handle is not None:
+            if acquired:
                 with contextlib.suppress(OSError):
                     fcntl.flock(handle, fcntl.LOCK_UN)
-    except OSError:
-        # Cannot prove the lock is free: fail closed.
-        return True
-    return False
+            with contextlib.suppress(OSError):
+                handle.close()
+
+
+def worker_lock_held(lock_file: Path) -> bool:
+    """True when a live agent-queue worker holds the queue lock."""
+    with worker_lock(lock_file) as acquired:
+        return not acquired
 
 
 def read_queue_file(queue_path: Path) -> tuple[list[dict], dict | None]:
@@ -1096,15 +1107,17 @@ def read_queue_file(queue_path: Path) -> tuple[list[dict], dict | None]:
 
 def classify_stale(
     queue_tasks: list[dict], state_tasks: dict
-) -> tuple[list[dict], list[str]]:
-    """Partition queue entries into prunable (terminal+done) and kept.
+) -> tuple[list[dict], list[dict], list[str]]:
+    """Partition queue entries into prunable, ambiguous-terminal and notes.
 
     Only entries whose state ledger says terminal-consumed (`done`/`completed`)
-    are prunable. Valid pending, running, retry-cooldown (`failed`), blocked and
-    operator-owned entries are kept verbatim. The second value lists the
-    reasons a non-prunable entry could not be touched (for context only).
+    are prunable. A queue entry itself marked terminal without that ledger
+    confirmation is ambiguous: keep it verbatim and escalate for review. Valid
+    pending, running, retry-cooldown (`failed`), blocked and operator-owned
+    entries are kept untouched.
     """
     prunable: list[dict] = []
+    ambiguous_terminal: list[dict] = []
     notes: list[str] = []
     for task in queue_tasks:
         task_id = str(task.get("id") or "")
@@ -1113,9 +1126,6 @@ def classify_stale(
             continue
         entry = state_tasks.get(task_id)
         status = entry.get("status") if isinstance(entry, dict) else None
-        # Only a ledger-confirmed terminal-consumed entry is prunable. A queue
-        # entry merely marked terminal with no/other ledger state is NOT
-        # trusted (it may be an in-flight or operator-owned entry) and is kept.
         if status in STALE_QUEUE_STATUSES:
             prunable.append(task)
             continue
@@ -1123,10 +1133,12 @@ def classify_stale(
         if (
             isinstance(task_status, str)
             and task_status.lower() in TERMINAL_STATUSES
-            and status is None
         ):
-            notes.append(f"terminal-marked queue entry without ledger state: {task_id}")
-    return prunable, notes
+            ambiguous_terminal.append(task)
+            notes.append(
+                f"terminal-marked queue entry without terminal ledger state: {task_id}"
+            )
+    return prunable, ambiguous_terminal, notes
 
 
 def prune_queue_entries(queue_path: Path, ids: set[str]) -> bool:
@@ -1157,9 +1169,21 @@ def prune_queue_entries(queue_path: Path, ids: set[str]) -> bool:
     else:
         wrapper["tasks"] = kept
         out = wrapper
-    tmp = queue_path.with_name(queue_path.name + ".tmp")
-    tmp.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(queue_path)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{queue_path.name}.", suffix=".tmp", dir=str(queue_path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(out, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_name, queue_path.stat().st_mode & 0o777)
+        os.replace(tmp_name, queue_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
     return True
 
 
@@ -1223,6 +1247,7 @@ def update_dedup(
     stamp: str,
 ) -> None:
     bucket = state.setdefault("alert_dedup", {})
+    bucket[f"{finding_key}:{event}"] = {"at": stamp, "status": status}
     for finding_id in finding_ids:
         bucket[f"{finding_id}:{event}"] = {"at": stamp, "status": status}
     state["fingerprint"] = finding_key
@@ -1231,7 +1256,10 @@ def update_dedup(
 def dedup_alert(
     state: dict, finding_key: str, finding_ids: list[str], event: str, stamp: str
 ) -> bool:
-    """Return True if this alert event was already sent (deduplicated)."""
+    """Return True only when this alert event was already successfully sent.
+
+    Failed or crashed-pending sends are retried rather than suppressed.
+    """
     bucket = state.setdefault("alert_dedup", {})
     key = f"{finding_key}:{event}"
     for prior_key, meta in list(bucket.items()):
@@ -1239,6 +1267,9 @@ def dedup_alert(
             bucket.pop(prior_key, None)
             continue
         if prior_key == key:
+            if meta.get("status") != "sent":
+                bucket.pop(prior_key, None)
+                continue
             try:
                 prior_ts = datetime.fromisoformat(meta.get("at", "")).timestamp()
             except (TypeError, ValueError):
@@ -1390,18 +1421,22 @@ def remediate_stale_state(
     """
     stamp = now()
     rem_state = load_remediation_state(remediation_state_file)
-    state_tasks = {}
-    state_data = load_json(state_file, {})
-    if isinstance(state_data, dict) and isinstance(state_data.get("tasks"), dict):
-        state_tasks = state_data["tasks"]
     queue_path = repo / QUEUE_REL
-    queue_tasks, _wrapper = read_queue_file(queue_path)
-    prunable, notes = classify_stale(queue_tasks, state_tasks)
-    stale_triggers = find_stale_triggers(goals_dir, state_tasks)
+    with worker_lock(lock_file) as probe_acquired:
+        lock_is_held = not probe_acquired
+        state_tasks = {}
+        state_data = load_json(state_file, {})
+        if isinstance(state_data, dict) and isinstance(state_data.get("tasks"), dict):
+            state_tasks = state_data["tasks"]
+        queue_tasks, _wrapper = read_queue_file(queue_path)
+        prunable, ambiguous_terminal, notes = classify_stale(
+            queue_tasks, state_tasks
+        )
+        stale_triggers = find_stale_triggers(goals_dir, state_tasks)
 
-    # Finding identifiers = queue task ids + stale trigger filenames.
+    # Finding identifiers = prunable/ambiguous queue task ids + stale triggers.
     finding_ids = sorted(
-        {str(t.get("id")) for t in prunable if t.get("id")}
+        {str(t.get("id")) for t in prunable + ambiguous_terminal if t.get("id")}
         | {path.name for path, _tid, _s in stale_triggers}
     )
     finding_key = hashlib.sha256(
@@ -1427,8 +1462,8 @@ def remediate_stale_state(
             "fixer": None,
         }
 
-    # (1) Detection can only observe; mutation requires the lock to be free.
-    lock_is_held = worker_lock_held(lock_file)
+    # (1) Detection ran under the lock probe; mutation reacquires the lock and
+    # holds it across the whole cleanup below (a worker always wins).
 
     # (2) Immediate deduplicated redacted operator alert.
     initial_sent = False
@@ -1439,6 +1474,11 @@ def remediate_stale_state(
             f"task={str(t.get('id'))} state_status="
             f"{(state_tasks.get(str(t.get('id'))) or {}).get('status')}"
             for t in prunable
+        ] + [
+            f"queue entry is terminal-marked instead of deleted: "
+            f"task={str(t.get('id'))} queue_status={t.get('status')} state_status="
+            f"{(state_tasks.get(str(t.get('id'))) or {}).get('status')}"
+            for t in ambiguous_terminal
         ] + [
             f"consumed goal/trigger file remains in watched directory: "
             f"file={path.name} task={tid} state_status={_s}"
@@ -1499,61 +1539,63 @@ def remediate_stale_state(
             },
         )
 
-    # (3) Deterministic cleanup under the worker lock; fail closed if held.
+    # (3) Deterministic cleanup held under the worker lock; fail closed if
+    # the lock is held when mutation starts.
     pruned_ids: list[str] = []
     quarantined: list[str] = []
     cleanup_status = "skipped"
-    if lock_is_held:
-        cleanup_status = "refused-lock-held"
-        append_audit(
-            audit_file,
-            {
-                "timestamp": stamp,
-                "event": "p0_cleanup_remediation_cleanup",
-                "status": "refused",
-                "reason": "worker lock held; refusing to mutate active queue",
-                "finding_key": finding_key,
-            },
-        )
-    else:
-        cleanup_ok = True
-        try:
-            if prunable:
-                before = {str(t.get("id")) for t in prunable if t.get("id")}
-                if prune_queue_entries(queue_path, before):
-                    pruned_ids = sorted(before)
-                else:
-                    cleanup_ok = False
-            for path, _tid, _status in stale_triggers:
-                dest = quarantine_trigger(path, quarantine_dir)
-                if dest is not None:
-                    quarantined.append(path.name)
-                else:
-                    cleanup_ok = False
-        except Exception as exc:
-            cleanup_ok = False
+    with worker_lock(lock_file) as cleanup_acquired:
+        if not cleanup_acquired:
+            cleanup_status = "refused-lock-held"
             append_audit(
                 audit_file,
                 {
                     "timestamp": stamp,
                     "event": "p0_cleanup_remediation_cleanup",
-                    "status": "failed",
-                    "error": sanitize(exc),
+                    "status": "refused",
+                    "reason": "worker lock held; refusing to mutate active queue",
                     "finding_key": finding_key,
                 },
             )
-        cleanup_status = "fixed" if cleanup_ok else "failed"
-        append_audit(
-            audit_file,
-            {
-                "timestamp": stamp,
-                "event": "p0_cleanup_remediation_cleanup",
-                "status": cleanup_status,
-                "pruned": pruned_ids,
-                "quarantined": quarantined,
-                "finding_key": finding_key,
-            },
-        )
+        else:
+            cleanup_ok = not ambiguous_terminal
+            try:
+                if prunable:
+                    before = {str(t.get("id")) for t in prunable if t.get("id")}
+                    if prune_queue_entries(queue_path, before):
+                        pruned_ids = sorted(before)
+                    else:
+                        cleanup_ok = False
+                for path, _tid, _status in stale_triggers:
+                    dest = quarantine_trigger(path, quarantine_dir)
+                    if dest is not None:
+                        quarantined.append(path.name)
+                    else:
+                        cleanup_ok = False
+            except Exception as exc:
+                cleanup_ok = False
+                append_audit(
+                    audit_file,
+                    {
+                        "timestamp": stamp,
+                        "event": "p0_cleanup_remediation_cleanup",
+                        "status": "failed",
+                        "error": sanitize(exc),
+                        "finding_key": finding_key,
+                    },
+                )
+            cleanup_status = "fixed" if cleanup_ok else "failed"
+            append_audit(
+                audit_file,
+                {
+                    "timestamp": stamp,
+                    "event": "p0_cleanup_remediation_cleanup",
+                    "status": cleanup_status,
+                    "pruned": pruned_ids,
+                    "quarantined": quarantined,
+                    "finding_key": finding_key,
+                },
+            )
 
     # (4) Bounded fixer dispatch when cleanup was unsafe or failed.
     fixer_status = None
@@ -1743,7 +1785,7 @@ def start_mock_smtp() -> tuple[socket.socket, int, list[dict], threading.Event, 
 
 
 def selftest() -> int:
-    global prune_queue_entries
+    global prune_queue_entries, send_remediation_alert
     if "AGENT_QUEUE_WORKER_SELFTEST_TIMEOUT_SECONDS" not in os.environ:
         assert WORKER_SELFTEST_TIMEOUT_SECONDS >= 600, (
             "default worker selftest timeout is too short under load: "
@@ -2210,6 +2252,143 @@ def selftest() -> int:
             prune_queue_entries = saved_prune
         assert fail_rc != 0
         assert fail_marker.is_file(), "failed cleanup did not escalate to fixer"
+
+        # Failed/pending alerts must be retried (not deduplicated as sent).
+        retry_state = work / "retry-state.json"
+        retry_state.write_text(
+            json.dumps({"tasks": {"retry-stale": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        retry_task = dict(stale_task)
+        retry_task["id"] = "retry-stale"
+        retry_repo = make_repo("retry-repo", good_source, [retry_task, active_task])
+        retry_goals = work / "retry-goals"
+        retry_goals.mkdir()
+        retry_lock = work / "retry.lock"
+        retry_lock.write_text("", encoding="utf-8")
+        retry_handle = retry_lock.open("r+")
+        fcntl.flock(retry_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        retry_calls: list[dict] = []
+        saved_send = send_remediation_alert
+
+        def fake_retry_send(**kwargs):
+            retry_calls.append(kwargs)
+            return len(retry_calls) > 2
+
+        send_remediation_alert = fake_retry_send
+        try:
+            for _ in range(3):
+                remediate_stale_state(
+                    retry_repo,
+                    state_file=retry_state,
+                    goals_dir=retry_goals,
+                    audit_file=work / "retry-audit.jsonl",
+                    alert_cmd="true",
+                    remediation_state_file=work / "retry-remediation.json",
+                    quarantine_dir=work / "retry-quarantine",
+                    lock_file=retry_lock,
+                    repair_cmd="true",
+                )
+        finally:
+            send_remediation_alert = saved_send
+            fcntl.flock(retry_handle, fcntl.LOCK_UN)
+            retry_handle.close()
+        assert len(retry_calls) == 4, (
+            f"failed alerts were deduplicated instead of retried: {len(retry_calls)}"
+        )
+
+        # Ambiguous terminal-marked queue entry (no terminal ledger state) is
+        # never silently pruned; it is preserved verbatim and escalated.
+        amb_state = work / "amb-state.json"
+        amb_state.write_text(
+            json.dumps(
+                {"tasks": {"amb-task": {"status": "failed", "error": "retry later"}}}
+            ),
+            encoding="utf-8",
+        )
+        amb_task = dict(stale_task)
+        amb_task["id"] = "amb-task"
+        amb_task["status"] = "done"
+        amb_repo = make_repo("amb-repo", good_source, [amb_task, active_task])
+        amb_goals = work / "amb-goals"
+        amb_goals.mkdir()
+        amb_findings, _ = check_live_state(
+            amb_repo, amb_state, amb_goals, pass_jobs
+        )
+        assert any(
+            "terminal-marked instead of deleted: task=amb-task" in f
+            for f in amb_findings
+        ), f"ambiguous terminal queue entry not reported: {amb_findings}"
+        amb_record = remediate_stale_state(
+            amb_repo,
+            state_file=amb_state,
+            goals_dir=amb_goals,
+            audit_file=work / "amb-audit.jsonl",
+            alert_cmd=alert_cmd,
+            remediation_state_file=work / "amb-remediation.json",
+            quarantine_dir=work / "amb-quarantine",
+            lock_file=work / "amb.lock",
+            repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+        )
+        assert amb_record["cleanup_status"] == "failed", amb_record
+        amb_queue = json.loads((amb_repo / QUEUE_REL).read_text(encoding="utf-8"))
+        assert amb_queue["tasks"] == [amb_task, active_task], (
+            f"ambiguous terminal queue entry was mutated: {amb_queue['tasks']!r}"
+        )
+        amb_records = read_jsonl(work / "amb-audit.jsonl")
+        assert any(
+            r.get("event") == "p0_cleanup_remediation_cleanup"
+            and r.get("status") == "failed"
+            for r in amb_records
+        ), f"ambiguous terminal escalation not audited: {amb_records!r}"
+
+        # Mutation actually holds the worker lock, closing the detect/mutate race.
+        lockcheck_state = work / "lockcheck-state.json"
+        lockcheck_state.write_text(
+            json.dumps({"tasks": {"lockcheck-stale": {"status": "done"}}}),
+            encoding="utf-8",
+        )
+        lockcheck_task = dict(stale_task)
+        lockcheck_task["id"] = "lockcheck-stale"
+        lockcheck_repo = make_repo(
+            "lockcheck-repo", good_source, [lockcheck_task, active_task]
+        )
+        lockcheck_goals = work / "lockcheck-goals"
+        lockcheck_goals.mkdir()
+        lockcheck_lock = work / "lockcheck.lock"
+        lockcheck_lock.write_text("", encoding="utf-8")
+        lock_seen: list[bool] = []
+        saved_prune_lock = prune_queue_entries
+
+        def checking_prune(queue_path, ids):
+            probe = lockcheck_lock.open("r+")
+            try:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock_seen.append(False)
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    lock_seen.append(True)
+            finally:
+                probe.close()
+            return saved_prune_lock(queue_path, ids)
+
+        prune_queue_entries = checking_prune
+        try:
+            remediate_stale_state(
+                lockcheck_repo,
+                state_file=lockcheck_state,
+                goals_dir=lockcheck_goals,
+                audit_file=work / "lockcheck-audit.jsonl",
+                alert_cmd="true",
+                remediation_state_file=work / "lockcheck-remediation.json",
+                quarantine_dir=work / "lockcheck-quarantine",
+                lock_file=lockcheck_lock,
+                repair_cmd="true",
+            )
+        finally:
+            prune_queue_entries = saved_prune_lock
+        assert lock_seen == [True], f"cleanup mutated without holding lock: {lock_seen}"
 
         # Redaction: no URL/secret in any remediation alert or audit.
         assert all("://" not in r.get("data", "") for r in received), (

@@ -314,6 +314,54 @@ def main() -> int:
     )
     assert not later_ok, f"log ending in failure accepted: {later_note}"
 
+    # A task-done marker without a commit, or a final done marker that points
+    # at a different commit, must not satisfy a recorded solution commit.
+    no_commit_dir = work / "no-commit-marker-job"
+    no_commit_dir.mkdir()
+    (no_commit_dir / "worker.log").write_text(
+        "starting task p0-no-commit-marker repo nixos\n"
+        "[2026-01-01T00:00:00+00:00] task done\n",
+        encoding="utf-8",
+    )
+    no_commit_ok, no_commit_note = audit.acceptance_evidence(
+        "p0-no-commit-marker",
+        {
+            "status": "done",
+            "job_dir": str(no_commit_dir),
+            "commit": solution,
+        },
+        jobs,
+        None,
+        solution,
+        repo,
+    )
+    assert not no_commit_ok, (
+        f"commitless done marker accepted: {no_commit_note}"
+    )
+    two_markers_dir = work / "two-marker-job"
+    two_markers_dir.mkdir()
+    (two_markers_dir / "worker.log").write_text(
+        "starting task p0-two-markers repo nixos\n"
+        f"[2026-01-01T00:00:00+00:00] task done commit={solution}\n"
+        "[2026-01-01T00:01:00+00:00] task done commit=deadbeef\n",
+        encoding="utf-8",
+    )
+    two_markers_ok, two_markers_note = audit.acceptance_evidence(
+        "p0-two-markers",
+        {
+            "status": "done",
+            "job_dir": str(two_markers_dir),
+            "commit": solution,
+        },
+        jobs,
+        None,
+        solution,
+        repo,
+    )
+    assert not two_markers_ok, (
+        f"final mismatched done marker accepted: {two_markers_note}"
+    )
+
     # Immutable task text may mention a public URL; extra URLs/credentials in
     # the written goal still fail closed.
     goal_url_task = {

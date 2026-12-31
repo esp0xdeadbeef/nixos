@@ -306,11 +306,19 @@ def worker_log_done_evidence(
         return False, (
             f"worker.log ends in a non-done task marker despite status=done: {log_path}"
         )
-    marker_commits = [m.group(1) for m in done_matches if m.group(1)]
-    if expected_commit and marker_commits:
-        if not any(
-            expected_commit.startswith(marker) or marker.startswith(expected_commit)
-            for marker in marker_commits
+    if expected_commit:
+        # Use the final task-done marker, not any earlier matching one: a log
+        # that later records a different/no commit must not pass acceptance.
+        final_marker = done_matches[-1]
+        marker_commit = final_marker.group(1)
+        if not marker_commit:
+            return False, (
+                f"worker.log task-done marker has no commit for recorded "
+                f"{expected_commit[:12]}: {log_path}"
+            )
+        if not (
+            expected_commit.startswith(marker_commit)
+            or marker_commit.startswith(expected_commit)
         ):
             return False, (
                 f"worker.log task-done commit does not match recorded commit "

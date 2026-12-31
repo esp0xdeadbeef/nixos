@@ -2969,9 +2969,25 @@ def remove_queue_task_from_file(path: Path, task_id: str) -> bool:
     else:
         data["tasks"] = kept
         out = data
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(out, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(tmp_name, path.stat().st_mode & 0o777)
+        except OSError:
+            pass
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return True
 
 
@@ -5968,6 +5984,27 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         cleanup_consumed_trigger(trigger_dir, claimed_source, claimed_archive)
         assert unrelated.exists(), "cleanup removed an unclaimed file"
 
+        # Atomic queue file rewrite preserves kept entries, mode and leaves no
+        # partial/temp files behind.
+        atomic_queue = work / "atomic-queue.json"
+        atomic_queue.write_text(
+            json.dumps({"tasks": [{"id": "keep-me"}, {"id": "remove-me"}]}) + "\n",
+            encoding="utf-8",
+        )
+        atomic_queue.chmod(0o640)
+        assert remove_queue_task_from_file(atomic_queue, "remove-me") is True, (
+            "atomic queue rewrite did not remove requested task"
+        )
+        assert json.loads(atomic_queue.read_text(encoding="utf-8")) == {
+            "tasks": [{"id": "keep-me"}]
+        }, "atomic queue rewrite changed kept entries"
+        assert (atomic_queue.stat().st_mode & 0o777) == 0o640, (
+            "atomic queue rewrite changed file mode"
+        )
+        assert not list(work.glob(f".{atomic_queue.name}.*.tmp")), (
+            "atomic queue rewrite left temp files behind"
+        )
+
         # Trigger through run_task on a rejected goal: failure still leaves no
         # consumed trigger in the watched directory.
         bare_tg, _root_tg = make_goal_repo("trigger-failure", [keep_task])
@@ -6084,8 +6121,13 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         )
         return 0
     except Exception as exc:
+        tb = traceback.extract_tb(exc.__traceback__)
+        where = ""
+        if tb:
+            where = f" at {Path(tb[-1].filename).name}:{tb[-1].lineno}"
+        reason = sanitize_reason(str(exc)) or type(exc).__name__
         print(
-            f"agent-queue self-test FAILED: {sanitize_reason(str(exc))}",
+            f"agent-queue self-test FAILED{where}: {reason}",
             file=sys.stderr,
         )
         return 1
