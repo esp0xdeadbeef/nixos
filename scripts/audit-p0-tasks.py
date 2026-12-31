@@ -162,6 +162,13 @@ def remote_contains(repo: Path, commit: str, remote_tip: str | None, main_ref: s
     return False, "remote main does not contain commit"
 
 
+def _strip_allowed_texts(text: str, allowed_texts: list[str]) -> str:
+    for allowed in sorted(allowed_texts, key=len, reverse=True):
+        if allowed:
+            text = text.replace(allowed, "")
+    return text
+
+
 def goal_file_check(path: Path, task: dict) -> tuple[bool, str]:
     if not path.is_file():
         return False, f"goal file missing: {path}"
@@ -173,7 +180,23 @@ def goal_file_check(path: Path, task: dict) -> tuple[bool, str]:
         return False, "goal file does not contain immutable task text"
     if acceptance and acceptance not in text:
         return False, "goal file does not contain immutable acceptance text"
-    if "://" in text or re.search(r"(?i)(psk|token|password|secret)\s*[:=]", text):
+    # The immutable task/acceptance text may legitimately mention URLs or
+    # config keys like initialClusterToken=; only reject extra URL/credential
+    # material added around that immutable text. Historical goals whose queue
+    # entry is already consumed still carry the sections inside goal.md.
+    allowed_texts = [task_text, acceptance]
+    section = re.search(
+        r"## Task \(immutable\)\n(.*?)\n\n## Acceptance \(immutable\)\n"
+        r"(.*?)(?:\n\n## Execution rules \(immutable\)|\Z)",
+        text,
+        re.DOTALL,
+    )
+    if section:
+        allowed_texts.extend([section.group(1), section.group(2)])
+    scanned = _strip_allowed_texts(text, allowed_texts)
+    if "://" in scanned or re.search(
+        r"(?i)(psk|token|password|secret)\s*[:=]", scanned
+    ):
         return False, "goal file contains URL or credential-like material"
     return True, f"{path} sha256={digest}"
 
@@ -189,17 +212,28 @@ def mandatory_p0_docs(repo: Path) -> list[str]:
     return re.findall(r'"([^"]+)"', match.group(1))
 
 
+DOC_ALIASES = {
+    # docs/p0-breakglass.md is the retained symlink alias for the renamed doc;
+    # snapshots captured before the rename are still a valid mandatory-doc run.
+    "docs/p0xx-breakglass.md": ("docs/p0-breakglass.md",),
+}
+
+
 def context_snapshot_check(path: Path, required_docs: list[str]) -> tuple[bool, str]:
     if not path.is_file():
         return False, f"context snapshot missing: {path}"
     text = path.read_text(encoding="utf-8")
     if not required_docs:
         return False, "mandatory P0 doc list not found in worker source"
-    missing = [
-        rel
-        for rel in required_docs
-        if f"BEGIN MANDATORY P0 DOC {rel} " not in text or f"END MANDATORY P0 DOC {rel} " not in text
-    ]
+    missing = []
+    for rel in required_docs:
+        names = (rel, *DOC_ALIASES.get(rel, ()))
+        if not any(
+            f"BEGIN MANDATORY P0 DOC {name} " in text
+            and f"END MANDATORY P0 DOC {name} " in text
+            for name in names
+        ):
+            missing.append(rel)
     if missing:
         return False, "context snapshot missing docs: " + ", ".join(missing)
     if "://" in text or re.search(r"(?i)(psk|token|password|secret)\s*[:=]", text):
@@ -237,6 +271,54 @@ def _worker_log_has_done(log_path: Path) -> bool:
     return bool(re.search(r"\] task done(?: commit=| spec=|$)", text, re.MULTILINE))
 
 
+def worker_log_done_evidence(
+    log_path: Path,
+    task_id: str,
+    expected_commit: str | None = None,
+) -> tuple[bool, str]:
+    """Require this task's worker.log with a matching final task-done marker."""
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    if not re.search(
+        rf"(?:^|\] )starting task {re.escape(task_id)}(?:\s|$)",
+        text,
+        re.MULTILINE,
+    ):
+        return False, f"worker.log does not record starting task {task_id}: {log_path}"
+    done_matches = list(
+        re.finditer(
+            r"^\[[^\n]+\] task done(?:\s+commit=([0-9a-fA-F]{7,40}))?(?:\s|$)",
+            text,
+            re.MULTILINE,
+        )
+    )
+    if not done_matches:
+        return False, (
+            f"worker.log has no task-done marker despite status=done: {log_path}"
+        )
+    terminal = list(
+        re.finditer(
+            r"^\[[^\n]+\] task (done|failed|blocked)(?:[\s:]|$)",
+            text,
+            re.MULTILINE,
+        )
+    )
+    if not terminal or terminal[-1].group(1) != "done":
+        return False, (
+            f"worker.log ends in a non-done task marker despite status=done: {log_path}"
+        )
+    marker_commits = [m.group(1) for m in done_matches if m.group(1)]
+    if expected_commit and marker_commits:
+        if not any(
+            expected_commit.startswith(marker) or marker.startswith(expected_commit)
+            for marker in marker_commits
+        ):
+            return False, (
+                f"worker.log task-done commit does not match recorded commit "
+                f"{expected_commit[:12]}: {log_path}"
+            )
+    return True, f"recorded in {log_path} (task done)"
+
+
 def acceptance_evidence(
     task_id: str,
     entry: dict,
@@ -251,6 +333,8 @@ def acceptance_evidence(
             f"task status={status}; acceptance not verified "
             "(only done tasks with recorded evidence pass)"
         )
+    expected_commit = commit or entry.get("commit")
+    expected_commit = str(expected_commit) if expected_commit else None
     job_dir_value = entry.get("job_dir")
     if job_dir_value:
         log_path = Path(job_dir_value) / "worker.log"
@@ -258,14 +342,12 @@ def acceptance_evidence(
             return False, (
                 f"worker.log missing despite status=done: {log_path}"
             )
-        if _worker_log_has_done(log_path):
-            return True, f"recorded in {log_path} (task done)"
-        return False, (
-            f"worker.log has no task-done marker despite status=done: {log_path}"
-        )
+        ok, note = worker_log_done_evidence(log_path, task_id, expected_commit)
+        return ok, note
     if jobs_dir is not None and jobs_dir.is_dir():
         candidates = sorted(jobs_dir.glob(f"{task_id}-*"), reverse=True)
         checked_logs: list[Path] = []
+        last_note = ""
         for candidate in candidates:
             suffix = candidate.name[len(task_id) + 1 :] if candidate.name.startswith(task_id + "-") else ""
             if not suffix.isdigit():
@@ -274,13 +356,12 @@ def acceptance_evidence(
             if not log_path.is_file():
                 continue
             checked_logs.append(log_path)
-            if _worker_log_has_done(log_path):
-                return True, f"recorded in {log_path} (task done)"
+            ok, note = worker_log_done_evidence(log_path, task_id, expected_commit)
+            if ok:
+                return True, note
+            last_note = note
         if checked_logs:
-            return False, (
-                f"worker.log has no task-done marker despite status=done: "
-                f"{checked_logs[-1]}"
-            )
+            return False, last_note
     # An explicit evidence file or a commit-message mention is not proof that
     # the worker completed the task; require a recorded task-done worker marker.
     return False, "no recorded task-done acceptance evidence found"

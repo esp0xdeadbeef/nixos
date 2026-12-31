@@ -107,6 +107,11 @@ def main() -> int:
     solution = git(repo, "rev-parse", "HEAD").stdout.strip()
     git(repo, "push", "-q", "origin", "main")
     state_tasks["p0-done"]["commit"] = solution
+    (jobs / "p0-done-1" / "worker.log").write_text(
+        f"starting task p0-done repo nixos\n"
+        f"[2026-01-01T00:00:00+00:00] task done commit={solution} spec=abc\n",
+        encoding="utf-8",
+    )
 
     # Queue consume/requeue commit referencing p0-failed must not count as
     # solution evidence for the failed task.
@@ -256,6 +261,124 @@ def main() -> int:
         repo,
     )
     assert not no_marker_ok, f"fallback evidence accepted without done marker: {no_marker_note}"
+
+    # A done marker must belong to this task and match the recorded solution
+    # commit; mismatched/foreign logs and a later failure stay GAP.
+    mismatch_dir = work / "mismatch-job"
+    mismatch_dir.mkdir()
+    (mismatch_dir / "worker.log").write_text(
+        "starting task p0-mismatch repo nixos\n"
+        "[2026-01-01T00:00:00+00:00] task done commit=deadbeef\n",
+        encoding="utf-8",
+    )
+    mismatch_ok, mismatch_note = audit.acceptance_evidence(
+        "p0-mismatch",
+        {"status": "done", "job_dir": str(mismatch_dir), "commit": solution},
+        jobs,
+        None,
+        solution,
+        repo,
+    )
+    assert not mismatch_ok, f"mismatched commit accepted: {mismatch_note}"
+    foreign_dir = work / "foreign-job"
+    foreign_dir.mkdir()
+    (foreign_dir / "worker.log").write_text(
+        "starting task p0-other repo nixos\n"
+        f"[2026-01-01T00:00:00+00:00] task done commit={solution}\n",
+        encoding="utf-8",
+    )
+    foreign_ok, foreign_note = audit.acceptance_evidence(
+        "p0-foreign",
+        {"status": "done", "job_dir": str(foreign_dir), "commit": solution},
+        jobs,
+        None,
+        solution,
+        repo,
+    )
+    assert not foreign_ok, f"foreign task log accepted: {foreign_note}"
+    later_fail_dir = work / "later-fail-job"
+    later_fail_dir.mkdir()
+    (later_fail_dir / "worker.log").write_text(
+        "starting task p0-later-fail repo nixos\n"
+        f"[2026-01-01T00:00:00+00:00] task done commit={solution}\n"
+        "[2026-01-01T00:01:00+00:00] task failed: late failure\n",
+        encoding="utf-8",
+    )
+    later_ok, later_note = audit.acceptance_evidence(
+        "p0-later-fail",
+        {"status": "done", "job_dir": str(later_fail_dir), "commit": solution},
+        jobs,
+        None,
+        solution,
+        repo,
+    )
+    assert not later_ok, f"log ending in failure accepted: {later_note}"
+
+    # Immutable task text may mention a public URL; extra URLs/credentials in
+    # the written goal still fail closed.
+    goal_url_task = {
+        "id": "p0-goal-url",
+        "repo": "nixos",
+        "priority": "P000",
+        "subagents": False,
+        "task": (
+            "Inspect the public docs at https://public.example.invalid/docs and "
+            "fix the initialClusterToken=cfg-value setting."
+        ),
+        "acceptance": "Run the check and show output.",
+    }
+    goal_url_path = work / "goal-url.md"
+    goal_prefix = (
+        "# Goal\n\n## Task (immutable)\n"
+        + goal_url_task["task"]
+        + "\n\n## Acceptance (immutable)\n"
+        + goal_url_task["acceptance"]
+        + "\n\n## Execution rules (immutable)\nNo extra URLs.\n"
+    )
+    goal_url_path.write_text(goal_prefix, encoding="utf-8")
+    goal_ok, goal_note = audit.goal_file_check(goal_url_path, goal_url_task)
+    assert goal_ok, f"public URL from immutable task failed goal check: {goal_note}"
+    historical_ok, historical_note = audit.goal_file_check(goal_url_path, {})
+    assert historical_ok, (
+        f"historical goal without queue metadata failed goal check: {historical_note}"
+    )
+    goal_url_path.write_text(
+        goal_prefix + "leak=https://private.example.invalid/x\n",
+        encoding="utf-8",
+    )
+    goal_extra_ok, goal_extra_note = audit.goal_file_check(goal_url_path, goal_url_task)
+    assert not goal_extra_ok, f"extra URL in goal accepted: {goal_extra_note}"
+    goal_cred_path = work / "goal-cred.md"
+    goal_cred_path.write_text(
+        goal_prefix + "psk=leaked-value\n",
+        encoding="utf-8",
+    )
+    goal_cred_ok, goal_cred_note = audit.goal_file_check(goal_cred_path, goal_url_task)
+    assert not goal_cred_ok, f"credential assignment in goal accepted: {goal_cred_note}"
+
+    # Historical mandatory-doc snapshots captured under the renamed doc's
+    # symlink alias still satisfy the context contract; a genuinely missing
+    # doc still fails.
+    legacy_context = work / "legacy-context.md"
+    legacy_context.write_text(
+        "===== BEGIN MANDATORY P0 DOC docs/p0-breakglass.md x =====\n"
+        "doc\n===== END MANDATORY P0 DOC docs/p0-breakglass.md =====\n",
+        encoding="utf-8",
+    )
+    legacy_ctx_ok, legacy_ctx_note = audit.context_snapshot_check(
+        legacy_context, ["docs/p0xx-breakglass.md"]
+    )
+    assert legacy_ctx_ok, f"legacy doc alias snapshot failed: {legacy_ctx_note}"
+    missing_context = work / "missing-context.md"
+    missing_context.write_text(
+        "===== BEGIN MANDATORY P0 DOC docs/agent-watchers.md x =====\n"
+        "doc\n===== END MANDATORY P0 DOC docs/agent-watchers.md =====\n",
+        encoding="utf-8",
+    )
+    missing_ctx_ok, _missing_ctx_note = audit.context_snapshot_check(
+        missing_context, ["docs/p0xx-breakglass.md"]
+    )
+    assert not missing_ctx_ok, "missing mandatory doc accepted via alias"
 
     # Unit-level guard: consume commits are filtered from history evidence and
     # filename-like prose is filtered by the canonical allowed task IDs.
