@@ -979,17 +979,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798361423,
-        "narHash": "sha256-KZ0xtH+vA5bjaZwcBavc8Wq+IJE+6WFA57Odciib/0A=",
+        "lastModified": 1798569311,
+        "narHash": "sha256-UWaigYyglaFN1Sr8geKfGVOjC/NjHu4IUOEbxriTB8A=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-nixos",
-        "rev": "70567113f56102d3c75a8b1c5360099266c3423a",
+        "rev": "108f427124e872ba9c8e3fa958ad000e9a65f2ba",
         "type": "github"
       },
       "original": {
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-nixos",
-        "rev": "70567113f56102d3c75a8b1c5360099266c3423a",
+        "rev": "108f427124e872ba9c8e3fa958ad000e9a65f2ba",
         "type": "github"
       }
     },
@@ -1488,7 +1488,7 @@
   },
   "__flake.nix__": {
     "bytes": 49985,
-    "sha256": "4288a98da2183dbb96ef0a1a71870d06e4fb2f0d4f646357db69bb3a3a1dfc95"
+    "sha256": "103050a0b88724c7ba54fb0ef3eb4a4ca805dd54dc897b110e2eb54a74a6ca28"
   },
   "__leaks__": [],
   "__root_inputs__": {
