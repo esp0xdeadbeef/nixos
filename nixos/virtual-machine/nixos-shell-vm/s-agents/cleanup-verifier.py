@@ -218,26 +218,49 @@ def static_review(source_text: str) -> list[str]:
     run_task = functions.get("run_task")
     if run_task is not None:
         calls = calls_in(run_task)
+        # run_task only dispatches: the queue/goal lifecycle lives in its
+        # per-repo worker (run_task_in_repo today, run_task itself on older
+        # revisions, run_wildcard_task for glob repos). Resolve the delegation
+        # chain so the review follows the worker code instead of demanding
+        # calls in a dispatcher that no longer makes them.
+        chain: list[ast.FunctionDef] = [run_task]
+        seen_chain: set[str] = {"run_task"}
+        frontier = [run_task]
+        while frontier:
+            current = frontier.pop()
+            for _, name in calls_in(current):
+                target = functions.get(name)
+                if (
+                    target is not None
+                    and name not in seen_chain
+                    and (name == "run_task" or name.startswith("run_task_"))
+                ):
+                    seen_chain.add(name)
+                    chain.append(target)
+                    frontier.append(target)
         lines: dict[str, int] = {}
-        for line, name in calls:
-            lines.setdefault(name, line)
+        for fn in chain:
+            for line, name in calls_in(fn):
+                lines.setdefault(name, line)
         # The worker launches goals through a segment worker (run_segments ->
         # execute_segment -> run_goal_rpc) or, on older revisions, directly via
         # run_goal_rpc. Resolve either path transitively.
         launch_lines = reachable("run_task", {"run_goal_rpc", "execute_segment"})
         if "run_goal_rpc" not in launch_lines and "execute_segment" not in launch_lines:
             findings.append("review: run_task does not call run_goal_rpc")
-        # Ordering must be compared at run_task's own launch call site, not at
-        # the transitive callee's line elsewhere in the file.
+        # Ordering must be compared at the launch call site inside the
+        # resolved worker chain, not at a transitive callee's line elsewhere
+        # in the file.
+        chain_calls = [(line, name) for fn in chain for line, name in calls_in(fn)]
         direct_launch = [
             line
-            for line, name in calls
+            for line, name in chain_calls
             if name in {"run_goal_rpc", "run_segments", "translate_task_segments", "execute_segment"}
         ]
         launch_line = min(direct_launch) if direct_launch else None
         test_lines = [
             line
-            for line, name in calls
+            for line, name in chain_calls
             if name in {"run_post_check", "run_preprod_validation"}
         ]
         if "consume_queue_entry" not in lines:
@@ -264,11 +287,12 @@ def static_review(source_text: str) -> list[str]:
                 "review: run_task renders P0 doc context after launching the goal"
             )
         finally_cleanup = False
-        for node in ast.walk(run_task):
-            if isinstance(node, ast.Try):
-                for stmt in node.finalbody:
-                    if any(name == "cleanup_consumed_trigger" for _, name in calls_in(stmt)):
-                        finally_cleanup = True
+        for fn in chain:
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Try):
+                    for stmt in node.finalbody:
+                        if any(name == "cleanup_consumed_trigger" for _, name in calls_in(stmt)):
+                            finally_cleanup = True
         if not finally_cleanup:
             findings.append(
                 "review: run_task finally block does not call cleanup_consumed_trigger"
@@ -2068,6 +2092,65 @@ def selftest() -> int:
             "acceptance": "None yet.",
         }
         good_source = source.read_text(encoding="utf-8")
+        # A run_task that only dispatches to its per-repo worker must not be
+        # flagged: the cleanup/launch calls live one level down. Assert both
+        # the live worker and a minimal dispatcher shape.
+        assert "def run_task_in_repo(" in good_source
+        assert static_review(good_source) == [], static_review(good_source)
+        dispatcher_only = '''
+from pathlib import Path
+
+def run_task(task):
+    run_task_in_repo(task)
+
+def run_task_in_repo(task):
+    try:
+        write_p0_context()
+        launcher()
+        post_check()
+        validate()
+        consume_queue_entry()
+    finally:
+        cleanup_consumed_trigger()
+
+
+def launcher():
+    run_goal_rpc()
+
+
+def post_check():
+    pass
+
+def validate():
+    pass
+
+def consume_queue_entry():
+    remove_queue_task_from_file()
+    push_branch()
+
+
+def remove_queue_task_from_file():
+    Path("q").replace(Path("q.tmp"))
+
+def cleanup_consumed_trigger():
+    Path("t").unlink()
+
+def write_p0_context():
+    pass
+
+def write_goal_file():
+    pass
+
+def claim_trigger_file():
+    pass
+
+def push_branch():
+    pass
+
+def run_goal_rpc():
+    pass
+'''
+        assert static_review(dispatcher_only) == [], static_review(dispatcher_only)
         pass_state = work / "pass-state.json"
         pass_state.write_text(
             json.dumps({"tasks": {"older-done-task": {"status": "done"}}}),
