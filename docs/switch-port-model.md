@@ -58,28 +58,55 @@ route | patch |` tables (trunk/VLAN per port).
 
 ### (c) `esp0xdeadbeef/network-layout-private`
 
+Initial probe on this host: not cloned locally.
+
 ```
 $ ls -d ~/github/network-layout-private
 ls: cannot access '/home/deadbeef/github/network-layout-private': No such file or directory
 ```
 
-Absent on this host. The dedicated private repo is a **migration requirement**
-(see §8): the Obsidian `Network_layout/current` tree is to be consolidated
-there, with `![[...]]`/`[[...]]` links converted, `oud/` + conflicted + `.old`
-excluded.
+The repo exists (private) on GitHub:
+
+```
+$ gh repo view esp0xdeadbeef/network-layout-private --json name,isPrivate,sshUrl
+{"isPrivate":true,"name":"network-layout-private","sshUrl":"git@github.com:esp0xdeadbeef/network-layout-private.git"}
+```
+
+It was cloned and reconciled (§8, done on branch
+`preprod/p1-network-layout-canonicalize`): the temporary copy's 79 files match
+the private tree's 79 files; the Obsidian links were re-converted to standard
+Markdown (0 remaining `[[...]]`/`![[...]]`, 0 broken relative link targets,
+angle-bracket destinations for names with spaces/parens; unresolvable labels
+like the VLAN tags `vlan2`/`Trunk` rendered as plain text), the stale
+temporary-holding README was replaced with the permanent-home README, and
+canonical `network-switch-port/v1` files were added under `switches/`
+(kantoor-switch 52 ports, huis-switch 8, gs-paneel-switch 8, server-switch 8;
+trunk tagged VLAN lists and backend/model left for operator confirmation, no
+values invented).
 
 ### (d) legacy `network-setup-notes` (JunOS/NETCONF/Ansible core-switch)
+
+Initial probe on this host: not cloned locally.
 
 ```
 $ ls -d ~/github/network-setup-notes
 ls: cannot access '/home/deadbeef/github/network-setup-notes': No such file or directory
 ```
 
-Absent on this host. The goal names `hosts/targeted_hosts.yaml`
-(coreswitch-10/20), `testing_jupiner.yml`, `configure_default.yaml`,
-`set_vlans_on_more_interfaces.yaml`. That repo contains **plaintext
-credentials and private host data** which must be rotated and sanitized and
-must never be copied into the model, fixtures, tasks, commits or output.
+The repo exists (private) on GitHub and was cloned; it contains
+`hosts/targeted_hosts.yaml` (`coreswitch-10`, `coreswitch-20`),
+`testing_jupiner.yml`, `configure_default.yaml`,
+`set_vlans_on_more_interfaces.yaml` (plus `remove_non_default_vlans.yaml`,
+`test_netconf.yaml`, `testing/`). Credential scan (values never printed):
+`hosts/hosts_netconf.ini` and `hosts/hosts_network_cli.ini` carried inline
+`ansible_user` / `ansible_ssh_pass` plaintext values; these are flagged for
+sanitization/rotation and were replaced with `<REDACTED-ROTATE-ME>`
+placeholders on branch `preprod/p1-network-setup-notes-sanitize`, together with
+a `SECURITY.md` rotation/history-purge notice and a sanitized
+`canonical/junos-core-switch.toml` seed (coreswitch-10/20, per-port roles left
+for operator confirmation; no values invented). The operator must still rotate
+the credentials and purge git history. No credential value is copied here or
+into any commit.
 
 ### (e) nixos Cobalt/s-nodus/Netgear definitions (in this repo)
 
@@ -102,12 +129,15 @@ must never be copied into the model, fixtures, tasks, commits or output.
 $ ls -d ~/github/*[Jj]une* ~/github/*NG*
 ls: cannot access '/home/deadbeef/github/*[Jj]une*': No such file or directory
 ls: cannot access '/home/deadbeef/github/*NG*': No such file or directory
+$ gh repo list esp0xdeadbeef --limit 300 --json name   # no juneos/ng/core/switch repo
+$ gh search repos juneos --owner esp0xdeadbeef --json name  -> []
+$ ls -d ~/github/autonomous-pentesting  -> No such file or directory
 ```
 
-No JuneOS/NG checkout or mirror exists on this host. Per the goal this is a
-**migration requirement** (probe recorded, value not guessed): the configs are
-only in the missing external checkout and must be located and sanitized before
-they are canonicalized.
+No JuneOS/NG checkout or mirror exists on this host or in the owner's GitHub
+repos. Per the goal this is a **migration requirement** (probe recorded, value
+not guessed): the configs are only in the missing external checkout and must be
+located and sanitized before they are canonicalized.
 
 ## 3. Integration steward decision
 
@@ -247,27 +277,39 @@ canonical `network-switch-port/v1` files. Contract (server-side only):
 Cross-reference: `p0-connect-family-access-portal` owns the portal UI/auth and
 the private repo; this task owns the schema + validator + renderer.
 
-## 8. Migration plan
+## 8. Migration plan (status)
 
-1. **Consolidate markdown**: import `autonomous-pentesting-service/docs/
-   network-layout/` (origin/main, 79 files) into the dedicated private
-   `esp0xdeadbeef/network-layout-private`, converting Obsidian
-   `![[...]]`/`[[...]]` links and excluding `oud/`, conflicted and `.old`.
-2. **Pointer**: replace `autonomous-pentesting-service/docs/network-layout/`
-   with a pointer file naming the permanent home; update its README.
-3. **Canonicalize machine-readable facts**: derive `network-switch-port/v1`
-   fixtures from the switch tables (`Kantoor_Switch`, `Huis_Switch`,
-   `GS_Paneel_Switch`, `Server_Switch`), the JunOS core-switch definitions and
-   the Netgear/host maps (as done for the sanitized Cobalt/s-nodus/Netgear/
-   JunOS-shape fixtures in `prod-network/testing/switch-port-model/fixtures/`).
-4. **Sanitize/rotate**: `network-setup-notes` contains plaintext credentials
-   and private host data — rotate the credentials and sanitize/redo the
-   repo; never copy values into model, fixtures, tasks or commits. Flag for
-   cleanup/rotation.
-5. **JuneOS/NG**: locate the missing configs (missing external checkout) and
-   add a migration requirement; do not guess values.
-6. **Host profiles**: move s-nodus/cobalt port maps out of the host profile
-   into the canonical model once the schema owner + renderer changes land.
+1. **Consolidate markdown — DONE** (branch
+   `preprod/p1-network-layout-canonicalize` in `network-layout-private`):
+   the temporary `autonomous-pentesting-service/docs/network-layout/`
+   (origin/main, 79 files) matches the private tree's 79 files; Obsidian
+   `[[...]]`/`![[...]]` links were converted to standard Markdown with 0
+   remaining and 0 broken relative targets, `oud/` + conflicted + `.old`
+   excluded, and the temporary-holding README replaced with the permanent-home
+   README.
+2. **Pointer — DONE** (branch `preprod/p1-network-layout-pointer` in
+   `autonomous-pentesting-service`): `docs/network-layout/` reduced to a
+   pointer README naming `network-layout-private`; the README layout table
+   updated.
+3. **Canonicalize machine-readable facts — DONE for the operator switch
+   tables** (in `network-layout-private/switches/`: `kantoor-switch.toml`
+   52 ports, `huis-switch.toml` 8, `gs-paneel-switch.toml` 8,
+   `server-switch.toml` 8; trunk tagged VLAN lists and backend/model left for
+   operator confirmation — no values invented). The sanitized Netgear/Cobalt,
+   s-nodus host and JunOS-shape fixtures live in
+   `prod-network/testing/switch-port-model/fixtures/`.
+4. **Sanitize/rotate — sanitized + flagged** (branch
+   `preprod/p1-network-setup-notes-sanitize` in `network-setup-notes`):
+   inline `ansible_user` / `ansible_ssh_pass` values replaced with
+   `<REDACTED-ROTATE-ME>`, `SECURITY.md` rotation/history-purge notice added,
+   `canonical/junos-core-switch.toml` seed (coreswitch-10/20) added. The
+   operator must still rotate the credentials and purge git history; no value
+   is copied into the model, fixtures, tasks or commits.
+5. **JuneOS/NG — migration requirement** (probe-only): not present in this
+   host or the owner's GitHub repos (see §2(f)); do not guess values.
+6. **Host profiles — follow-up** (task P113): move s-nodus/cobalt port maps
+   out of the host profile into the canonical model once the schema owner and
+   renderer changes land.
 
 ## 9. Follow-up per-repo tasks (queue.json, strict PXXX order)
 

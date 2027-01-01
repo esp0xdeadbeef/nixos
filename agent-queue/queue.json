@@ -353,8 +353,8 @@
         "p0-queue",
         "operator"
       ],
-      "task": "Create/import the dedicated private network-layout repo: consolidate autonomous-pentesting-service/docs/network-layout (origin/main, 79 files) with Obsidian ![[...]]/[[...]] links converted and oud/conflicted/.old excluded; add machine-readable network-switch-port/v1 files for Kantoor_Switch/Huis_Switch/GS_Paneel_Switch/Server_Switch; reduce the autonomous-pentesting-service copy to a pointer and update its README.",
-      "acceptance": "Consolidated tree exists with converted links and canonical switch-port files; pointer + README updated; no credentials; show commands/output. Cross-link p0-connect-family-access-portal."
+      "task": "DONE on branch preprod/p1-network-layout-canonicalize: consolidate the temporary autonomous-pentesting-service/docs/network-layout into the private network-layout-private repo (79 files reconciled), convert Obsidian links (0 remaining, 0 broken), replace the temporary README with permanent-home README, add canonical network-switch-port/v1 files under switches/ for Kantoor/Huis/GS_Paneel/Server switches (trunk tagged lists + backend left for operator confirmation). Remaining: operator confirms tagged VLAN lists and the autonomous-pentesting-service pointer branch preprod/p1-network-layout-pointer is merged. Cross-link p0-connect-family-access-portal.",
+      "acceptance": "network-layout-private has the reconciled 79-file tree, 0 Obsidian links, 0 broken relative links, permanent README and switches/*.toml; autonomous-pentesting-service docs/network-layout is a pointer and its README updated; show command output."
     },
     {
       "id": "p1-switch-port-network-setup-notes-sanitize-rotate",
@@ -369,8 +369,8 @@
         "p0-queue",
         "operator"
       ],
-      "task": "Locate the absent network-setup-notes repo (hosts/targeted_hosts.yaml coreswitch-10/20, testing_jupiner.yml, configure_default.yaml, set_vlans_on_more_interfaces.yaml); flag and rotate plaintext credentials/private host data, sanitize the repo, and derive the JunOS core-switch network-switch-port/v1 fixtures from the cleaned definitions. Never copy credential values into model/fixtures/tasks/commits.",
-      "acceptance": "Repo located and sanitized with credentials rotated (operator confirm); sanitized JunOS core-switch fixture produced; no credential values in output or commit; show probe + redacted evidence."
+      "task": "Sanitization DONE on branch preprod/p1-network-setup-notes-sanitize: inline ansible_user/ansible_ssh_pass values in hosts/hosts_netconf.ini and hosts/hosts_network_cli.ini replaced with <REDACTED-ROTATE-ME>, SECURITY.md rotation/history-purge notice added, and a sanitized canonical/junos-core-switch.toml seed added. Operator action remains: rotate the exposed credentials and purge the plaintext values from git history. Never copy credential values into model/fixtures/tasks/commits.",
+      "acceptance": "Sanitized files committed on preprod branch with no credential values in output or commit; SECURITY.md rotation notice present; canonical JunOS seed added; show redacted evidence and operator-confirm rotation."
     },
     {
       "id": "p1-switch-port-juneos-ng-config-migration",
