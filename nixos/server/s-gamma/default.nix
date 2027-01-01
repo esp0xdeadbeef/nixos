@@ -22,7 +22,7 @@ in
   imports = [
     inputs.disko.nixosModules.disko
     profiles.nixos.mail.mailbox-sets
-    profiles.nixos.network.nebula-mesh
+    profiles.nixos.network.nebula-mesh-lighthouse
     # The edge role is imported here exactly as on s-delta. It stays disabled
     # while s-gamma serves mail/DNS/web; enabling it is the active-passive
     # switch to move the public edge to this host without rejoining any k3s
@@ -63,7 +63,7 @@ in
   # Offsite encrypted etcd snapshot receiver on the private Nebula mesh address.
   local.backup.offsiteTarget = {
     enable = true;
-    bindAddress = "100.64.0.3";
+    bindAddress = "100.64.0.15";
     port = 48730;
   };
 
@@ -102,17 +102,12 @@ in
   local.ingress.shadow = true;
   local.edgeDeployTarget.enable = true;
 
-  # s-gamma is a stable-public-endpoint lighthouse/relay on nebula.mesh, so the
-  # mesh survives a stale or changing neon home-WAN endpoint.
-  local.network.nebula-mesh = {
-    isLighthouse = true;
-    listenPort = 4242;
-  };
-
   sops.secrets = lib.genAttrs [
     "nebula-ca-crt"
     "nebula-host-crt"
     "nebula-host-key"
+    "nebula-lighthouse-crt"
+    "nebula-lighthouse-key"
     "nebula-lighthouse-public-ip"
   ]
     (_: {

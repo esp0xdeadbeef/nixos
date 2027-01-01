@@ -89,6 +89,7 @@
       cobalt-wifi-client = import ./nixos/network/cobalt-wifi-client.nix;
       nebula-lighthouse = import ./nixos/network/nebula-lighthouse.nix;
       nebula-mesh = import ./nixos/network/nebula-mesh.nix;
+      nebula-mesh-lighthouse = import ./nixos/network/nebula-mesh-lighthouse.nix;
       nebula-clusters = import ./nixos/network/nebula-clusters.nix;
       nebula-cluster = import ./nixos/network/nebula-cluster.nix;
       edge-ingress = import ./nixos/network/edge-ingress.nix;

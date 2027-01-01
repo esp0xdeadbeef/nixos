@@ -35,7 +35,7 @@ in
   imports = [
     inputs.disko.nixosModules.disko
     profiles.nixos.network.nebula-cluster
-    profiles.nixos.network.nebula-mesh
+    profiles.nixos.network.nebula-mesh-lighthouse
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
@@ -65,6 +65,8 @@ in
     "nebula-ca-crt"
     "nebula-host-crt"
     "nebula-host-key"
+    "nebula-lighthouse-crt"
+    "nebula-lighthouse-key"
     "nebula-lighthouse-public-ip"
   ]
     (_: {
@@ -82,13 +84,6 @@ in
   };
 
   local.ingress.enable = true;
-
-  # s-delta is a stable-public-endpoint lighthouse/relay on nebula.mesh, so the
-  # mesh survives a stale or changing neon home-WAN endpoint.
-  local.network.nebula-mesh = {
-    isLighthouse = true;
-    listenPort = 4242;
-  };
 
   # This public edge is a member of all three trust-zone overlays: it is the
   # lighthouse/relay for each and the always-on third etcd voter. The same

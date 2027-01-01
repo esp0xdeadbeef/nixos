@@ -229,7 +229,7 @@ in
   # server tree (TLS material, manifests, snapshots) is backed up here.
   local.backup.offsite = {
     enable = true;
-    target = "100.64.0.3";
+    target = "100.64.0.15";
     port = 48730;
     sources = [
       {
