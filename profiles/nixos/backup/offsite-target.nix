@@ -19,7 +19,7 @@ in
 
     bindAddress = lib.mkOption {
       type = lib.types.str;
-      default = "100.64.0.15";
+      default = "100.64.0.3";
       description = "Nebula mesh address to bind the rsync daemon to.";
     };
 

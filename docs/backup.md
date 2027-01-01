@@ -69,7 +69,7 @@ at 03:20 (plus a random delay, `Persistent=true`):
 ### Offsite encrypted etcd snapshot copy
 
 In addition to the NAS mirror, `s-sigma` and `s-tau` push encrypted copies of
-their etcd snapshots to the offsite VPS `s-gamma` (`100.64.0.15`, Hetzner/
+their etcd snapshots to the offsite VPS `s-gamma` (`100.64.0.3`, Hetzner/
 TransIP-side VPS outside the home rack):
 
 ```
@@ -83,7 +83,7 @@ TransIP-side VPS outside the home rack):
   etcd snapshot and NAS mirror. Each `etcd-*.db` is encrypted with `age` to the
   operator recipients in `secrets/offsite-backup.yaml` before pushing.
 - `offsite-rsyncd.service` on `s-gamma` binds only to the Nebula mesh address
-  `100.64.0.15:48730` and requires the dedicated SOPS rsync password. It only
+  `100.64.0.3:48730` and requires the dedicated SOPS rsync password. It only
   receives ciphertext; restoring requires an operator age identity.
 
 Behaviour worth knowing:

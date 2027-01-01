@@ -10,12 +10,11 @@ let
   publicIpSecret = "nebula-lighthouse-public-ip";
   lighthouseAddress = "100.64.0.1";
   cobaltLighthouseAddress = "100.64.0.2";
-  gammaLighthouseAddress = "100.64.0.15";
-  deltaLighthouseAddress = "100.64.0.20";
+  gammaLighthouseAddress = "100.64.0.3";
+  deltaLighthouseAddress = "100.64.0.4";
   meshLighthouseSopsFile = ../../../secrets/nebula-mesh.yaml;
   sharedEndpoints = {
     neon = "nebula-neon-lighthouse-public-ip";
-    cobalt = "nebula-cobalt-lighthouse-public-ip";
     gamma = "nebula-s-gamma-lighthouse-public-ip";
     delta = "nebula-s-delta-lighthouse-public-ip";
   };
@@ -88,10 +87,6 @@ in
         sopsFile = meshLighthouseSopsFile;
         restartUnits = restartUnits;
       };
-      ${sharedEndpoints.cobalt} = {
-        sopsFile = meshLighthouseSopsFile;
-        restartUnits = restartUnits;
-      };
       ${sharedEndpoints.gamma} = {
         sopsFile = meshLighthouseSopsFile;
         restartUnits = restartUnits;
@@ -116,13 +111,12 @@ in
           ];
           ${cobaltLighthouseAddress} = [
             "10.2.20.2:4242"
-            "${config.sops.placeholder.${sharedEndpoints.cobalt}}:4255"
           ];
           ${gammaLighthouseAddress} = [
-            "${config.sops.placeholder.${sharedEndpoints.gamma}}:4255"
+            "${config.sops.placeholder.${sharedEndpoints.gamma}}:4242"
           ];
           ${deltaLighthouseAddress} = [
-            "${config.sops.placeholder.${sharedEndpoints.delta}}:4255"
+            "${config.sops.placeholder.${sharedEndpoints.delta}}:4242"
           ];
         };
         lighthouse = {

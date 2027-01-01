@@ -83,11 +83,11 @@ in
 
   local.ingress.enable = true;
 
-  # s-delta is a fixed-public-IPv4 lighthouse/relay on nebula.mesh, so the
+  # s-delta is a stable-public-endpoint lighthouse/relay on nebula.mesh, so the
   # mesh survives a stale or changing neon home-WAN endpoint.
   local.network.nebula-mesh = {
     isLighthouse = true;
-    listenPort = 4255;
+    listenPort = 4242;
   };
 
   # This public edge is a member of all three trust-zone overlays: it is the

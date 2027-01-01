@@ -23,8 +23,8 @@ from pathlib import Path
 DEFAULT_LIGHTHOUSES = (
     "100.64.0.1",
     "100.64.0.2",
-    "100.64.0.15",
-    "100.64.0.20",
+    "100.64.0.3",
+    "100.64.0.4",
 )
 DEFAULT_INTERFACE = "nebula.mesh"
 DEFAULT_TARGET = "/nix/store/nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a"
@@ -482,14 +482,14 @@ def selftest() -> None:
                 self.calls = []
             def __call__(self, argv):
                 self.calls.append(argv)
-                return "100.64.0.15" in argv
+                return "100.64.0.3" in argv
         calls = FakeReboot()
         ping = FakeSelectivePinger()
         boot = FakeBootDefault()
         ns = make_args(tmp / "healthy-fallback")
         rc = run_once(ns, ping_runner=ping, reboot_runner=calls, boot_default_runner=boot_runner(ns, boot))
         assert rc == 0 and calls.calls == 0 and boot.calls == [], (calls.calls, boot.calls)
-        assert any("100.64.0.15" in argv for argv in ping.calls), ping.calls
+        assert any("100.64.0.3" in argv for argv in ping.calls), ping.calls
         events = (tmp / "healthy-fallback" / "state" / "events.jsonl").read_text().splitlines()
         assert json.loads(events[-1])["outcome"] == "healthy"
 

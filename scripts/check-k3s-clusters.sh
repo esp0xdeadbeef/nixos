@@ -324,7 +324,7 @@ target = nix_eval(
       secrets = builtins.attrNames c.sops.secrets;
     }""",
 )
-if not target["enable"] or target["bindAddress"] != "100.64.0.15" or target["port"] != 48730:
+if not target["enable"] or target["bindAddress"] != "100.64.0.3" or target["port"] != 48730:
     fail(f"s-gamma offsite target misconfigured: {target}")
 if "offsite-rsyncd" not in target["units"] or "offsite_rsync_password" not in target["secrets"]:
     fail("s-gamma offsite rsyncd service or secret missing")
@@ -345,7 +345,7 @@ for host, names in {
           secrets = builtins.attrNames c.sops.secrets;
         }""",
     )
-    if not off["enable"] or off["target"] != "100.64.0.15" or off["port"] != 48730:
+    if not off["enable"] or off["target"] != "100.64.0.3" or off["port"] != 48730:
         fail(f"{host}: offsite push target misconfigured")
     got = {s["name"] for s in off["sources"]}
     if set(names) - got:

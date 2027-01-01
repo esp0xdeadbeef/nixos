@@ -22,7 +22,7 @@ in
 
     lighthouses = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "100.64.0.1" "100.64.0.2" "100.64.0.15" "100.64.0.20" ];
+      default = [ "100.64.0.1" "100.64.0.2" "100.64.0.3" "100.64.0.4" ];
       description = "Nebula mesh lighthouse overlay addresses probed by the guard; any reachable lighthouse means the mesh is healthy.";
     };
 
