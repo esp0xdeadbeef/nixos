@@ -139,7 +139,7 @@ def single_segment(task: dict, goal_text: str) -> list[dict]:
 THINKING_LADDER = parse_thinking_ladder(
     os.environ.get("AGENT_QUEUE_THINKING_LADDER", "off,off,off,low,low,high,max")
 )
-TASK_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_TASK_WORKERS", "8")))
+TASK_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_TASK_WORKERS", "4")))
 SEGMENT_WORKERS = max(1, int(os.environ.get("AGENT_QUEUE_SEGMENT_WORKERS", "24")))
 MAX_SEGMENTS = max(1, int(os.environ.get("AGENT_QUEUE_MAX_SEGMENTS", "12")))
 # The goal extension allows up to 24 h per goal. Give the RPC process a small

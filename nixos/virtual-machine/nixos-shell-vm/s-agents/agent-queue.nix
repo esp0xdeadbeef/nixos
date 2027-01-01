@@ -105,7 +105,7 @@ in
       # retries at that level before escalating; max is the last resort and can
       # re-segment over low/off subagents. deepseek-v4-pro is never used here.
       AGENT_QUEUE_THINKING_LADDER = "off,off,off,low,low,high,max";
-      AGENT_QUEUE_TASK_WORKERS = "8";
+      AGENT_QUEUE_TASK_WORKERS = "4";
       AGENT_QUEUE_SEGMENT_WORKERS = "24";
       AGENT_QUEUE_MAX_SEGMENTS = "12";
       AGENT_QUEUE_ONE_SHOT_TIMEOUT_SECONDS = "1800";

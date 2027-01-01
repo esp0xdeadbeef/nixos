@@ -401,7 +401,7 @@ user-mode networking and carries no prod secrets; it is separate from `s-agents`
 
 ## Queue-grabber concurrency and context lanes
 
-The worker runs `AGENT_QUEUE_TASK_WORKERS` task workers (default 8) and
+The worker runs `AGENT_QUEUE_TASK_WORKERS` task workers (default 4) and
 `AGENT_QUEUE_SEGMENT_WORKERS` segment executors (default 24) in one process.
 Queue consumption and final pushes share one global gate so they can never race
 on a queue branch; segment worktrees are isolated; post-check/validation run
