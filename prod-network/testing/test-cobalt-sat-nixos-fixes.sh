@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# Focused NixOS production-host regressions: Wi-Fi AP plane anchoring and veth
-# discovery, no host VLAN shadowing of the renderer's container-shaped ports, no
-# mkForce in the shared cobalt host modules, and the renderer-owned WAN veth
-# attachment (no obsolete local anchor fallback).
+# Focused NixOS host/specialization regressions found while bringing up the
+# emulated cobalt-new HAT: Wi-Fi AP plane anchoring and veth discovery, no host
+# VLAN shadowing of the renderer's container-shaped ports, no mkForce in -new
+# prefixes, carrier controls disabled in the container specialization, and the
+# renderer-owned WAN veth attachment (no obsolete local anchor fallback).
 set -euo pipefail
 
 repo="${NIXOS_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -34,7 +35,7 @@ fi
 
 # No lib.mkForce may remain in -new router fixtures or shared cobalt host modules.
 if grep -n 'lib\.mkForce' \
-  "${repo}/nixos/server/s-nodus/cobalt-router.nix" \
+  "${repo}/nixos/server/s-nodus/cobalt-router-new.nix" \
   "${repo}/nixos/server/s-nodus/wifi-ap.nix" \
   "${repo}/nixos/server/s-nodus/cobalt-bridges.nix" \
   "${repo}/nixos/virtual-machine/nixos-shell-vm/s-router-neon-new/default.nix"; then
@@ -46,55 +47,40 @@ NIXOS_SRC="${nixos_src}" nix eval --no-write-lock-file --impure --json --expr '
 let
   flake = builtins.getFlake ("path:" + builtins.getEnv "NIXOS_SRC");
   base = flake.nixosConfigurations.s-nodus.config;
-  new = base;
+  new = base.specialisation.cobalt-router-new.configuration;
   neonNew = flake.nixosConfigurations.s-router-neon-new.config;
+  anchorScript = new.systemd.services.ap-plane-anchors.script;
   wanNet = new.systemd.network.networks."40-cor-wan-eca" or {};
   wanWarnings = builtins.filter (
     w: builtins.isString w && lib.hasInfix "CONTAINER_WAN_VETH" w
   ) new.warnings;
+  planeScript = new.systemd.services.ap-planes.script;
   lib = flake.inputs.nixpkgs.lib;
   repo = builtins.getEnv "NIXOS_SRC";
-  planeBridges = new.local.sNodusWifi.planeBridges;
-  mxl = label: new.systemd.network.networks."10-${label}" or {};
-  bridgeOf = label: (mxl label).networkConfig.Bridge or null;
+  api = base.local.sNodusWifi.planeAnchors;
   expectedDeviceSecrets = map (id: "cobalt-device-${id}")
-    (builtins.attrNames (import (repo + "/prod-network/prod/cobalt-reservations.nix")));
+    (builtins.attrNames (import (repo + "/prod-network/testing/cobalt-reservations.nix")));
   actualDeviceSecrets = builtins.filter (n: lib.hasPrefix "cobalt-device-" n)
     (builtins.attrNames new.sops.secrets);
   checks = {
-    newNoApPlaneWorkaroundUnits =
-      !(new.systemd.services ? ap-planes) && !(new.systemd.services ? ap-plane-anchors);
-    newPlaneBridgesBindRendered =
-      planeBridges.cobalt-clients == "vlan30"
-      && planeBridges.cobalt-clients-vpn == "clients-vpn"
-      && planeBridges.cobalt-mgmt == "mgmt"
-      && planeBridges.cobalt-unlock == "unlock";
-    newTangOnRenderedUnlock = (new.containers.tang.hostBridge or null) == "unlock";
+    apUnlockAnchored = (api ? ap-unlock) && api.ap-unlock == "access-unlock:unlock";
+    baseHasNoAnchorUnit = !(base.systemd.services ? ap-plane-anchors);
+    newHasAnchorUnit = new.systemd.services ? ap-plane-anchors;
+    newHasRendererOwnedPlanes = lib.hasInfix "renderer_owned_bridges=1" planeScript;
+    newAnchorDiscoversHostPeer = lib.hasInfix "@if\\([0-9]" anchorScript;
+    newAnchorLinksBridges = lib.hasInfix "link_bridges" anchorScript;
+    newDisablesCarrier = new.local.sNodusCarrierControls.enable == false;
     newNoCarrierUnit = !(new.systemd.services ? nixos-shell-wan-router-vms);
-    newNoHostVlan30Netdev = !(new.systemd.network.netdevs ? vlan30);
+    newDisablesHostPhysicalPorts = new.local.sNodusCobaltBridges.managePhysicalPorts == false;
+    newDisablesHostVlan30Netdev = new.local.sNodusCobaltBridges.ownVlan30Netdev == false;
     newNoHostEth1 = !(new.systemd.network.networks ? "10-eth1");
     newNoHostMxl = !(new.systemd.network.networks ? "10-mxl_lan0");
-    newNoHardcodedCobaltBridgeTopology =
-      !(new.systemd.network.netdevs ? "10-br-cobalt-lan")
-      && !(new.systemd.network.netdevs ? "20-cobalt-lan.30")
-      && !(new.systemd.network.netdevs ? "20-cobalt-lan.50")
-      && !(new.systemd.network.netdevs ? vlan50)
-      && !(new.systemd.network.networks ? "10-br-cobalt-lan")
-      && !(new.systemd.network.networks ? "20-cobalt-lan.30")
-      && !(new.systemd.network.networks ? "20-cobalt-lan.50")
-      && !(new.systemd.network.networks ? "20-vlan50");
-    newAccessPortsBindRenderedBridges =
-      bridgeOf "mxl_lan1" == "iot"
-      && bridgeOf "mxl_lan2" == "iot"
-      && bridgeOf "mxl_lan3" == "vlan30"
-      && ((new.systemd.network.networks ? "20-mxl_lan0")
-        -> ((new.systemd.network.networks."20-mxl_lan0".networkConfig.Bridge or null) == "br-lan-trunk"));
-    newNoWifiTrunkBridgeOption = !(new.local.sNodusWifi ? trunkBridge);
+    newTrunkBridge = new.local.sNodusWifi.trunkBridge == "br-lan-trunk";
     newDeviceSecretsOnlyCobaltReservations = actualDeviceSecrets == expectedDeviceSecrets;
     neonNewHostName = neonNew.networking.hostName == "s-router-neon-new";
     neonNewStateVersion = neonNew.system.stateVersion == "26.05";
-    cobaltProdHostName = new.networking.hostName == "s-nodus";
-    cobaltProdStateVersion = new.system.stateVersion == "26.05";
+    cobaltSpecialisationHostName = new.networking.hostName == "s-nodus";
+    cobaltSpecialisationStateVersion = new.system.stateVersion == "26.05";
     newWanAttachedByRenderer =
       (wanNet.matchConfig.Name or null) == "cor-wan-eca"
       && (wanNet.networkConfig.Bridge or null) == "br-cobalt-wan";
@@ -157,7 +143,7 @@ python3 - "${out}" "${repo}" <<'PY'
 import json, pathlib, re, sys
 d = json.load(open(sys.argv[1]))
 repo = pathlib.Path(sys.argv[2])
-# Site FS-030/FS-140, platform FS-970: the production secrets must be readable by
+# Site FS-030/FS-140, platform FS-970: the trial secrets must be readable by
 # the active s-nodus key anchor in .sops.yaml (the same source
 # scripts/check-sops-recipients.sh rotates), not a stale script constant.
 sops_yaml = (repo / ".sops.yaml").read_text()
@@ -179,5 +165,5 @@ if not d["ok"]:
     print("FAIL cobalt-sat-nixos-fixes: " + ", ".join(d["failed"]), file=sys.stderr)
     print(json.dumps(d["checks"], indent=2), file=sys.stderr)
     raise SystemExit(1)
-print("PASS cobalt-sat-nixos-fixes: emulated HAT service/timer naming, Wi-Fi bindings on rendered bridges, no host AP/bridge workaround units, no -new mkForce, preserved hostName/stateVersion, renderer-owned WAN veth attachment without obsolete fallback, access ports bound to rendered iot/vlan30 and trunk, no hardcoded br-cobalt-lan topology, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
+print("PASS cobalt-sat-nixos-fixes: emulated HAT service/timer naming, Wi-Fi anchor discovery/linking, ap-unlock anchor, no -new mkForce, preserved hostName/stateVersion, renderer-owned WAN veth attachment without obsolete fallback, renderer-owned ports, carrier off, trial sops manifest cobalt-only and readable by s-nodus, emulated Wi-Fi secret schema/PSKs valid")
 PY

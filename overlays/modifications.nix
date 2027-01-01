@@ -45,6 +45,8 @@ let
   '';
 in
 {
+  navi = inputs.cheat-sheets.packages.${final.stdenv.hostPlatform.system}.navi;
+
   xlayoutdisplay =
     let
       expectedVersion = "1.5.1";
@@ -95,6 +97,30 @@ in
           export PKG_CONFIG_PATH="${prev.libx11.dev}/lib/pkgconfig:${prev.libxrandr.dev}/lib/pkgconfig:${prev.libxcursor.dev}/lib/pkgconfig:$PKG_CONFIG_PATH"
         '';
     });
+
+  xlayoutdisplay-selectors = final.writeShellApplication {
+    name = "xlayoutdisplay-selectors";
+    runtimeInputs = [
+      final.gawk
+      final.xlayoutdisplay
+    ];
+    text = ''
+      xlayoutdisplay --info | awk '
+        /^[^[:space:]].* (active|connected)/ {
+          output = $1
+          selectors = ""
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^[[:alnum:]]+:[[:alnum:]][[:alnum:]:]*$/ || $i ~ /^edid:[[:xdigit:]]+$/) {
+              selectors = selectors " " $i
+            }
+          }
+          if (selectors != "") {
+            print output selectors
+          }
+        }
+      '
+    '';
+  };
 
   # `pkgs.writers` builds its `check` helpers (e.g. `pythoncheck.sh` for
   # `writePyPy3`/`writePython3`) inside `makeScriptWriter`'s build-time
@@ -185,39 +211,6 @@ in
         '';
     });
 
-  # spandsp builds a build-platform code generator from ../src/spandsp.h,
-  # which includes tiff/jpeg/libxml2 headers; under cross those target dev
-  # include paths are not on the build compiler's standard include list.
-  spandsp3 = prev.spandsp3.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-    postPatch =
-      (old.postPatch or "")
-      + ''
-        substituteInPlace src/Makefile.am \
-          --replace-warn '$(CC_FOR_BUILD) -o make_' '$(CC_FOR_BUILD) -I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2 -I${prev.lib.getDev prev.audiofile}/include -I${prev.lib.getDev prev.libsndfile}/include -o make_'
-      '';
-  });
-
-  # yascreen's Makefile.main invokes bare `gcc-ar`/`gcc-ranlib`; the cross
-  # stdenv only provides the target-prefixed names.
-  yascreen = prev.yascreen.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-    postPatch =
-      (old.postPatch or "")
-      + ''
-        substituteInPlace Makefile.main \
-          --replace-warn 'gcc-ar' '${prev.stdenv.cc.targetPrefix}gcc-ar' \
-          --replace-warn 'gcc-ranlib' '${prev.stdenv.cc.targetPrefix}gcc-ranlib'
-      '';
-    preBuild =
-      (old.preBuild or "")
-      + ''
-        mkdir -p "$TMPDIR/crossbin"
-        for t in strip ar ranlib gcc-ar gcc-ranlib nm objcopy objdump readelf; do
-          ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/crossbin/$t" 2>/dev/null || true
-        done
-        export PATH="$TMPDIR/crossbin:$PATH"
-      '';
-  });
-
   # `kubectl` cannot be cross-built on 26.11, so it is *dropped* from cross
   # builds rather than fixed.
   #
@@ -275,35 +268,6 @@ in
         # picks the build-platform `bash` (x86_64). Point it at the target bash
         # explicitly; the scripts only use bash/sh shebangs.
         HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec
-      '';
-    });
-
-  # FRR ships shell helpers (`frrinit.sh`, `frrcommon.sh`, `frr`,
-  # `watchfrr.sh`, `frr-reload`) with literal `#!/bin/bash` / `#!/bin/sh`
-  # shebangs. Under cross the fixup phase leaves them unpatched, and NixOS has
-  # no `/bin/bash` (only `/bin/sh`), so `frr.service` fails with 203/EXEC before
-  # BFD/policy-routing can start. Rewrite them against the target bash and fail
-  # the build if any shebang interpreter still points outside `/nix/store`.
-  frr = prev.frr.overrideAttrs (old:
-    prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-      postFixup = (old.postFixup or "") + ''
-        HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec
-        while IFS= read -r file; do
-          magic=
-          IFS= read -r -n 2 magic < "$file" 2>/dev/null || true
-          [ "$magic" = '#!' ] || continue
-          line=
-          IFS= read -r line < "$file" || true
-          interp=''${line#??}
-          interp=''${interp%% *}
-          case "$interp" in
-            /nix/store/*) ;;
-            *)
-              echo "frr cross-build: unpatched shebang in $file: $line" >&2
-              exit 1
-              ;;
-          esac
-        done < <(find $out/bin $out/libexec -type f)
       '';
     });
 

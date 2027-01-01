@@ -10,6 +10,12 @@ in
   options.local.nix.remoteBuilderServer = {
     enable = lib.mkEnableOption "serve this host as an ssh-ng remote builder to other hosts";
 
+    emulateSystems = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Foreign systems to emulate via binfmt (e.g. `aarch64-linux`) so this x86_64 builder can build for them.";
+    };
+
     cacheSigningKeyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -56,6 +62,11 @@ in
     # without relaxing `require-sigs`. The file is materialised (from SOPS) by
     # the host module; this only points nix at it.
     nix.settings.secret-key-files = lib.mkIf (cfg.cacheSigningKeyFile != null) [ cfg.cacheSigningKeyFile ];
+
+    # Emulate foreign systems so this x86_64 host can build for them (e.g.
+    # aarch64 laptops like l-portal). This also adds the emulated systems to
+    # nix.settings.extra-platforms so the daemon accepts them.
+    boot.binfmt.emulatedSystems = cfg.emulateSystems;
 
     # The official NixOS module for serving the store over SSH using the
     # modern `nix-daemon --stdio` (`ssh-ng`) protocol, matching the NixOS wiki's

@@ -1,50 +1,25 @@
-# Bounded update loops: each pane tries at most 10 times, sleeping between
-# failures, and stops on the first success instead of spinning forever (an
-# unbounded `while :` deploy loop kept rebuilding/rebooting a host in the
-# 2026-12-27 s-sigma incident).
 session_name: rsync update reboot
 windows:
   - window_name: testing
     layout: main-vertical
     panes:
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-lxc-test && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-lxc-test ; done
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-test-vm-impermanence && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-test-vm-impermanence ; done
   - window_name: routers
     layout: main-vertical
     panes:
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-router-access && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-router-access; done
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-router-vpn-egress && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-router-vpn-egress ; done
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-router-edge && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-router-edge; done
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-router-core && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-router-core; done
   - window_name: hypervisors
     layout: main-vertical
     panes:
       - shell_command: |
-          for attempt in $(seq 1 10); do
-            ./rsync-update-reboot.sh s-sigma && break
-            sleep 30
-          done
+          while :; do ./rsync-update-reboot.sh s-sigma; done

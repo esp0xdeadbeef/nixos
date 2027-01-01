@@ -36,13 +36,13 @@ nix-shell -p sbctl --run 'sbctl create-keys'
 
 
 # only need to do this if you're not using MS products, and want to wipe all the EFI keys:
-mkdir /mnt/persist/var/lib/sbctl/ -p
-cp /var/lib/sbctl/* /mnt/persist/var/lib/sbctl/ -r
+mkdir /mnt/persist/etc/secureboot/ -p
+cp /etc/secureboot/* /mnt/persist/etc/secureboot/ -r
 
 # generate keys that proxmox bios understands:
-nix-shell -p openssl --run 'openssl x509 -outform der -in /var/lib/sbctl/keys/PK/PK.pem -out /mnt/boot/PK.cer'
-nix-shell -p openssl --run 'openssl x509 -outform der -in /var/lib/sbctl/keys/KEK/KEK.pem -out /mnt/boot/KEK.cer'
-nix-shell -p openssl --run 'openssl x509 -outform der -in /var/lib/sbctl/keys/db/db.pem -out /mnt/boot/db.cer'
+nix-shell -p openssl --run 'openssl x509 -outform der -in /etc/secureboot/keys/PK/PK.pem -out /mnt/boot/PK.cer'
+nix-shell -p openssl --run 'openssl x509 -outform der -in /etc/secureboot/keys/KEK/KEK.pem -out /mnt/boot/KEK.cer'
+nix-shell -p openssl --run 'openssl x509 -outform der -in /etc/secureboot/keys/db/db.pem -out /mnt/boot/db.cer'
 
 ```
 

@@ -84,19 +84,6 @@ case "$(uname -m)" in
 esac
 CONFIG_ATTR="${S_NODUS_ATTR:-$DEFAULT_ATTR}"
 
-# Refuse a native aarch64 graph on an x86_64 host: its derivations would be
-# realised under qemu-aarch64/binfmt. Only the cross variant is safe here.
-if [ "$(uname -m)" = x86_64 ]; then
-  case "$CONFIG_ATTR" in
-    *-cross-x86_64) ;;
-    *)
-      echo "!! refusing $CONFIG_ATTR on x86_64: native aarch64 graph would run under qemu-aarch64" >&2
-      echo "   use $CONFIG_ATTR-cross-x86_64 (or leave S_NODUS_ATTR unset)" >&2
-      exit 1
-      ;;
-  esac
-fi
-
 # Every `nix build` in this script goes through nix_build, which applies the
 # NIXOS_HARDWARE override once so every artifact (BL2, FIP, rootfs, the ESP
 # builder, the toplevel) is taken from the same nixos-hardware revision.  A
@@ -119,9 +106,17 @@ nix_build() {
   # whose value becomes the next argv entry (observed: it kept offloading to
   # s-sigma instead of failing).
   if [ -n "${S_NODUS_LOCAL_ONLY:-}" ]; then
-    # No remote builders. The cross graph's derivations are x86_64-linux, so
-    # they build locally without aarch64 output acceptance or emulation.
-    extra=(--option builders "")
+    # No remote builders, and accept aarch64 OUTPUTS on this machine.
+    #
+    # A cross build produces derivations whose `system` is aarch64-linux; nix
+    # refuses those with
+    #   Reason: platform mismatch
+    #   Required system: 'aarch64-linux'
+    #   Current system: 'x86_64-linux'
+    # unless the host advertises the platform.  The builders in this fleet have
+    # `extra-platforms = aarch64-linux` in /etc/nix/nix.conf; a plain laptop
+    # does not, and /etc/nix/nix.conf is read-only there, so pass it here.
+    extra=(--option builders "" --option extra-platforms "aarch64-linux")
   fi
   if [ -n "${NIX_BUILD_ARGS:-}" ]; then
     # Split on spaces into separate argv entries.

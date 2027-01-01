@@ -309,7 +309,6 @@ in
       config.sops.secrets.autopersist_registry_service_password.path
       config.sops.secrets.autopersist_registry_service_htpasswd.path
     ]);
-    environment.AUTOPERSIST_ADMIN_IMAGE_SOURCE = "host-store";
     serviceConfig = {
       Type = "oneshot";
       TimeoutStartSec = "15min";

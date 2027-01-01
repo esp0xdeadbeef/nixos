@@ -14,7 +14,6 @@ let
 in
 {
   imports = [
-    profiles.nixos.ssh.s-agents-authorized-keys
     profiles.nixos.boot.lanzaboote
     profiles.nixos.server.dell-vm-host
     profiles.nixos.users.sudo-nopasswd
@@ -27,9 +26,6 @@ in
     profiles.nixos.nix.remote-builder-client
     profiles.nixos.nix.remote-builder-server
     profiles.nixos.backup.nas-mirror
-    profiles.nixos.backup.offsite-push
-    profiles.nixos.containers.k3s-supply-layer
-    profiles.nixos.mail.status-report
 
     ./libvirt.nix
     ../../pentest-lab/ludus-lab.nix
@@ -39,7 +35,6 @@ in
     ./hardware
     ./connect-nas
     ./github-token.nix
-    ./nebula-rollback-guard.nix
   ];
 
   # Binary-cache signing key for this builder (see cacheSigningKeyFile below).
@@ -75,49 +70,9 @@ in
     mode = "0400";
   };
 
-  local.k3sSupplyLayer = {
-    enable = true;
-  };
-
-  # Autonomous host-level Nebula rollback guard: when the lighthouse stays
-  # unreachable past the configured consecutive-failure/time threshold after
-  # boot, switch back to the known-good gen-1446 closure non-interactively.
-  local.nebulaRollbackGuard = {
-    enable = true;
-  };
-
-  # Per-machine status updates go from this host's own mailbox to the
-  # SOPS-resolved issue inbox; no central SSH/root probe from s-agents.
-  local.mail.statusReport = {
-    enable = true;
-    checks = [
-      {
-        id = "failed-systemd-units";
-        kind = "command_output_empty";
-        command = [ "systemctl" "--failed" "--no-legend" "--plain" ];
-        timeout = 30;
-      }
-      {
-        id = "nebula-overlay";
-        kind = "command_output_empty";
-        command = [
-          "/run/current-system/sw/bin/nebula-overlay-check"
-        ];
-        timeout = 40;
-      }
-      {
-        id = "vm-fleet";
-        kind = "command_output_empty";
-        command = [ "/run/current-system/sw/bin/nixos-shell-vm-fleet-check" ];
-        timeout = 120;
-      }
-    ];
-  };
-
   local.k3sGuestImageBuilder = {
     enable = true;
-    guests = [ "s-k3s-sigma" "s-k3s-sigma-prod" "s-k3s-sigma-testing" ];
-    webGuests = [ "s-k3s-sigma-prod" ];
+    guest = "s-k3s-sigma";
   };
 
   local.nix.cacheServer = {
@@ -131,12 +86,12 @@ in
 
   # The single prebuild authority for the fleet.
   #
-  # The fleet build coordination contract requires exactly one
+  # `improvement.md` ("Multi-site build coordination") requires exactly one
   # authority: two independent timers enumerate the same closure and start the
   # same derivations concurrently, and nothing in harmonia offers a claim or
   # lock, so duplicate work is the default rather than the exception. s-sigma is
-  # the authority because it is the host that realises the cross x86_64
-  # closures for aarch64 targets and has the RAM to evaluate the router configs (measured: a normal
+  # the authority because it is the host that already realises the aarch64
+  # closures and has the RAM to evaluate the router configs (measured: a normal
   # guest costs ~1 GiB, a router config ~21 GiB, so this is not a job for a
   # laptop or a 16 GiB CI runner).
   #
@@ -173,6 +128,7 @@ in
     excludeBuilders = [
       "l-envil-builder"
       "l-esp-builder"
+      "l-portal-builder"
     ];
 
     # 64 cores. The shared default of 8 leaves most of the machine idle, which
@@ -190,6 +146,7 @@ in
     # The public half goes in each client's
     # local.nix.remoteBuilderClient.trustedBuilderKeys.
     cacheSigningKeyFile = config.sops.secrets.nix-cache-signing-key.path;
+    emulateSystems = [ "aarch64-linux" ];
     clients = {
       l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
       l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
@@ -227,45 +184,9 @@ in
   # This host runs the s-k3s-sigma control-plane VM. Its Longhorn replica
   # image and etcd member data live on the VM state disk; the persisted k3s
   # server tree (TLS material, manifests, snapshots) is backed up here.
-  local.backup.offsite = {
-    enable = true;
-    target = "100.64.0.15";
-    port = 48730;
-    sources = [
-      {
-        name = "s-k3s-sigma-snapshots";
-        path = "/persist/vm-persists/s-k3s-sigma/var/lib/rancher/k3s/server/db/snapshots";
-      }
-      {
-        name = "s-k3s-sigma-prod-snapshots";
-        path = "/persist/vm-persists/s-k3s-sigma-prod/var/lib/rancher/k3s/server/db/snapshots";
-      }
-      {
-        name = "s-k3s-sigma-testing-snapshots";
-        path = "/persist/vm-persists/s-k3s-sigma-testing/var/lib/rancher/k3s/server/db/snapshots";
-      }
-    ];
-  };
-
   local.backup.nasMirror = {
     enable = true;
     sources = [
-      {
-        # Shared/preprod-testing cluster server state, including daily etcd
-        # snapshots under db/snapshots/.
-        name = "s-k3s-sigma/k3s-server";
-        path = "/persist/vm-persists/s-k3s-sigma/var/lib/rancher/k3s/server";
-      }
-      {
-        # Production cluster server state, including its dedicated external
-        # etcd snapshots, rendered manifests and k3s credentials.
-        name = "s-k3s-sigma-prod/k3s-server";
-        path = "/persist/vm-persists/s-k3s-sigma-prod/var/lib/rancher/k3s/server";
-      }
-      {
-        name = "s-k3s-sigma-testing/k3s-server";
-        path = "/persist/vm-persists/s-k3s-sigma-testing/var/lib/rancher/k3s/server";
-      }
       {
         # The accounting NAS spool: admin-app is pinned to s-k3s-sigma and
         # mounts this node's /var/lib/rancher/k3s/storage as

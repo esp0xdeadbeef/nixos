@@ -6,8 +6,6 @@
 # was the profile. Folded here so there is one owner.
 { lib, pkgs, ... }:
 {
-  imports = [ ./session-switch.nix ];
-
   environment.systemPackages = with pkgs; [
     grim # screenshot functionality
     slurp # screenshot functionality
@@ -26,9 +24,6 @@
 
   programs.sway = {
     enable = true;
-    # Suppress the proprietary-NVIDIA-driver swaynag banner; the hybrid setup
-    # works fine (PRIME offload is configured for the external displays).
-    extraOptions = [ "--unsupported-gpu" ];
     wrapperFeatures.gtk = true;
     xwayland.enable = true;
   };

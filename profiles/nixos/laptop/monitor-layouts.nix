@@ -2,14 +2,36 @@
 let
   cfg = config.local.laptop.monitorLayouts;
 
-  # Serial-derived selectors: stable across DP/HDMI/dock connector names and
-  # EDID transport differences, so the same monitors keep their layout anywhere.
   samsungLu28r55Desk = {
-    left = "samsung:lu28r55:f23519db73329d63";
-    right = "samsung:lu28r55:f238aadb7335c99d";
+    left = "edid:3d649f7f2aca7155";
+    right = "edid:ccc5757174dd0f67";
     internal = "eDP-1";
   };
 
+  mkSamsungLu28r55DeskLines = layout:
+    let
+      left = layout.left;
+      right = layout.right;
+      internal = layout.internal;
+    in
+    [
+      "wait=2"
+      "dpi=${toString layout.dpi}"
+      "primary=${left}"
+      "order=${left}"
+      "order=${right}"
+      "order=${internal}"
+    ]
+    ++ lib.optional (layout.targetResolution != null)
+      "target-resolution=${layout.targetResolution}"
+    ++ lib.optional (layout.rate != null)
+      "rate=${toString layout.rate}"
+    ++ lib.optionals (layout.externalScale != null) [
+      "scale=${left}=${layout.externalScale}"
+      "scale=${right}=${layout.externalScale}"
+    ]
+    ++ lib.optional (layout.internalScale != null)
+      "scale=${internal}=${layout.internalScale}";
 in
 {
   options.local.laptop.monitorLayouts.samsungLu28r55Desk = {
@@ -75,29 +97,15 @@ in
     };
   };
 
-  config = lib.mkIf cfg.samsungLu28r55Desk.enable {
-    local.laptop.displayLayout = {
-      outputs = [
-        {
-          selector = cfg.samsungLu28r55Desk.left;
-          scale = cfg.samsungLu28r55Desk.externalScale;
-          maxResolution = cfg.samsungLu28r55Desk.externalMaxResolution;
-        }
-        {
-          selector = cfg.samsungLu28r55Desk.right;
-          scale = cfg.samsungLu28r55Desk.externalScale;
-          maxResolution = cfg.samsungLu28r55Desk.externalMaxResolution;
-        }
-        {
-          selector = cfg.samsungLu28r55Desk.internal;
-          scale = cfg.samsungLu28r55Desk.internalScale;
-        }
-      ];
-      primary = cfg.samsungLu28r55Desk.left;
-      targetResolution = cfg.samsungLu28r55Desk.targetResolution;
-      dpi = cfg.samsungLu28r55Desk.dpi;
-      rate = cfg.samsungLu28r55Desk.rate;
-      maxResolution = cfg.samsungLu28r55Desk.externalMaxResolution;
-    };
-  };
+  config = lib.mkIf cfg.samsungLu28r55Desk.enable (lib.mkMerge [
+    {
+      local.laptop.xlayoutdisplayHotplug.configLines =
+        mkSamsungLu28r55DeskLines cfg.samsungLu28r55Desk;
+    }
+
+    (lib.mkIf (cfg.samsungLu28r55Desk.externalMaxResolution != null) {
+      local.laptop.xlayoutdisplayHotplug.maxResolution =
+        cfg.samsungLu28r55Desk.externalMaxResolution;
+    })
+  ]);
 }

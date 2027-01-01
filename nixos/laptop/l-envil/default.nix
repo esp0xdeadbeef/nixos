@@ -16,7 +16,6 @@ in
 {
   imports = [
     profiles.nixos.boot.lanzaboote
-    profiles.nixos.boot.tpm2
     profiles.nixos.laptop.intel-workstation
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh
@@ -82,12 +81,6 @@ in
     class = "laptop";
   };
 
-  users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "s-agents" "l-portal" "l-esp" "l-envil" ];
-  services.openssh.settings.PermitRootLogin = "prohibit-password";
-  users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysFor "s-agents";
-
   # Signed Nix binary cache used by Autopersist sandbox targets over Nebula.
   # The per-client gateway forwards 100.65.1.1:5001 to this host; harmonia
   # serves signed paths from the live l-envil store using the persisted key.
@@ -104,6 +97,7 @@ in
   # DeepSeek/xfield account. The file is deadbeef-scoped rather than the default
   # root-only l-envil-default.yaml so home-manager can read them for the user's
   # agent config (see the home-manager deepseek/claude-code profiles).
+  sops.secrets."deepseek-api".sopsFile = relativeRepo.sourcePath "secrets/l-envil-default-deadbeef.yaml";
   sops.secrets."xfield-api".sopsFile = relativeRepo.sourcePath "secrets/l-envil-default-deadbeef.yaml";
 
   # No nix.settings.max-jobs / cores override: the daemon runs at Nix's
@@ -137,6 +131,8 @@ in
 
   local.laptop.monitorLayouts.samsungLu28r55Desk = {
     enable = true;
+    left = "edid:37a85fea39fa278b";
+    right = "edid:ccc5757174dd0f67";
     targetResolution = "3840x2160";
     internalScale = "0.75x0.75";
   };

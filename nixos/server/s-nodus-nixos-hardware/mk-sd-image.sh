@@ -101,19 +101,6 @@ case "$(uname -m)" in
 esac
 CONFIG_ATTR="${S_NODUS_ATTR:-$DEFAULT_ATTR}"
 
-# Refuse a native aarch64 graph on an x86_64 host: its derivations would be
-# realised under qemu-aarch64/binfmt. Only the cross variant is safe here.
-if [ "$(uname -m)" = x86_64 ]; then
-  case "$CONFIG_ATTR" in
-    *-cross-x86_64) ;;
-    *)
-      echo "!! refusing $CONFIG_ATTR on x86_64: native aarch64 graph would run under qemu-aarch64" >&2
-      echo "   use $CONFIG_ATTR-cross-x86_64 (or leave S_NODUS_ATTR unset)" >&2
-      exit 1
-      ;;
-  esac
-fi
-
 find_vendor_img() {
   local home; home="$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)"
   [ -n "$home" ] || home="$HOME"

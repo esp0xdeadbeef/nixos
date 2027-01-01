@@ -14,7 +14,6 @@
       "/var/lib/knot"
       "/var/lib/postfix"
       "/var/lib/rspamd"
-      "/var/lib/redis-rspamd"
       "/var/spool/postfix"
       "/var/vmail"
     ];

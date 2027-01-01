@@ -8,7 +8,6 @@
 # plus the mgmt tenant (VLAN 10) for SSH.
 {
   imports = [
-    profiles.nixos.ssh.s-agents-authorized-keys
     profiles.nixos.nixos-shell-host.common
     profiles.nixos.network.nebula-lighthouse
     profiles.nixos.topology.default

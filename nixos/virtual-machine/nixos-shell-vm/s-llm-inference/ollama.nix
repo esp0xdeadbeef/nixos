@@ -2,9 +2,10 @@
 
 {
   # This standard NixOS Ollama service owns the persistent model store and all
-  # internet-facing pulls. The generic ollama-base profile listens on 0.0.0.0;
-  # the VM firewall stays closed, so it remains local/VM-only.
+  # internet-facing pulls. It is reachable only from inside the VM.
   services.ollama = {
+    package = pkgs.ollamaForHost;
+    host = "127.0.0.1";
     loadModels = profiles.nixos.llm.model-sets.heavy;
     environmentVariables.OLLAMA_KEEP_ALIVE = "5m";
   };

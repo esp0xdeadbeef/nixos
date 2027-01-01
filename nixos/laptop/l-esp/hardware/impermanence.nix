@@ -13,5 +13,8 @@
       ".android"
     ];
 
+    extraUserFiles = [
+      ".xlayoutdisplay"
+    ];
   };
 }

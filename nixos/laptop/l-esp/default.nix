@@ -15,7 +15,6 @@ in
 {
   imports = [
     profiles.nixos.boot.lanzaboote
-    profiles.nixos.boot.tpm2
     profiles.nixos.laptop.intel-workstation
     profiles.nixos.gaming.steam
     profiles.nixos.network.cobalt-wifi-client
@@ -69,13 +68,6 @@ in
     class = "laptop";
   };
 
-  # Breakglass: allow the operator keys to log in to root@l-esp directly.
-  services.openssh.settings.PermitRootLogin = "prohibit-password";
-  users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" "s-agents" ];
-  users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "s-agents" "l-portal" "l-esp" "l-envil" ];
-
   # i7-12850HX: 16 cores / 24 threads, also used interactively. Cap the daemon
   # so local and offloaded builds cannot fully throttle the laptop.
   nix.settings = {
@@ -83,6 +75,7 @@ in
     cores = 4;
   };
 
+  sops.secrets."deepseek-api".sopsFile = relativeRepo.sourcePath "secrets/l-esp-default-deadbeef.yaml";
   sops.secrets."xfield-api".sopsFile = relativeRepo.sourcePath "secrets/l-esp-default-deadbeef.yaml";
 
   # l-esp-default.yaml is root-only; the cobalt lighthouse public IP is
@@ -109,6 +102,8 @@ in
 
   local.laptop.monitorLayouts.samsungLu28r55Desk = {
     enable = true;
+    left = "samsung:lu28r55:f23519db73329d63";
+    right = "samsung:lu28r55:f238aadb7335c99d";
     targetResolution = "3840x2160";
     internalScale = "1x1";
   };

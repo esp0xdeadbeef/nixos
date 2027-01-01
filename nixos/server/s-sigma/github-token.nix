@@ -28,12 +28,7 @@ in
       # fetch from "anonymous, allowed" to "authenticated, rejected".  Every
       # esp0xdeadbeef/* flake input is public, so a stale token turns a working
       # evaluation into `HTTP error 401 Bad credentials`.  Validate before
-      # installing it -- but this script runs in initrd activation, before the
-      # network is up, so an unreachable API (curl exit != 0, no HTTP status)
-      # proves nothing about the token and is treated as usable.  Only a real
-      # HTTP rejection keeps it out: on 2026-12-27 activation saw HTTP 000,
-      # dropped the token, and the nightly `fleet-prebuild` then died on the
-      # anonymous GitHub API rate limit.
+      # installing it, and treat an unverifiable token as unusable.
       token_ok=
       if [ -r "$token_file" ]; then
         token="$(tr -d '\r\n' < "$token_file")"
@@ -41,15 +36,12 @@ in
           status="$(${pkgs.curl}/bin/curl -s -o /dev/null -w '%{http_code}' \
             --max-time 20 \
             -H "Authorization: token $token" \
-            https://api.github.com/user 2>/dev/null || true)"
-          case "$status" in
-            200 | 000 | "")
-              token_ok=1
-              ;;
-            *)
-              echo "warning: gh-token rejected by GitHub (HTTP $status); not writing access-tokens, flake inputs will be fetched anonymously" >&2
-              ;;
-          esac
+            https://api.github.com/user || echo 000)"
+          if [ "$status" = "200" ]; then
+            token_ok=1
+          else
+            echo "warning: gh-token rejected by GitHub (HTTP $status); not writing access-tokens, flake inputs will be fetched anonymously" >&2
+          fi
         fi
       fi
 

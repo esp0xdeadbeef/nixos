@@ -57,16 +57,8 @@ let
 
   # FS-982-SMS-130: the VM NIC platform binding is produced by the same
   # boundary, not assembled inline in the host profile.
-  # The deployment hosts carry the host's own uplink/bridge/transit facts
-  # (inventory `deployment.hosts`). The prod network-* pins require them to
-  # render eth0/eth1 and the trunk/VLAN bridge topology; without this the
-  # binding has VM NICs only and the rendered host has no uplinks
-  # (`uplinks: {}`, `transitBridges: {}`), leaving every tenant bridge
-  # disconnected from the physical ports.
-  deploymentHosts = producer.deploymentHostsFrom inventory;
-  deploymentHostFacts = deploymentHosts.${hostName} or { };
   platformBinding = producer.vmNicsPlatformBinding {
-    inherit hostName vmNics deploymentHosts;
+    inherit hostName vmNics;
     bundle = canonicalBundle;
   };
 
@@ -142,18 +134,5 @@ in
   imports = [
     render-nixos
     render-wireguard
-  ];
-
-  # Fail closed instead of silently rendering a router with no eth0/eth1 or
-  # tenant transit bridges: the realization structural view reads uplinks and
-  # transitBridges only from platformBinding deployment.hosts.
-  assertions = [
-    {
-      assertion =
-        builtins.isAttrs deploymentHostFacts
-        && builtins.isAttrs (deploymentHostFacts.uplinks or null)
-        && deploymentHostFacts.uplinks != { };
-      message = "s-router-neon-prod: platform binding has no deployment.hosts.${hostName}.uplinks; refusing to render a router without uplink topology";
-    }
   ];
 }

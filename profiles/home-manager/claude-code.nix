@@ -1,4 +1,4 @@
-{ config, inputs, lib, pkgs, relativeRepo, systemHostName, ... }:
+{ config, inputs, lib, pkgs, ... }:
 let
   apiKeyPath = "${config.home.homeDirectory}/.config/sops-nix/secrets/deepseek-api";
   claudeEnv = ''
@@ -15,9 +15,7 @@ let
   '';
 in
 {
-  sops.secrets."deepseek-api" = {
-    sopsFile = relativeRepo.sourcePath "secrets/deepseek-${systemHostName}.yaml";
-  };
+  sops.secrets."deepseek-api" = { };
 
   home.file.".local/bin/claude" = {
     executable = true;

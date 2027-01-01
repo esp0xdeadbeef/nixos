@@ -2,10 +2,10 @@
 
 # Networking for s-nodus (BPI-R4 Pro 4E).
 #
-# Management/underlay is DHCP on the renderer-owned mgmt bridge (VLAN 10;
-# ./cobalt-bridges.nix binds only the physical jacks to rendered bridges). The board is NOT itself a router: the cobalt
-# site router runs as host containers rendered by network-renderer-nixos
-# (./cobalt-router.nix); the host keeps only the L2 plumbing and AP planes.
+# Management/underlay is DHCP on lan5 (see ./cobalt-bridges.nix, which owns the
+# networkd rules).  The board is NOT itself a router: the cobalt site router
+# runs as the s-router-cobalt-new VM, and the only host-side network role is
+# the L2 plumbing that feeds that VM's NICs (./cobalt-bridges.nix).
 let
   cfg = config.local.bpiR4Pro;
 in

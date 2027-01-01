@@ -20,7 +20,7 @@
     profiles.nixos.hardware.clock-sync
     profiles.nixos.home-manager.deadbeef
     profiles.nixos.impermanence.module
-    profiles.nixos.laptop.display-layout
+    profiles.nixos.laptop.xlayoutdisplay-hotplug
     profiles.nixos.nix.flake-inputs
     profiles.nixos.nixpkgs.allow-unfree
     profiles.nixos.nixpkgs.local-overlays
@@ -66,8 +66,10 @@
   # published by the cache, such as the current Ollama output, still build once.
   local.nix.cudaCache.enable = true;
 
-  local.laptop.displayLayout = {
-    dpi = 96;
+  local.laptop.xlayoutdisplayHotplug = {
+    configLines = [
+      "dpi=96"
+    ];
     maxResolution = "1680x1050";
   };
 

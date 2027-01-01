@@ -211,12 +211,11 @@ in
         #
         # `lib.hosts` is the host REGISTRY, not `nixosConfigurations`: the
         # latter also carries the `-cross-<arch>` build variants of the aarch64
-        # hosts, which are alternative evaluations of the same machine. ANY
-        # aarch64 host is warmed through its `-cross-x86_64` variant: its
-        # derivations are x86_64-linux and build natively on the x86_64
-        # authority/mirror. Never warm the native aarch64 closure here -- it
-        # would need qemu-user (incident on s-sigma 2026-12-27) and is now
-        # refused by Nix because addEmulatedSystemsToNixSandbox is off. x86_64
+        # hosts, which are alternative evaluations of the same machine. A host
+        # whose automatic upgrade opts into `local.nix.autoUpgrade.crossBuild`
+        # deploys the cross closure, so that is the closure to warm for it; the
+        # native closure would be a different set of store paths that nobody
+        # asks for (and would need qemu-user on this x86_64 builder). All other
         # hosts keep the native closure.
         hosts="$(${pkgs.nix}/bin/nix eval --raw "${cfg.flakeRef}#lib.hosts" \
           --apply 'as: builtins.concatStringsSep "\n" (builtins.attrNames as)')"
@@ -267,40 +266,24 @@ in
         failed=""
         for host in $hosts; do
           attr="$host"
-          host_system="$(${pkgs.nix}/bin/nix eval --raw \
-            "${cfg.flakeRef}#nixosConfigurations.$host.config.nixpkgs.hostPlatform.system" \
-            2>/dev/null || true)"
-          if [ -z "$host_system" ]; then
-            echo "fleet-prebuild: $host hostPlatform could not be evaluated, skipping" >&2
-            failed="$failed $host(eval)"
-            continue
+          if probe="$(${pkgs.nix}/bin/nix eval --json \
+              "${cfg.flakeRef}#nixosConfigurations.$host.config" \
+              --apply 'c: { cross = c.local.nix.autoUpgrade.crossBuild or false; toplevel = { drv = c.system.build.toplevel.drvPath; out = c.system.build.toplevel.outPath; }; }' 2>/dev/null)"; then
+            if [ "$(printf '%s' "$probe" | ${pkgs.jq}/bin/jq -r .cross)" = true ]; then
+              attr="$host-cross-x86_64"
+              toplevel="$(${pkgs.nix}/bin/nix eval --json \
+                  "${cfg.flakeRef}#nixosConfigurations.$attr.config.system.build.toplevel" \
+                  --apply 'p: { drv = p.drvPath; out = p.outPath; }' 2>/dev/null || true)"
+            else
+              toplevel="$(printf '%s' "$probe" | ${pkgs.jq}/bin/jq -c .toplevel)"
+            fi
+          else
+            toplevel=""
           fi
-          if [ "$host_system" != "${pkgs.stdenv.hostPlatform.system}" ]; then
-            attr="$host-cross-x86_64"
-          fi
-          toplevel="$(${pkgs.nix}/bin/nix eval --json \
-              "${cfg.flakeRef}#nixosConfigurations.$attr.config.system.build.toplevel" \
-              --apply 'p: { drv = p.drvPath; out = p.outPath; }' 2>/dev/null || true)"
 
           if [ -n "$toplevel" ]; then
             drv="$(printf '%s' "$toplevel" | ${pkgs.jq}/bin/jq -r .drv)"
             out="$(printf '%s' "$toplevel" | ${pkgs.jq}/bin/jq -r .out)"
-            # Fail loudly before realising a foreign-system graph on an x86_64
-            # builder. The cross variants must stay x86_64-linux all the way
-            # down; the Nix daemon also refuses them when extra-platforms does
-            # not include the target system. Check every derivation, not just
-            # the toplevel: one native aarch64 leaf is enough to spawn qemu.
-            graph="$(${pkgs.nix}/bin/nix derivation show -r "$drv")"
-            foreign="$(printf '%s' "$graph" | ${pkgs.jq}/bin/jq -r \
-              --arg want "${pkgs.stdenv.hostPlatform.system}" '
-                (.derivations // .)
-                | [.[] | .system | select(. != $want and . != "builtin")]
-                | unique | join(",")')"
-            if [ -n "$foreign" ]; then
-              echo "fleet-prebuild: refusing $attr: graph has foreign-system derivations ($foreign), builder is ${pkgs.stdenv.hostPlatform.system}; use the cross attribute, never qemu-user emulation" >&2
-              failed="$failed $host(platform)"
-              continue
-            fi
             echo "fleet-prebuild: warming $attr"
             if realise "$drv" "$out"; then
               built=$((built + 1))
@@ -308,7 +291,7 @@ in
               failed="$failed $host"
             fi
           else
-            echo "fleet-prebuild: $attr has no evaluable toplevel, skipping" >&2
+            echo "fleet-prebuild: $host has no evaluable toplevel, skipping" >&2
             failed="$failed $host(eval)"
           fi
         done

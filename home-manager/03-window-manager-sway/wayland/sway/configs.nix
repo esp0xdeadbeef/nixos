@@ -20,15 +20,13 @@ in
     alacritty
     autotiling
     brightnessctl
-    foot
     grim
     mako
     pamixer
     pavucontrol
     polkit_gnome
     slurp
-    # system programs.sway wrapper carries --unsupported-gpu; a HM sway package
-    # would shadow it on PATH and bring back the proprietary-GPU swaynag banner
+    sway
     sway-contrib.grimshot
     swayidle
     swaylock
@@ -38,13 +36,6 @@ in
   ] ++ lib.optionals networkManagerEnabled [
     pkgs.networkmanagerapplet
   ];
-
-  # mako defaults to default-timeout=0, which keeps every notification on
-  # screen until dismissed.
-  home.file.".config/mako/config".text = ''
-    default-timeout=5000
-    max-visible=5
-  '';
 
   home.file.".config/sway/config".text = ''
     set $mod ${modifier}

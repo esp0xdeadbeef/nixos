@@ -6,8 +6,6 @@
 , ...
 }:
 {
-  local.ssh.authorizedKeysCleanup.enable = true;
-
   # The classifier requires its exact model to be present on the s-llm-inference
   # Ollama endpoint (`/api/tags` probe before classifying). That host's
   # ollama-model-loader runs with syncModels, so a model removed from the heavy
@@ -21,7 +19,6 @@
   ];
 
   imports = [
-    (relativeRepo.module "profiles/nixos/ssh/authorized-keys-cleanup.nix")
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     profiles.nixos.mail.mailbox-sets
     profiles.nixos.mail.classifier
@@ -60,10 +57,6 @@
     enable = true;
     dryRun = false;
     timer.enable = true;
-    # New mail is filed into Trash by the mail host and promoted by the
-    # classifier; a failed message is retried a bounded number of times and
-    # then quarantined so the account never stalls.
-    trashFirst = true;
 
     ollama = {
       baseUrl = "http://192.168.3.11:11434";

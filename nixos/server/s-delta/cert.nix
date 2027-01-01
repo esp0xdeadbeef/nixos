@@ -16,7 +16,6 @@ let
   mailTlsRuntimeDir = "${runtimeRoot}/mail/tls";
   mailAcmeDir = "/var/lib/acme/${hostName}-mail";
   mailAcmeLegoDir = "${mailAcmeDir}/lego";
-  runtimeGroup = if config.users.groups ? nginx then "nginx" else "root";
 
   mailEnvPath = config.sops.secrets."mail/server/env".path;
   networkAddressEnvPath = config.sops.secrets."network/address_env".path;
@@ -379,7 +378,7 @@ in
     systemd.tmpfiles.rules = [
       "d ${runtimeRoot} 0755 root root -"
       "d ${runtimeRoot}/mail 0755 root root -"
-      "d ${mailTlsRuntimeDir} 0750 root ${runtimeGroup} -"
+      "d ${mailTlsRuntimeDir} 0750 root root -"
       "d ${mailAcmeDir} 0700 root root -"
     ];
 

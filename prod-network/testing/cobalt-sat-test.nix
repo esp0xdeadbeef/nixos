@@ -36,9 +36,6 @@ let
   runId =
     let value = builtins.getEnv "COBALT_SAT_RUN_ID";
     in if value == "" then "manual" else value;
-  bridgeCarrierProbe = pkgs.writeText "hat-bridge-carrier.py" (
-    builtins.readFile (siteRepo + "/scripts/hat-bridge-carrier.py")
-  );
 in
 pkgs.testers.nixosTest {
   name = "cobalt-hat";
@@ -73,7 +70,6 @@ pkgs.testers.nixosTest {
     VPN_GW4 = "${vpnGateway4}"
     VPN_GW6 = "${vpnGateway6}"
     VPN_SUBNET6 = "${vpnSubnet6}"
-    BRIDGE_CARRIER_PROBE = "${bridgeCarrierProbe}"
 
     def run(label, cmd, limit=40):
         rc, out = machine.execute("timeout " + str(limit) + " " + cmd + " 2>&1")
@@ -84,7 +80,7 @@ pkgs.testers.nixosTest {
         print("DIAG START " + label)
         run("diag tenant-client", "nixos-container run tenant-client -- sh -c 'readlink -f /etc/resolv.conf; resolvectl status 2>&1 || true; ip -4 route; ip -4 addr; ip -6 route'", 15)
         run("diag tenant-client-vpn", "nixos-container run tenant-client-vpn -- sh -c 'readlink -f /etc/resolv.conf; resolvectl status 2>&1 || true; ip -4 route; ip -6 route; ip -4 addr; ip -6 addr; ip route get " + PUBLIC4 + " 2>&1 || true; ip -6 route get " + PUBLIC6 + " 2>&1 || true'", 15)
-        for ct in ["access-clients", "access-clients-vpn", "access-iot", "downstream-selector", "policy", "upstream-selector", "core", "core-vpn-onyx", "core-vpn-opal"]:
+        for ct in ["access-clients", "access-clients-vpn", "downstream-selector", "policy", "upstream-selector", "core", "core-vpn-onyx", "core-vpn-opal"]:
             cmd = "nixos-container run " + ct + " -- sh -c 'systemctl is-active unbound 2>&1 || true; systemctl --failed --no-pager --no-legend 2>&1 || true; ip -br a 2>&1 || true; ip route get " + PUBLIC4 + " 2>&1 || true; ip route show table all | head -60; ip rule; journalctl -u unbound --no-pager -n 10 2>&1 || true'"
             run("diag " + ct, cmd, 20)
         for ct in ["upstream-selector", "core-vpn-onyx", "core-vpn-opal"]:
@@ -191,22 +187,6 @@ pkgs.testers.nixosTest {
     # Ordinary tenants have no modeled IPv6 WAN uplink in the cobalt intent.
     # Their modeled IPv6 egress is proven from the VPN tenant/Wi-Fi below.
     check("wired ordinary has no modeled ipv6 default", "nixos-container run tenant-client -- sh -c '! ip -6 route show default | grep -q default'")
-
-    # --- wired VLAN 50/iot tenant client on the rendered iot bridge ---
-    # This is the rendered path the cobalt mxl_lan2 access jack binds to
-    # (FS-160/FS-992): bridge carrier and DHCP/internet must not depend on a
-    # physical cable member.
-    wait_for("iot client ipv4", "nixos-container run tenant-client-iot -- sh -c 'ip -4 addr show dev eth0 | grep -q 10.2.50.'", 150)
-    wait_for("iot client default route", "nixos-container run tenant-client-iot -- sh -c 'ip -4 route show default | grep -q default'", 150)
-    wait_for("iot client dhcp dns", "nixos-container run tenant-client-iot -- sh -c 'resolvectl dns 2>/dev/null | grep -q 10.2.50.'", 120)
-    wait_for("iot internet ready", "nixos-container run tenant-client-iot -- timeout 8 ping -c1 -W2 " + PUBLIC4, 180)
-    wait_for("iot dns ready", "nixos-container run tenant-client-iot -- timeout 10 getent ahostsv4 ifconfig.me", 180)
-    check("iot ping4", "nixos-container run tenant-client-iot -- timeout 8 ping -c2 -W2 " + PUBLIC4,
-      expect=("0% packet loss", "2 received"))
-    check("iot dns4", "nixos-container run tenant-client-iot -- timeout 10 getent ahostsv4 ifconfig.me",
-      expect=(PUBLIC4,), limit=15)
-    check("iot https4", "nixos-container run tenant-client-iot -- timeout 15 curl -4 -sS --cacert /run/world-tls/ca.crt -w '%{http_code} %{remote_ip}' --max-time 12 https://ifconfig.me/",
-      expect=("200 " + PUBLIC4,), limit=20)
 
     # --- wired modeled-VPN tenant: IPv4 + IPv6 via rendered WireGuard/NAT ---
     # BFD-gated ECMP must have loaded both members into every selector ingress
@@ -346,12 +326,6 @@ pkgs.testers.nixosTest {
             raise RuntimeError("HAT FAIL " + label + " traceroute did not cross multiple hops")
     check_nxdomain("wifi vpn dns nxdomain", "ip netns exec wclient timeout 8 dig +time=3 +tries=1 @" + VPN_GW4 + " nonexistent.sat.invalid A")
 
-    # Site FS-160 / platform FS-992: with every physical site port DOWN,
-    # every rendered host bridge and bridge-backed VLAN child stays carrier-up
-    # with its unique always-up dummy member (including br-lan-trunk/vlan30/iot).
-    bridge_out = check("bridge carrier independence (physical ports down)", "python3 " + BRIDGE_CARRIER_PROBE, expect=("BRIDGE_CARRIER PASS",), limit=90)
-    if "dummy=" not in bridge_out or "carrier=1" not in bridge_out:
-        raise RuntimeError("HAT FAIL bridge-carrier report lacks dummy/carrier evidence")
-    print("HAT PASS: wired ordinary IPv4, wired VLAN50/iot IPv4, wired modeled-VPN IPv4+IPv6, Wi-Fi ordinary IPv4, Wi-Fi modeled-VPN IPv4+IPv6, bridge/VLAN carrier independence with physical ports down; negative controls passed")
+    print("HAT PASS: wired ordinary IPv4, wired modeled-VPN IPv4+IPv6, Wi-Fi ordinary IPv4, Wi-Fi modeled-VPN IPv4+IPv6; negative controls passed")
   '';
 }

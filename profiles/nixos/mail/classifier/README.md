@@ -56,109 +56,15 @@ Reasons and proposed reply bodies stay inside the mailbox. The journal records
 only generic ids, label, confidence and whether a draft was created; it never
 records message content, reason text or the proposed reply.
 
-Only private `INBOX` and direct shared mailbox roots are model-classified.
-Messages in `Sorted/*`, `Drafts/*`, and other nested folders are never
-reclassified. Feedback is created for new model classifications; already-sorted
+Only private `INBOX` and direct shared mailbox roots are sources. Messages in
+`Junk`, `Sorted/*`, `Drafts/*`, and other nested folders are never
+reclassified. Feedback is created for new classifications; already-sorted
 messages are deliberately not backfilled.
-
-## Trusted senders
-
-A runtime SOPS env file (`secrets/mail-trusted-senders.yaml`, key
-`trusted_senders/env`) carries the trusted sender lists. No sender address or
-domain is stored in the repository or in the generated Nix store config. The
-classifier reads:
-
-- `MAIL_TRUSTED_SERVICE_SENDERS`: comma/whitespace-separated addresses or
-  domains of legitimate services; domain entries also match subdomains.
-- `MAIL_TRUSTED_CUSTOMER_SENDERS`: optional static customer addresses.
-- `AUTHENTIK_API_URL` and `AUTHENTIK_API_TOKEN`: optional prod Authentik API
-  endpoint and read-only token. When both are set, active users in
-  `AUTHENTIK_CLIENT_GROUP` (default `autopersist-clients`) are fetched at run
-  start; use the prod Authentik endpoint only. A configured but incomplete or
-  failing API aborts the run instead of risking customer mail being classified
-  as junk.
-
-Matched service mail is moved to `Sorted/Services`; matched customer mail is
-moved to `Sorted/Customers` (both relative to the inbox or shared root). These
-messages skip Ollama, safety classification, feedback drafts and reply drafts,
-and create/subscribe the destination mailbox like any other classifier move.
-The journal records only the generic category, account, source id and hashed
-mailbox id; it never records the sender address.
-
-Junk is never model-classified, but the deterministic trusted-sender check also
-sweeps `Junk` for allowlisted senders and moves matching messages to their
-trusted destination (newest 1000 messages per run). This rescues legitimate
-service/customer mail that the model previously sorted into junk without ever
-running the model on junk.
 
 IMAP list operations use a literal empty reference name and quote both mailbox
 names and wildcard patterns. This is significant with Python `imaplib`: a
 Python empty string omits the reference argument, and an unquoted wildcard is
 not a valid Dovecot list pattern.
-
-## Sorting rules
-
-Operators can define per-domain/per-sender/per-subject sorting rules through
-the authenticated private WebUI (`/portal/rules` on the private portal). The
-rules live in the private portal SQLite database (`profiles.web.portal`'s
-`portal.db`), never in repository plaintext; the classifier reads that database
-read-only on every run (`rulesDbPath`, default `/persist/srv/portal/portal.db`)
-so rule edits apply on the next analyzer run without a restart loop.
-
-Each rule names a domain, sender or subject selector (all non-empty selectors
-must match), a destination (`inbox`, a `sorted` folder, `trash` or `junk`), a
-priority (0-1000), an `override` flag, a confidence and a note. An `override`
-rule always wins over the model label; a non-override rule only wins when its
-priority beats the model confidence scaled to 0-1000 (otherwise the model
-label decides). The most specific matching enabled rule wins. Rules are
-validated, audited (no message payloads or secrets), versioned per edit and can
-be rolled back in the portal database. Rule evaluation keeps the move-only
-safety boundary: destinations are only `INBOX`/`Sorted/*`/`Trash`/`Junk` and
-nothing is ever copied, deleted or expunged.
-
-## Poison messages and model errors
-
-Every message failure is bounded, so one bad message can never stall an
-account:
-
-- A malformed/failed model response (`JSONDecodeError`, schema/HTTP 4xx) is a
-  per-message error. The message's attempt count is persisted in
-  `stateFile` (`/var/lib/mail-classifier/poison-state.json`), the account keeps
-  processing the rest of its mail, and after `poisonMaxAttempts` failed runs
-  the message is moved to `quarantineMailbox` (`Quarantine`) and its state is
-  cleared. The journal records only the opaque `message_id` (a hash of the
-  UID), account/source ids and error name — never sender, subject or body.
-- A model transport error (unreachable endpoint, timeout, 5xx) aborts the
-  account without touching the message: every message would fail, so
-  quarantining would only lose mail. The timer retries the account.
-- The service no longer uses `Restart=on-failure` (which flapped
-  active/auto-restarting on a single bad message). The timer keys off
-  `OnUnitInactiveSec`, and a one-shot retry timer re-runs a failed service
-  after `failureRetrySec`.
-
-## Trash-first arrival
-
-With `trashFirst = true`, new inbound mail is filed into `Trash` at delivery
-(a Dovecot Sieve script on the mail host, `rules/trash-first.sieve`). The
-classifier then promotes each message from `Trash` to `Inbox`/`Sorted/*` (or
-`Junk`/quarantine). Nothing is rejected, bounced, relayed or expunged, so a
-false positive stays recoverable in `Trash` (or `Quarantine`); the operator
-can move it back or add an `inbox` sorting rule. The Sieve script only picks a
-mailbox — it never emits a DSN, auto-reply or forward.
-
-## Tests
-
-The hermetic test suite uses synthetic addresses and local mock IMAP/HTTP
-servers (including the real Ollama safety-scan and classification HTTP paths)
-and is wired into the classifier Nix validation:
-
-```sh
-python3 profiles/nixos/mail/classifier/classifier.py --self-test
-python3 profiles/nixos/mail/classifier/rules.py
-python3 profiles/nixos/mail/classifier/test_trusted_senders.py
-python3 profiles/nixos/mail/classifier/test_rules.py
-python3 profiles/nixos/mail/classifier/test_recovery.py
-```
 
 ## Discovery and scheduling
 

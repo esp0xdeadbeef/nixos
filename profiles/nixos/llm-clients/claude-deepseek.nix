@@ -1,4 +1,4 @@
-{ config, lib, relativeRepo, ... }:
+{ config, lib, ... }:
 {
   local.llmClients.agents.packageNames = lib.mkAfter [ "claude-code" ];
 
@@ -6,7 +6,6 @@
     owner = "deadbeef";
     group = "users";
     mode = "0400";
-    sopsFile = relativeRepo.sourcePath "secrets/deepseek-${config.networking.hostName}.yaml";
   };
 
   sops.secrets."xfield-api" = {

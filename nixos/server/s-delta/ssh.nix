@@ -30,7 +30,7 @@ in
   };
 
   users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" "s-agents" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-root" ];
 
   programs.ssh.knownHosts.github-ed25519 = {
     hostNames = [ "github.com" ];

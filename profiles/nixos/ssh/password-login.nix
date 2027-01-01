@@ -1,10 +1,9 @@
-{ lib, ... }:
 {
   services.openssh = {
     enable = true;
 
     settings = {
-      PermitRootLogin = lib.mkDefault "no";
+      PermitRootLogin = "no";
       PasswordAuthentication = true;
     };
   };

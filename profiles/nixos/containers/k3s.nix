@@ -13,56 +13,19 @@
 { config
 , lib
 , pkgs
-, profiles
 , relativeRepo
 , ...
 }:
 let
   cfg = config.local.k3s;
-  cluster = profiles.nixos.containers.k3s-clusters.${cfg.etcdCluster};
-  etcdCfg = config.local.etcd.${cfg.etcdCluster};
-  etcdEndpoint = member: "https://${member.ip}:${toString member.clientPort}";
-  etcdOwnMember = lib.findFirst (member: member.name == etcdCfg.memberName)
-    (throw "local.k3s: etcd member ${etcdCfg.memberName} is not in cluster ${cfg.etcdCluster}")
-    etcdCfg.members;
-  etcdDatastoreMember = lib.findFirst (member: member.name == cluster.datastoreMember)
-    (throw "local.k3s: datastore member ${cluster.datastoreMember} is not in cluster ${cfg.etcdCluster}")
-    etcdCfg.members;
-  etcdEndpoints = lib.unique [
-    (etcdEndpoint etcdOwnMember)
-    (etcdEndpoint etcdDatastoreMember)
-  ];
-
-  serverTokenPath =
-    if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.tokenFile
-    else config.sops.secrets."k3s-cluster-token".path;
-  agentTokenPath =
-    if cfg.tokenFile != null then toString cfg.tokenFile
-    else if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.tokenFile
-    else "";
-  encryptionConfigPath =
-    if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.encryptionConfigFile
-    else config.sops.templates."k3s-encryption-config".path;
-  etcdSecretPaths = lib.optionals
-    (cfg.role == "server" && cfg.datastore == "external-etcd" && !cfg.runtimeSecrets.enable)
-    [
-      config.sops.secrets.${etcdCfg.caSecretName}.path
-      config.sops.secrets.${etcdCfg.certSecretName}.path
-      config.sops.secrets.${etcdCfg.keySecretName}.path
-    ];
-  preflightSecretFiles = lib.unique (
-    lib.optional (cfg.role == "server") serverTokenPath
-    ++ lib.optional (cfg.role == "server") encryptionConfigPath
-    ++ lib.optional (cfg.role == "agent") agentTokenPath
-    ++ etcdSecretPaths
-    ++ lib.optional cfg.runtimeSecrets.enable cfg.runtimeSecrets.caFile
-  );
 
   # containerd's image/snapshot store is reproducible, so it lives on the local
   # /persist-state btrfs disk where overlayfs works and snapshots are cheap.
   # /var/lib/rancher (TLS material, rendered manifests, etcd snapshots) stays on
   # the backed-up virtiofs /persist share. External etcd data and the Longhorn
   # replica image live on /persist-state as well.
+  safeHostName = lib.replaceStrings [ "-" ] [ "_" ] config.networking.hostName;
+
   containerdStateDir = "${cfg.stateRoot}/k3s/containerd";
   containerdMountPoint = "/var/lib/rancher/k3s/agent/containerd";
   rancherEtcStateDir = "${cfg.stateRoot}/k3s/etc-rancher";
@@ -91,10 +54,9 @@ let
       rm -f /etc/rancher/k3s/registries.yaml
     fi
     ${lib.optionalString (cfg.role == "server") ''
-      enc_src=${if cfg.runtimeSecrets.enable then lib.escapeShellArg cfg.runtimeSecrets.encryptionConfigFile else config.sops.templates."k3s-encryption-config".path}
-      if [ -s "$enc_src" ]; then
+      if [ -r ${config.sops.templates."k3s-encryption-config".path} ]; then
         install -d -m 0700 /var/lib/rancher/k3s/server/cred
-        install -m 0600 "$enc_src" /var/lib/rancher/k3s/server/cred/encryption-config.json
+        install -m 0600 ${config.sops.templates."k3s-encryption-config".path} /var/lib/rancher/k3s/server/cred/encryption-config.json
       fi
       # The built-in coredns addon is disabled in favour of coredns-ha; remove
       # the stale addon manifest from the persisted directory so it cannot be
@@ -181,16 +143,6 @@ in
       '';
     };
 
-    persistRoot = lib.mkOption {
-      type = lib.types.str;
-      default = "/persist";
-      description = ''
-        Persistent root backing /var/lib/rancher (TLS material, rendered
-        manifests, agent state). Containers without /persist keep this under
-        their local state directory.
-      '';
-    };
-
     ingress = {
       enable = lib.mkEnableOption ''
         the cluster ingress on the node's :80/:443
@@ -215,78 +167,10 @@ in
       description = "Use the shared external etcd datastore or the server's embedded SQLite datastore.";
     };
 
-    etcdCluster = lib.mkOption {
-      type = lib.types.str;
-      default = "shared";
-      example = "prod";
-      description = "Key into profiles.nixos.containers.k3s-clusters selecting this cluster's etcd topology.";
-    };
-
-    nodeName = lib.mkOption {
-      type = lib.types.str;
-      default = config.networking.hostName;
-      description = "k3s node identity derived from the VM-instance/hostname inventory, never from SOPS values.";
-    };
-
-    nebulaService = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = cluster.nebulaService;
-      description = "Overlay service k3s orders after; null for an embedded/isolated cluster with its own runtime overlay unit.";
-    };
-
-    runtimeSecrets = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Use runtime SOPS-materialized token/encryption/CA files instead of repo SOPS declarations; unreadable files fail closed before k3s starts.";
-      };
-      tokenFile = lib.mkOption { type = lib.types.str; default = "/run/secrets/k3s-token"; };
-      encryptionConfigFile = lib.mkOption { type = lib.types.str; default = "/run/secrets/k3s-encryption-config.json"; };
-      caFile = lib.mkOption { type = lib.types.str; default = "/run/secrets/k3s-ca.crt"; };
-    };
-
-    preflight = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Verify every required join-key/CA/encryption/etcd secret is readable and non-empty before k3s starts.";
-      };
-    };
-
-    fence = {
-      enable = lib.mkOption { type = lib.types.bool; default = true; };
-      intervalSeconds = lib.mkOption { type = lib.types.int; default = 10; };
-      leasePrefix = lib.mkOption { type = lib.types.str; default = "autopersist-node-fence"; };
-    };
-
-    instanceIdFile = lib.mkOption {
-      type = lib.types.str;
-      default = "/persist/etc/k3s-instance-id";
-      description = "Per-VM-instance identity used for node fencing; generated on first boot if absent.";
-    };
-
-    etcdSnapshot = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = cfg.role == "server" && cfg.datastore == "external-etcd";
-        description = "Run the daily etcdctl snapshot timer on this server.";
-      };
-      schedule = lib.mkOption {
-        type = lib.types.str;
-        default = "*-*-* 03:00:00";
-        description = "systemd OnCalendar expression for the etcd snapshot timer.";
-      };
-      retainDays = lib.mkOption {
-        type = lib.types.int;
-        default = 14;
-        description = "Delete etcd snapshot files older than this many days.";
-      };
-    };
-
     flannelInterface = lib.mkOption {
       type = lib.types.str;
-      default = cluster.flannelInterface;
-      description = "Underlay interface for flannel VXLAN traffic; pinned to this cluster's own overlay.";
+      default = "nebula.cluster";
+      description = "Underlay interface for flannel VXLAN traffic.";
     };
 
     storageNode = lib.mkOption {
@@ -411,20 +295,12 @@ in
         message = "local.k3s: role = \"agent\" needs serverAddr (the control plane's nebula address).";
       }
       {
-        assertion = cfg.role != "agent" || cfg.tokenFile != null || (cfg.runtimeSecrets.enable && cfg.runtimeSecrets.tokenFile != "");
+        assertion = cfg.role != "agent" || cfg.tokenFile != null;
         message = "local.k3s: role = \"agent\" needs tokenFile (an agent-scoped sops token).";
       }
       {
         assertion = cfg.role != "server" || cfg.tlsSans != [ ];
         message = "local.k3s: a server needs tlsSans (its nebula address) for nodeIP and etcd.";
-      }
-      {
-        assertion = cfg.flannelInterface == cluster.flannelInterface;
-        message = "local.k3s: flannelInterface must be the ${cfg.etcdCluster} cluster overlay (${cluster.flannelInterface}).";
-      }
-      {
-        assertion = !cfg.runtimeSecrets.enable || (cfg.runtimeSecrets.tokenFile != "" && cfg.runtimeSecrets.caFile != "" && (cfg.role != "server" || cfg.runtimeSecrets.encryptionConfigFile != ""));
-        message = "local.k3s: runtimeSecrets.enable requires tokenFile and caFile paths (and encryptionConfigFile on a server).";
       }
     ];
 
@@ -436,14 +312,14 @@ in
     # One fixed cluster token, shared by both hosts, so an agent never has to be
     # re-synchronised when the control plane is rebuilt: a generated token
     # changes with every new data-dir and the agent then fails CA validation.
-    sops.secrets = lib.optionalAttrs (cfg.role == "server" && !cfg.runtimeSecrets.enable) {
+    sops.secrets = lib.optionalAttrs (cfg.role == "server") {
       "k3s-cluster-token" = {
         sopsFile = cfg.tokenSecretFile;
         key = cfg.tokenSecretKey;
         owner = "root";
         group = "root";
         mode = "0400";
-        restartUnits = [ "k3s.service" ];
+        restartUnits = [ "k3s.service" "k3s-agent.service" ];
       };
 
       "k3s_encryption_config" = {
@@ -456,7 +332,7 @@ in
       };
     };
 
-    sops.templates = lib.optionalAttrs (cfg.role == "server" && !cfg.runtimeSecrets.enable) {
+    sops.templates = lib.optionalAttrs (cfg.role == "server") {
       "k3s-encryption-config" = {
         content = config.sops.placeholder."k3s_encryption_config";
         owner = "root";
@@ -465,24 +341,15 @@ in
       };
     };
 
-    # The selected cluster's member on this host. Host-specific modules may
-    # override dataDir/ports/memberName while the shared topology stays in one
-    # place per trust zone.
-    local.etcd.${cfg.etcdCluster} = {
-      enable = lib.mkDefault (cfg.role == "server" && cfg.datastore == "external-etcd" && !cfg.runtimeSecrets.enable);
-      serviceName = lib.mkDefault "etcd";
-      memberName = lib.mkDefault config.networking.hostName;
-      ip = lib.mkDefault (if cfg.tlsSans != [ ] then lib.head cfg.tlsSans else "");
-      dataDir = lib.mkDefault "${cfg.stateRoot}/etcd";
-      initialClusterToken = lib.mkDefault cluster.initialClusterToken;
-      sopsFile = lib.mkDefault (relativeRepo.sourcePath cluster.sopsFile);
-      secretPrefix = lib.mkDefault cluster.secretPrefix;
-      nebulaService = lib.mkDefault (if cfg.nebulaService != null then cfg.nebulaService else cluster.nebulaService);
-      members = lib.mkDefault cluster.members;
-    };
+    # The etcd members are one per failure domain: s-delta + the two k3s
+    # server VMs. Every server uses the same external etcd datastore.
+    local.etcd.enable = lib.mkDefault (cfg.role == "server" && cfg.datastore == "external-etcd");
+    local.etcd.name = lib.mkDefault config.networking.hostName;
+    local.etcd.ip = lib.mkDefault (if cfg.tlsSans != [ ] then lib.head cfg.tlsSans else "");
+    local.etcd.dataDir = lib.mkDefault "${cfg.stateRoot}/etcd";
 
     systemd.tmpfiles.rules = [
-      "d ${cfg.persistRoot}/var/lib/rancher 0700 root root -"
+      "d /persist/var/lib/rancher 0700 root root -"
       "d ${cfg.stateRoot}/k3s/containerd 0700 root root -"
     ]
     ++ lib.optionals cfg.storageNode (
@@ -496,56 +363,10 @@ in
     # Mount the local containerd store before k3s starts. Doing it in the
     # service's preStart keeps the ordering after /persist, /persist-state and
     # the tmpfiles directories without a second fragile nested mount unit.
-    systemd.services.k3s-secret-preflight = lib.mkIf cfg.preflight.enable {
-      description = "Fail-closed preflight for k3s join key, CA, encryption and etcd secrets";
-      before = [ "k3s.service" "k3s-agent.service" ];
-      after = lib.optional (config.sops.secrets != { }) "sops-install-secrets.service";
-      wants = lib.optional (config.sops.secrets != { }) "sops-install-secrets.service";
-      path = [ pkgs.coreutils ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        set -euo pipefail
-        ${lib.concatMapStringsSep "\n" (path: ''
-          if [ ! -r ${lib.escapeShellArg path} ] || [ ! -s ${lib.escapeShellArg path} ]; then
-            echo "k3s-secret-preflight: required secret unreadable or empty: ${path}" >&2
-            exit 1
-          fi
-        '') preflightSecretFiles}
-        echo "k3s-secret-preflight: PASS (${cfg.nodeName})"
-      '';
-    };
-
-    systemd.services.k3s-identity-fence = lib.mkIf cfg.fence.enable {
-      description = "Fence duplicate active k3s node identity ${cfg.nodeName}";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "k3s.service" "k3s-agent.service" ];
-      path = [ pkgs.python3 config.services.k3s.package pkgs.coreutils pkgs.systemd ];
-      serviceConfig = {
-        Type = "simple";
-        Restart = "always";
-        RestartSec = "5";
-      };
-      script = ''
-        exec ${pkgs.python3}/bin/python3 ${./k3s-fence.py} \
-          --kubectl ${lib.getExe' config.services.k3s.package "k3s"} \
-          --node-name ${lib.escapeShellArg cfg.nodeName} \
-          --instance-id-file ${lib.escapeShellArg cfg.instanceIdFile} \
-          --lease-prefix ${lib.escapeShellArg cfg.fence.leasePrefix} \
-          --interval ${toString cfg.fence.intervalSeconds} \
-          --stop-command "systemctl stop k3s.service k3s-agent.service"
-      '';
-    };
-
     systemd.services.k3s = {
-      unitConfig.RequiresMountsFor = lib.concatStringsSep " " (lib.unique [ cfg.persistRoot cfg.stateRoot ]);
-      after = lib.optional (cfg.nebulaService != null) cfg.nebulaService
-        ++ lib.optional cfg.preflight.enable "k3s-secret-preflight.service";
-      wants = lib.optional (cfg.nebulaService != null) cfg.nebulaService
-        ++ lib.optional cfg.preflight.enable "k3s-secret-preflight.service";
-      requires = lib.optional cfg.preflight.enable "k3s-secret-preflight.service";
+      unitConfig.RequiresMountsFor = lib.concatStringsSep " " (lib.unique [ "/persist" cfg.stateRoot ]);
+      after = [ "nebula-cluster.service" ];
+      wants = [ "nebula-cluster.service" ];
       preStart = prepareK3sState;
     };
 
@@ -553,7 +374,7 @@ in
     # declare the mount unit directly and order it before anything k3s does.
     systemd.mounts = [
       {
-        what = "${cfg.persistRoot}/var/lib/rancher";
+        what = "/persist/var/lib/rancher";
         where = "/var/lib/rancher";
         type = "none";
         options = "bind";
@@ -568,8 +389,8 @@ in
     # NAS snapshot picks it up. etcdctl snapshot save requires one endpoint;
     # try the members in turn so a snapshot still succeeds during a member
     # outage.
-    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.etcdSnapshot.enable) {
-      description = "Snapshot the ${cfg.etcdCluster} external etcd datastore";
+    systemd.services.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server" && cfg.datastore == "external-etcd") {
+      description = "Snapshot the external etcd datastore";
       after = [ "etcd.service" "sops-install-secrets.service" ];
       path = with pkgs; [ coreutils findutils etcd ];
       serviceConfig.Type = "oneshot";
@@ -579,9 +400,9 @@ in
         install -d -m 0700 "$dir"
         tmp="$dir/.etcd-snapshot.tmp"
         ok=0
-        for ep in ${lib.concatMapStringsSep " " etcdEndpoint etcdCfg.members}; do
+        for ep in https://100.66.0.20:2379 https://100.66.0.21:2379 https://100.66.0.22:2379; do
           rm -f "$tmp"
-          if etcdctl --endpoints="$ep" --cacert=${config.sops.secrets.${etcdCfg.caSecretName}.path} --cert=${config.sops.secrets.${etcdCfg.certSecretName}.path} --key=${config.sops.secrets.${etcdCfg.keySecretName}.path} snapshot save "$tmp"; then
+          if etcdctl --endpoints="$ep" --cacert=${config.sops.secrets.etcd_ca_crt.path} --cert=${config.sops.secrets."etcd_${safeHostName}_crt".path} --key=${config.sops.secrets."etcd_${safeHostName}_key".path} snapshot save "$tmp"; then
             ok=1
             break
           fi
@@ -591,14 +412,14 @@ in
           exit 1
         fi
         mv "$tmp" "$dir/etcd-${config.networking.hostName}-$(date -u +%Y%m%dT%H%M%SZ).db"
-        find "$dir" -maxdepth 1 -name 'etcd-*.db' -type f -mtime +${toString cfg.etcdSnapshot.retainDays} -delete
+        find "$dir" -maxdepth 1 -name 'etcd-*.db' -type f -mtime +14 -delete
       '';
     };
 
-    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.etcdSnapshot.enable) {
+    systemd.timers.k3s-etcd-snapshot = lib.mkIf (cfg.role == "server" && cfg.datastore == "external-etcd") {
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = cfg.etcdSnapshot.schedule;
+        OnCalendar = "*-*-* 03:00:00";
         Persistent = true;
         RandomizedDelaySec = "5m";
       };
@@ -608,7 +429,6 @@ in
       {
         enable = true;
         inherit (cfg) role;
-        nodeName = cfg.nodeName;
         nodeIP = lib.mkIf (cfg.tlsSans != [ ]) (lib.head cfg.tlsSans);
         nodeExternalIP = lib.mkIf (cfg.tlsSans != [ ]) (lib.head cfg.tlsSans);
         # Keep image/container setup headroom for large first-time pulls and
@@ -657,14 +477,17 @@ in
           "--kube-cloud-controller-manager-arg=leader-elect-retry-period=5s"
         ] ++ lib.optionals (cfg.role == "server" && cfg.datastore == "external-etcd") [
           # Each server's API/controller client uses its own local etcd plus
-          # the always-on datastore member only. Including the other k3s VM in
-          # this list makes every client stall on a dead peer when that VM is
-          # down, which can make the controller-manager lose its lease and take
-          # the whole surviving k3s server down with it.
-          "--datastore-endpoint=${lib.concatStringsSep "," etcdEndpoints}"
-          "--datastore-cafile=${if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.caFile else config.sops.secrets.${etcdCfg.caSecretName}.path}"
-          "--datastore-certfile=${if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.caFile else config.sops.secrets.${etcdCfg.certSecretName}.path}"
-          "--datastore-keyfile=${if cfg.runtimeSecrets.enable then cfg.runtimeSecrets.caFile else config.sops.secrets.${etcdCfg.keySecretName}.path}"
+          # the s-delta member only. Including the other k3s VM in this list
+          # makes every client stall on a dead peer when that VM is down, which
+          # can make the controller-manager lose its lease and take the whole
+          # surviving k3s server down with it.
+          "--datastore-endpoint=${lib.concatStringsSep "," (lib.unique [
+            "https://${lib.head cfg.tlsSans}:2379"
+            "https://100.66.0.20:2379"
+          ])}"
+          "--datastore-cafile=${config.sops.secrets.etcd_ca_crt.path}"
+          "--datastore-certfile=${config.sops.secrets."etcd_${safeHostName}_crt".path}"
+          "--datastore-keyfile=${config.sops.secrets."etcd_${safeHostName}_key".path}"
         ] ++ lib.optionals (cfg.role == "server") (map (san: "--tls-san=${san}") cfg.tlsSans);
 
         # Traefik is k3s's own ingress and is maintained with k3s; ingress-nginx is
@@ -673,16 +496,13 @@ in
         # node pool via the documented svccontroller.k3s.cattle.io/enablelb label.
       }
       // lib.optionalAttrs (cfg.role == "server") {
-        tokenFile = serverTokenPath;
+        tokenFile = config.sops.secrets."k3s-cluster-token".path;
       }
       // lib.optionalAttrs (cfg.role == "agent" && cfg.serverAddr != null) {
         inherit (cfg) serverAddr;
       }
       // lib.optionalAttrs (cfg.tokenFile != null) {
         inherit (cfg) tokenFile;
-      }
-      // lib.optionalAttrs (cfg.role == "agent" && cfg.tokenFile == null && cfg.runtimeSecrets.enable) {
-        tokenFile = cfg.runtimeSecrets.tokenFile;
       }
       // lib.optionalAttrs (cfg.role == "server") {
         autoDeployCharts.longhorn = {

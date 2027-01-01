@@ -12,6 +12,7 @@
   #services.openssh.enable = true;
   #services.openssh.settings.X11Forwarding = true;
 
+  programs.wireshark.enable = true;
   # also check nix-index btw :)
   # services.locate = {
   #   enable = true;
@@ -99,6 +100,8 @@
       #google-chrome
       #chromium
       tcpdump
+      wireshark
+      tshark
       # ventoy-full
     ]);
 }

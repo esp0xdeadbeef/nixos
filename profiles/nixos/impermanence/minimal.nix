@@ -13,7 +13,6 @@ in
 {
   imports = [
     profiles.nixos.impermanence.module
-    ../ssh/authorized-keys-cleanup.nix
   ];
 
   options.profiles.impermanence.minimal = {
@@ -57,8 +56,6 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    local.ssh.authorizedKeysCleanup.enable = lib.mkDefault true;
-
     fileSystems.${cfg.persistPath}.neededForBoot = true;
     fileSystems."/nix".neededForBoot = true;
 

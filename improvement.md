@@ -1,0 +1,1988 @@
+
+
+# NixOS Repo Improvement Plan
+
+This is a planning note only. Do not implement these changes while the current
+repository changes are still being validated.
+
+Everything here is **open work**. Completed migrations (the `relativeRepo`
+helper, the `cudaCache` module, the nixos-shell VM host profile, the LLM
+profiles, removal of `outPath`) have been dropped from this document — do not
+re-add them as proposals. If a step below is finished, delete it rather than
+leaving it as history.
+
+## Current Structure
+
+The repo originated from Misterio77's `nix-starter-configs` and evolved into an
+active personal + production config. That history is useful context, but the
+structure should now be treated as a deliberate design, not a starter template.
+
+The flake owns host discovery. `flake.nix` scans these roots and creates every
+`nixosConfigurations` entry automatically:
+
+- `nixos/laptop`
+- `nixos/server`
+- `nixos/virtual-machine/nixos-shell-vm`
+- `nixos/virtual-machine/dedicated-vm`
+- `nixos/virtual-machine/nixos-anywhere`
+
+There is one arch override (`hostSystems`), for the non-x86 laptop. Do not
+replace discovery with a hand-maintained host list.
+
+The broad areas:
+
+- `nixos/`: concrete hosts, hardware, service stacks, VM definitions.
+- `home-manager/`: per-user Home Manager configs plus shared snippets.
+- `library/`: helpers plus the residual `library/01-general` tree.
+- `profiles/`: named NixOS and Home Manager profiles; the main reusable layer.
+- `modules/nixos` and `modules/home-manager`: exported module surfaces.
+- `overlays/`, `pkgs/`, `secrets/`: overlays, local packages, SOPS data.
+
+## Progress Since The Last Revision
+
+Recorded so the remaining work can be scoped correctly.
+
+- **The `library/01-general` catch-all bundle is no longer imported.** No host
+  imports `library/01-general/default.nix`; the file is now dead. Hosts import
+  focused `profiles.*` plus a shrinking set of individual paths. The split is
+  what remains, not the decision to do it.
+- **The named-profile layer exists and is the live path.** `profiles/nixos/`
+  now carries `base`, `core`, `boot`, `desktop`, `containers`, `editors`,
+  `packages`, `nixpkgs`, `nix`, `network`, `virtualization`, `workstation`,
+  `server`, `laptop`, `llm`, `mail`, `web`, `sops`, `users`, `vm-host`, and
+  more, all registered in `profiles/default.nix`. The "Proposed Target Layout"
+  below is largely the shape that now exists; treat it as ratification, not a
+  proposal.
+- **`modules/nixos` carries real modules** (`container-network-defaults`,
+  `container-profile`, `cuda-cache`, `local-users`), not placeholders.
+
+Two regressions worth naming because they recur: commits that claim to remove a
+stale host stub have twice been undone by an unrelated "also add ..." line in a
+later mixed commit (`fd716cf5`/`21cb4f96` undone by `4da3a04f`). Both stub
+hosts were re-removed in `d87b816c` and `0fa2eb3c`. Keep stub removal commits
+single-purpose and check `git log --diff-filter=A` before re-touching them.
+
+## Open Problems
+
+> **Status note.** The subsections below are the original measurements and are
+> kept for their evidence, not as a current to-do list. Several are now closed:
+> the two-import-philosophies contradiction (both scanner call sites migrated),
+> the window-manager leftovers (folded into the desktop profiles),
+> `overlays/not-workingyet` (deleted), the unstable-access gap (`pkgs.unstable`
+> is now the only route), the exported module sets, the README, and the memory
+> reclaim policy. The authoritative remaining list is "Staged Cleanup Plan"
+> below, which marks each open item as ordinary work or BLOCKED.
+
+These are the things still worth changing. Each maps to a cleanup step below.
+
+### Imports
+
+- Residual `library/01-general` imports: 39 occurrences across 25 files, hitting
+  23 distinct targets. The heavy repeats are `network/ssids.txt` (4),
+  `desktop/shell-env.nix` (4), `system/autoupdate.nix` (4),
+  `password-cracking/default.nix` (4), `system/garbage-collection.nix` (3),
+  `network/wifi-ssid-derive.sh` (3). These are mechanical profile moves plus a
+  `network` profile that owns the ssid data files.
+- `library/01-general/default.nix` is dead code: nothing imports it, but it
+  still imports ~45 modules and reads as the repo's centrepiece. Delete it with
+  the last of its split, or it will be re-adopted by mistake.
+- Two import philosophies coexist and the live code contradicts the stated
+  rule. The README and AGENTS.md say to import by explicit intent, yet
+  `library/imports.nix` still provides `enabledImports` /
+  `enabledImportsRecursive` directory-scanning discovery, and it is still called
+  from `home-manager/l-esp/configs/default.nix` and
+  `nixos/laptop/l-esp/optional/default.nix`. Either migrate those two call sites
+  to explicit imports and retire the helper, or document the exception. Do not
+  leave both conventions undocumented.
+
+### Host naming (routers)
+
+The router VMs are named along two independent axes — **site** and **stability
+posture** — but the names encode neither consistently. The sites are
+`esp0xdeadbeef.neon` and `esp0xdeadbeef.cobalt` (`prod-network/prod/intent.nix`
+lines 174 and 1984). The posture axis is "tracks unpinned `main`" versus "pinned
+to the `-prod` network inputs".
+
+| Host | `modelSource` | network-* inputs | Site it renders |
+|---|---|---|---|
+| `s-router-cobalt-new` | `prod-network/testing` | stable (`network-*`) | cobalt |
+| `s-router-cobalt-prod` | `prod-network/prod` | `-prod` pinned | cobalt |
+| `s-router-prod` | `prod-network/prod` | `-prod` pinned | **neon** |
+| `s-router-neon` | `prod-network/testing` | stable (`network-*`) | neon |
+| `s-router-cobalt` | `prod-network/testing` | stable (`network-*`) | cobalt |
+| `s-router-legacy-prod` | `prod-network/current` | `-legacy-prod` | neon (frozen) |
+
+The defect is the neon pair. `s-router-prod` is the prod-pinned **neon** router
+but carries no site in its name, and `s-router-neon` is the unstable neon router
+without the posture suffix. This is not inferred from the directory names: each
+host pins its site explicitly via `inventoryFileName`, and
+`s-router-prod`, `s-router-neon`, and `s-router-legacy-prod` all select
+`inventory-neon.nix`, while the three cobalt hosts select
+`inventory-cobalt.nix`. Cobalt got the naming right (`-new` vs `-prod`); neon did
+not. Naming should be `<site>-<posture>` throughout:
+
+- `s-router-prod` → `s-router-neon-prod`
+- `s-router-neon` → `s-router-neon-new`
+- `s-router-cobalt-prod`, `s-router-cobalt-new`: already conformant
+- `s-router-cobalt`: overlaps `s-router-cobalt-new` (same lab source, same
+  stable inputs); decide whether it is the site's dev box or drop it
+- `s-router-legacy-prod` → `s-router-neon-legacy-prod` if kept
+
+Two constraints before acting. First, `productionSelector = hostName` and
+`selectorFile` both embed the host name, so a rename touches the host directory,
+`hostSystems` entries in `flake.nix`, the `nixos-shell` build mapping, every
+`sops` path keyed by host name, and the rendered `networking.hostName` inside
+secrets-adjacent files — this is not a `git mv`. Second, `s-router-prod`,
+`s-router-legacy-prod`, and everything under `prod-network/{prod,current}/` are
+protected: do not start this rename without explicit, per-session permission
+naming the exact files.
+
+**Status: recorded, deliberately NOT executed.** `s-router-prod` is the live
+router at the neon site. Renaming it is a deploy-time change to a running host,
+not a refactor: it renames the machine, rewrites secrets paths, and invalidates
+the rendered identity the site currently depends on. **Do not rename
+`s-router-prod` while it is the box in service.** Treat this section as the
+target scheme to adopt at the next moment the neon router is rebuilt from
+scratch (next clean reinstall, or a planned maintenance window with a rollback
+path), not as a task on the cleanup list. Step 11 below is gated on that and must
+not be scheduled against a live site.
+
+Also note the naming lies about content in one direction: `s-router-cobalt-prod`
+renders the `access-*` + `core-vpn-onyx/opal` set while `s-router-cobalt` renders
+`core-vpn-garnet-cobalt` as well, so "prod" and "dev" differ in VPN cores, not
+just pinning. Settle what each host is *for* before renaming, or the rename just
+moves the ambiguity.
+
+### Conventions
+
+- AGENTS.md prescribes top-level modules as `{ pkgs, lib, config, inputs, ... }`
+  and feature flags via an `enable` boolean, but only a minority of `.nix` files
+  use `mkOption` / `mkEnableOption`, and many `profiles/*` files are bare
+  `imports` aggregators with no option. Decide whether the option convention
+  applies to new modules only or retroactively, and write that down.
+
+  **Decision (2026-11-28): applies to new option-bearing profiles only, not
+  retroactively.** A profile that gates real configuration gets
+  `local.<area>.<name>.enable = lib.mkEnableOption` and, when it configures
+  more than one thing, per-setting options with defaults. A profile that is
+  purely an `imports` aggregation (e.g. `profiles/nixos/workstation/full.nix`,
+  `profiles/nixos/workstation/pentesting.nix`) stays a bare aggregator: adding
+  an `enable` there would only make callers write `enable = true` next to the
+  import. Do not churn existing profiles to satisfy the convention.
+
+  Corollary for shared state: a feature must not be discovered by another
+  module inspecting `config.environment.systemPackages` or another module's
+  `enable` flag. The feature declares what it needs at its own boundary
+  (`local.impermanence.contributions.<name>` is the current example) and the
+  consumer merges. `profiles/nixos/impermanence/default.nix` no longer guesses
+  Steam presence; `profiles/nixos/gaming/steam.nix` owns that contract.
+
+### Per-host duplication instead of profiles (full-fleet migration)
+
+**Status: open. Boot/Secure Boot is done for all four Lanzaboote hosts
+(2026-12-04); the category sweep below is not.**
+
+Everything a machine shares with its siblings should come from a profile; a host
+file should state only the facts that belong to that machine. The tree does not
+follow this, and the drift is not cosmetic — it produces settings that are
+contradictory or inert, and copies of the same value that disagree.
+
+Worked example, done for `l-envil` (`profiles/nixos/boot/lanzaboote.nix`):
+
+- Four hosts wired Lanzaboote by hand — `l-envil`, `l-esp`, `s-tau`, `s-sigma`
+  — in four files that repeated `boot.lanzaboote.enable`,
+  `boot.loader.efi.canTouchEfiVariables`, and a "stock systemd-boot must not
+  also install itself" guard.
+- `l-esp` carried the guard **twice**: live in `hardware/lanzaboote.nix`, and
+  commented out in `hardware/bootloader.nix`. Dead copy.
+- The guard was `boot.loader.systemd-boot.enable = lib.mkForce false`, which
+  turned out to be `mkForce` over an option whose own default is already
+  `false`, with exactly one definition in the whole tree. It was preserving
+  nothing. Kept as a plain `false` in the profile so a future conflict fails
+  loudly rather than being silently overridden on a bootloader.
+- `pkiBundle` had drifted into three spellings: `/etc/secureboot` (`l-esp`
+  README), `/persist/var/lib/sbctl` (laptops), `/persist/etc/secureboot`
+  (servers). It was never a decision — `/var/lib/sbctl` is where sbctl writes,
+  and the server provisioning docs create that path and then **copy** it to
+  `/persist/etc/secureboot` purely so the old config line finds it. Two of the
+  three locations exist to satisfy a string. The profile now defaults to the
+  real one.
+- Net effect for `l-envil`: enabled, guard, EFI-variable and bundle path moved
+  to the profile; the host keeps only `autoGenerateKeys = true`. Every effective
+  value is unchanged — verified by evaluating before/after, not by reading.
+  `configurationLimit` then followed into the profile as one fleet-wide 12
+  (`dell-vm-host`'s 12 absorbed, the laptops' 15 dropped), chosen against the
+  smallest ESP rather than the largest.
+
+**Scope: the four Lanzaboote hosts, all migrated (2026-12-04).** `l-envil`,
+`l-esp`, `s-tau`, `s-sigma`. The other hosts in this list were checked and are
+**correctly out of scope**, which is why the "full fleet" version of this task
+is smaller than it looks:
+
+| host | boots via | why not in the Lanzaboote profile |
+| --- | --- | --- |
+| `l-portal` | stock systemd-boot | **aarch64** (X13s). Lanzaboote is x86-only. Unlocks root with a Clevis `sss` chain, t=2 over a Tang share + a PCR-7 TPM2 share — stronger than the x86 TPM-only scheme, and a wholly different mechanism. |
+| `l-portal-unstable` | stock systemd-boot | same host on 27.05; already correct. |
+| `s-gamma` | stock systemd-boot | no Secure Boot. |
+| `s-nodus` | stock systemd-boot | no Secure Boot. |
+
+**Also verified while migrating (do not re-derive):** the s-tau and s-sigma
+motherboards have **no TPM** (`bootctl status` on s-sigma: `TPM2 Support: no`,
+`Measured UKI: no`, but `Secure Boot: enabled (user)`). They sign UKIs and
+enforce Secure Boot without a TPM, which is why `autoGenerateKeys = false` is
+correct there — there is nothing to seal and the bundle is pre-provisioned.
+
+**The `pkiBundle` switch was checked on disk, not assumed.** All four now take
+`/persist/var/lib/sbctl`. Evidence per host:
+
+- `l-envil`: `/persist/var/lib/sbctl` is the only bundle that exists;
+  `/etc/secureboot` does not exist.
+- `s-sigma`: both paths present and byte-identical (`diff -rq` clean).
+- `s-tau`: both present, every key byte-identical **but**
+  `/persist/etc/secureboot/files.json` is *empty* while
+  `/persist/var/lib/sbctl/files.json` is the live sbctl signing ledger. The old
+  path was never the one signing; the duplicate under `/persist/etc/secureboot`
+  can be deleted from the s-tau and s-sigma README provisioning steps.
+- `l-esp`: follows the laptop convention; not individually reachable (its
+  sibling `l-envil` was checked).
+
+**ESP sizing is the real constraint, not the generation number.** Measured
+2026-12-04 on l-envil: Lanzaboote writes **two UKIs per generation** (the main
+one plus each specialisation, e.g. `upgrade-firmware`) but each UKI is only
+~194 KiB — it is the *kernel + initrd* behind it that costs ~55 MiB per
+generation. A 1 GiB ESP therefore holds ~12-15 generations and no more. l-envil
+was found at 100% full (7.8 MiB free) with 15 generations, of which **591 MiB
+was not Lanzaboote at all**: `/boot/kernels` held 16 stray bzImage/initrd pairs
+(kernels 6.18.38-6.18.44) plus `grub/`, `background.png` and
+`converted-font.pf2`, all left from the pre-Lanzaboote era and all dated 15 Aug.
+Nothing referenced them — no `loader/entries` exist, the running system booted a
+UKI, and UKIs are self-contained. Clearing them and growing the ESP to 2 GiB
+(moving the 72 GiB LUKS swap, which sits at the ESP's exact end with a
+zero-sector gap and holds no data) left `/boot` at 422 MiB used / 1.6 GiB free.
+
+Two lessons for the rest of the fleet: **check `/boot` for pre-Lanzaboote
+orphans before trusting a "boot is full" symptom**, and size the ESP at 2 GiB —
+the Dell servers already are, which is why they never hit this.
+
+Remaining work in this area:
+
+1. **`boot.initrd.systemd.enable` has no owner on non-Lanzaboote hosts.**
+   `l-portal` still sets it (line 68 of its `hardware/bootloader.nix`), and it
+   is a hard evaluation error on ≥26.11 — the exact line that had to be removed
+   by hand for `l-envil`. The Lanzaboote profile now owns it for its four hosts,
+   gated on `lib.versionOlder lib.trivial.release "26.11"`, but `l-portal` is not
+   a Lanzaboote host and needs its own owner before it can move release. The
+   working example is `l-portal-unstable` (27.05), which correctly omits the
+   line. `s-gamma` and `s-nodus` do not set it at all.
+2. **Stop copying the bundle in provisioning docs.** The s-tau and s-sigma
+   READMEs still create `/persist/etc/secureboot` and copy the keys into it.
+   Nothing reads that path any more; the step should be dropped so a fresh
+   install does not recreate the duplicate.
+3. **Sweep category by category**, not file by file: for each `hardware/*.nix`
+   in a host directory, ask whether two or more hosts of that category set the
+   same thing. Verified still duplicated after the Lanzaboote work:
+   `boot.initrd.systemd.tpm2.enable` and `systemd.tpm2.enable` are set
+   independently by both `l-envil` and `l-esp`; `l-envil` also carries
+   `fileSystems."/".options` and `boot.extraModprobeConfig` inline with no
+   shared owner.
+
+Two rules to keep this from becoming churn:
+
+- A host keeps anything that is genuinely per machine: key paths that differ
+  because the *disk* differs, generation counts tied to an installed `/boot`,
+  hardware-specific modules. Migrate only what two siblings already duplicate.
+- Migrate one host per commit, with a before/after evaluation of the affected
+  options in the message. "It builds" is not verification that the fleet did not
+  shift.
+
+### The dendritic pattern: not used here (evaluated, deliberately deferred)
+
+**Status: NOT in use.** Verified 2026-11-11 against the tree, not against
+memory or the word appearing anywhere:
+
+| Dendritic hallmark | This repo |
+| --- | --- |
+| `import-tree` (auto-import every `.nix` by path) | 0 occurrences |
+| `flake-parts`, `flake-file`, `easy-hosts` | 0 occurrences |
+| Modules self-describing via `flake-file` / `class = "nixos"` | absent |
+| Single-argument `{ inputs, ... }` modules; `flake.nix` as declarative index | no |
+| Feature modules discovered by directory walk | no — explicit `imports = [ ... ]` |
+| The word "dendritic" in comments or docs | 0 occurrences |
+
+The two markers that *do* appear are false positives and were checked
+individually: `_module.args` (23 hits) carries renderer/profile arguments
+down a module tree (`_module.args.sRouterProdProfile`, `mailboxSets`, …), which is
+ordinary NixOS module practice; `class =` (21 hits) is a `mkOption` on
+`profiles/nixos/nix/remote-builder-client.nix` and device-class strings in
+`prod-network/*/inventory-cobalt.nix`, not the dendritic `class`
+module-system attribute.
+
+What the repo actually is: **explicit imports + profiles**. Hosts are wired
+explicitly at `flake.nix:547` (`nixpkgs.lib.nixosSystem`), every feature dir has
+its own `default.nix` gating imports on an `enable` flag, and `library/` is
+reached through named profiles. That is the layout AGENTS.md describes, and it
+is internally consistent.
+
+Why not adopt it now, and why it is written down instead of done:
+
+- It is a **whole-tree restructuring**, not a migration of one directory. It
+  inverts the ownership model: every file becomes self-contained and
+  auto-imported, so `flake.nix` stops listing hosts and becomes an index. That
+  makes the diff unbounded and it touches the boot path of every machine.
+- It conflicts with two live, load-bearing properties of this tree: (1)
+  protected `prod-network/{prod,current}/` surfaces must not be reshuffled as a
+  side effect, and (2) `s-nodus` and the router VMs currently depend on
+  *ordered* imports and `mkForce`/`lib.mkAfter` overrides between
+  `cobalt-bridges.nix`, `vm-host.nix` and the renderers. `import-tree` makes
+  import order path-sorted, so an override that today wins by import order can
+  silently lose. That class of regression lands on a running site.
+- Its main win (no more hand-maintained `imports = [ … ]` lists) is **exactly
+  the problem this repo does not have**: the lists are already small and
+  profile-mediated, while the real friction documented above is convention
+  drift (`mkEnableOption` minority), a formatter gate that does not gate, and
+  duplicate bundles — none of which dendritic fixes.
+- It would also hide explicit module arguments (`inputs`, `relativeRepo`,
+  `profiles`, `name`) behind a single `{ inputs, ... }` signature, which is a
+  readability *loss* for a tree whose modules take nine named arguments on
+  purpose.
+
+Precondition before this is ever considered: finish the `library/01-general`
+split and the Staged Cleanup Plan, then re-evaluate. If it is adopted later, do
+it as a from-scratch rebuild of one leaf host (a disposable VM such as
+`nixos-shell-vm/`), measure whether import order actually changed any effective
+config, and only then touch anything with a site attached.
+
+### Tooling
+
+- The formatter gate does not gate. The `formatter` in `flake.nix` runs
+  `nixpkgs-fmt .` with no arguments (it *formats*, it does not *check*), and the
+  explicit-file path exits 0 with `No .nix files supplied; skipping formatter.`
+  when handed no `.nix` file. Nothing enforces the AGENTS.md formatting rule, and
+  the tree has drifted. Fix the wrapper, then clear the drift.
+- The AGENTS.md checking gate, `nix flake check --all-systems`, has no PR-time
+  workflow. CI carries only `flake-lock-update-main.yml` and
+  `network-model-check.yml`; neither runs a flake check. A push/PR check would
+  close the loop for ordinary changes.
+
+### Repo hygiene
+
+- Stale local refs: seven local branches (`backup-pre-scrub`,
+  `backup/pre-push-20260830`, `backup/pre-rebase-20261006-1841`, `merged-main`,
+  `s-router-test-prod-safe`, `work-laptop-merge-base`, plus `main`) and **two**
+  live stashes: `stash@{0}` `tang-migration-wip` (2026-10-24) and `stash@{1}`
+  `WIP intent revert captured before restore` (2026-09-17). `stash@{1}` sits on
+  top of protected `prod-network` intent and must be resolved explicitly before
+  further network work, not left dangling. There are still no tags, so these
+  branches hold the only refs to that history; delete them only after confirming
+  nothing unique is lost.
+- `overlays/not-workingyet/` (tracked: `flake.nix`, `flake.lock`) is
+  unreferenced and overlaps the stale-file cleanup.
+- `library/02-window-manager-i3` and `library/03-window-manager-sway` still
+  exist and both are still reached, so they cannot simply be deleted: `i3`
+  comes from `profiles/nixos/desktop/i3.nix` **and**
+  `nixos/virtual-machine/dedicated-vm/l-envil-llm-jail/default.nix`, while
+  `sway` comes from `profiles/nixos/desktop/sway.nix`. They now overlap with
+  the desktop profiles that wrap them, so the fix is to fold each bundle's
+  content into its owning `profiles/nixos/desktop/{i3,sway}.nix`, repoint the
+  `l-envil-llm-jail` importer at the profile, and only then delete both
+  directories.
+
+### Unstable Package Set (adoption gap)
+
+`pkgs.unstable` exists but is barely adopted: one module uses `pkgs.unstable.*`,
+while ad hoc `inputs.nixpkgs-unstable` reaches across `overlays/unstable-packages.nix`,
+`home-manager/s-test-vm/home.nix`, and
+`library/01-general/packages/pentesting/packages.nix`. Normalize before the
+`01-general` split hardens the current access pattern into a profile.
+
+### Memory reclaim policy is absent, and it costs wifi (l-esp case study)
+
+There is **no** `vm.*` sysctl configuration anywhere in the repo (`grep -rn
+'"vm\.' --include=*.nix` returns nothing), and swap/zram policy is duplicated
+per host with three different values:
+
+| Host | zram | swapfile | `vm.*` tuning |
+|---|---|---|---|
+| `l-esp` | `memoryPercent = 50` (`hardware/btrfs-scrub.nix`) | 45 GiB (`hardware/suspend-to-disk.nix`) | none |
+| `s-nodus` | `memoryPercent = 100` (`default.nix`) | 64 GiB | none |
+| `l-envil` / `l-portal` | none | none | none |
+
+`/tmp` is a bare tmpfs on every laptop, inheriting half of RAM with no size cap.
+
+#### Symptom
+
+`l-esp` (30 GiB, i7-12850HX) reported 329 `wlp0s20f3` wifi auth/deauth events and
+**313 `page allocation failure`** plus **458 `Tx queue alloc failed`** across one
+7.5-day boot. All 35 recorded failures were order-6 (256 KiB contiguous) in
+`iwl_pcie_txq_alloc`, driven by `iwl_mvm_add_new_dqa_stream_wk` — i.e. every new
+station/stream. When `iwl_mvm` cannot get its TXQ, the STA stream is never set
+up, traffic stalls, and the connection tears down. It surfaces as "wifi
+flapping" and gets misattributed to router rebuilds.
+
+#### Actual cause (measured, not inferred)
+
+Not memory exhaustion and not an out-of-tree driver:
+
+- `MemAvailable` was 13-16 GiB throughout; PSI memory `full avg300 = 0.01`; no
+  OOM kills. `iwlwifi`/`iwlmvm` are **in-tree**
+  (`/run/booted-system/kernel-modules/.../iwlwifi.ko.xz`). Kernel taint is
+  `4097` = `P|O`, contributed **only** by `nvidia`, `nvidia_drm`,
+  `nvidia_modeset`, `nvidia_uvm` — unrelated to wifi.
+- It is **fragmentation**. At failure time `Node 0 Normal` had ~1.0 GiB free
+  while the buddy allocator showed **zero blocks above order-3**:
+  `441073 238919 55988 7580 0 0 0 0 0 0 0`.
+- Compaction is not idle — `compact_daemon_wake 516206`, 1.25e9 pages scanned,
+  against `compact_success 468` / `compact_fail 1271` and
+  `allocstall_movable 1155047`. Forcing `compact_memory` made it *worse*
+  (441k → 18k free pages) and still produced no order-4+ block.
+- The blocker is **reclaimable slab**. `SReclaimable` was 4.3 GiB (dentry/inode),
+  `vfs_cache_pressure` at its default 100. `drop_caches` immediately restored
+  order-4/-5/-6 (166 order-6 blocks) — and slab was back at 4.2 GiB within
+  seconds, re-fragmenting the zone. Combined with 13.1 GiB of compressed anon
+  held in zsmalloc (unmovable, in-zone) and 2.5 GiB of tmpfs `shmem` in `/tmp`,
+  the high-order pool never survives long enough for `iwlwifi` to use it.
+
+So the config is "decent" in the sense that nothing is on fire, but it has no
+memory-reclaim policy at all, and the default swappiness=60 pushes anon into
+zsmalloc instead of reclaiming the slab that actually blocks the allocation.
+
+#### Gaps to fix
+
+1. **No shared memory profile.** Create `profiles/nixos/hardware/memory.nix`
+   (and route `intel-workstation`, `l-envil`, `l-portal`, `s-nodus` through it)
+   that owns zram, swapfile, tmpfs caps, and the `vm.*` sysctls in one place.
+   Three hosts currently pick three different zram values for no documented
+   reason.
+2. **zram sizing.** `memoryPercent = 50` on a 30 GiB host yields a 15.5 GiB
+   device that is currently 79% occupied. Cap zram by *actual* memory used, not
+   device size, and drop to ~25% so compressed anon stays a fraction of RAM.
+3. **No high-order reserve.** `min_free_kbytes = 67584` is order-0 scaled;
+   nothing keeps a contiguous pool available. Raise it and widen the kswapd
+   window (`watermark_scale_factor`).
+4. **`watermark_boost_factor = 15000` is counterproductive here** — it fires
+   (`boost:193272kB` observed) and still cannot satisfy order-6, burning reclaim
+   cycles. Set to 0 on hosts running `iwlwifi`.
+5. **`swappiness = 60`** lets anon fill zsmalloc while 10.8 GiB of reclaimable
+   pagecache sits idle. Lower it.
+6. **`vfs_cache_pressure = 100`** does not push dentry/inode slab out under
+   this workload; the 4.3 GiB slab is what blocks compaction. Consider raising
+   it (and/or bounding slab) so reclaimable slab does not monopolize the zone.
+7. **`/tmp` is an uncapped tmpfs** (`fileSystems."/tmp".device = "tmpfs"` in
+   three host files, no `size=`). 2.1-2.5 GiB of `shmem` was resident and is
+   unmovable. Add a size cap and a `nr_inodes` cap.
+8. **`systemd-oomd` is enabled with an empty config** (default
+   `oomd.conf` = `[OOM]` only), so its default thresholds can never fire on this
+   workload. Either configure thresholds against the measured PSI numbers or
+   drop it in favour of a policy that matches the failure mode.
+9. **`journalctl --disk-usage` was 3.9 GiB** with `Storage=persistent` and no
+   `SystemMaxUse`; combined with unbounded slab this is more reclaimable
+   pressure than the high-order pool tolerates.
+
+#### Verification recipe
+
+These are the checks that produced the diagnosis; use them to prove a fix:
+
+```sh
+# 1. Is it fragmentation? high-order blocks vs. free pages
+tr -s ' ' < /proc/buddyinfo | grep Normal   # zeros above order-3 => fragmented
+# 2. Is compaction even trying?
+grep -E 'compact_|allocstall' /proc/vmstat  # high daemon_wake + low success
+# 3. Is reclaimable slab the blocker?
+grep -E 'SReclaimable|SUnreclaim' /proc/meminfo
+sync; echo 1 > /proc/sys/vm/drop_caches       # order-6 reappears => slab
+# 4. Confirm the consumer is iwlwifi and not a bad driver
+dmesg | grep -c 'Tx queue alloc failed'
+for m in /sys/module/*; do [ -s $m/taint ] && echo "$m: $(cat $m/taint)"; done
+```
+
+Do **not** treat `iwl_pcie_txq_alloc` failures as a hardware/`iwlwifi` bug until
+`/proc/buddyinfo` shows order-6 availability. The driver is the victim.
+
+### s-nodus (100.64.0.18): stale build, unpinned TSO guard, oversized zram
+
+Same measurement pass, different host and a different failure profile. Board:
+Banana Pi BPI-R4 Pro 4E, MediaTek MT7988A, **4 cores / 3.8 GiB**, kernel 6.18.60,
+uptime at capture 25 min, hosting `s-router-cobalt-prod-vm.service` (QEMU,
+`-m 2048`, `-smp 4`). The MT7996 wifi is out of scope (not mainline), so the
+l-esp `iwlwifi` failure mode cannot occur here.
+
+`vm.*` is **entirely default** here too, identical to l-esp:
+
+```
+vm.swappiness = 60          vm.min_free_kbytes = 45056
+vm.watermark_boost_factor = 15000   vm.watermark_scale_factor = 10
+vm.vfs_cache_pressure = 100 vm.compaction_proactiveness = 20
+vm.overcommit_memory = 0    vm.panic_on_oom = 0
+```
+
+Unlike l-esp there is **no** fragmentation and no allocation failure
+(`page allocation failure` count 0, taint 0, `allocstall_*` all 0, `pgsteal_*`
+all 0). The cost here is **CPU**, not memory:
+
+- PSI CPU `some avg300 = 33.24`, `avg60 = 47.33`.
+- `vmstat` shows `gu` (guest) at **20-31%** and `sy` at **12-27%** on 4 cores.
+- `qemu-system-aa` at ~301% CPU for a 2048 MiB VM, with `CPUAffinity=` empty
+  and `Nice=0` — the VM competes with everything else on all 4 cores.
+
+#### Findings
+
+1. **The running system is a month stale and the TSO/GSO guard is not active.**
+   `network.nix` defines `systemd.services.mtk-eth-tso-off`, and it is present
+   in current flake HEAD:
+
+   ```sh
+   nix eval .#nixosConfigurations.s-nodus.config.systemd.services \
+     --apply builtins.attrNames | grep mtk   # -> "mtk-eth-tso-off"
+   ```
+
+   But on the host that unit **does not exist**:
+
+   ```sh
+   systemctl status mtk-eth-tso-off   # Unit mtk-eth-tso-off.service could not be found
+   sudo ls /run/current-system/etc/systemd/system/ | grep -i mtk   # (nothing)
+   ```
+
+   and the offloads it is supposed to disable are **on** on every port:
+
+   ```
+   eth1/eth2/end0: tx-tcp-segmentation: on, generic-segmentation-offload: on
+   ```
+
+   Current system: `nixos-system-s-nodus-sd-card-26.05.20261105.c56a87d`
+   (generation 72, 2026-11-08 02:02). `network.nix` was written 2026-10-07 in
+   `e4156dc6`. So the guard is deployed in git but **not on the board**. This is
+   silent drift, not a code bug — and it matters because the comment in
+   `network.nix` declares the MT7988 TXD-ring corruption (0x77777777 poison, TX
+   timeout) is only *avoided* by this guard. The board is currently running
+   without its documented mitigation.
+
+   **The kernel patches 981/982 are themselves correct — verified, not assumed.**
+   They apply cleanly to the 6.18.60 source the config actually builds:
+
+   ```sh
+   # base is 6.18.60, patches claim a 6.18.55 rebase
+   nix eval --raw .#nixosConfigurations.s-nodus.pkgs.linux_6_18.version  # 6.18.60
+   patch -p1 --dry-run < .../981-...tx-timeout.patch   # all hunks OK, offset -263
+   patch -p1 --dry-run < .../982-...warm-reset-fix.patch # hunk OK, offset -386
+   ```
+
+   and both are wired into the build:
+
+   ```sh
+   nix eval --json .#nixosConfigurations.s-nodus.config.boot.kernelPackages \
+     .kernel.kernelPatches --apply 'ps: map (p: p.name) ps'
+   # -> [..., "mtk-eth-tx-timeout-single-dev-recovery", "mtk-eth-warm-reset-poll-fix"]
+   ```
+
+   The running module is provably the *unpatched* 6.18.60: decompiling it shows
+   the old `"transmit timed out"` and `"warm reset failed"` strings and **not**
+   981's `"stalled with no FE error"` or 982's deasserted-poll path. Unpatched
+   6.18.60 has those strings at `mtk_eth_soc.c:3366` and `:3995`; the 981 hunks
+   land exactly there. So: **patches good, build config good, deployment stale.**
+   Nothing to fix in the patch set — only the generation on the board.
+2. **zram is sized at 100% of RAM with no cap.** `zram-generator.conf` is
+   `zram-size=100 / 100 * ram`, from `zramSwap.memoryPercent = 100` in
+   `nixos/server/s-nodus/default.nix`. On a 3.8 GiB board that is a 3.8 GiB
+   device. `/sys/block/zram0/mem_limit` is **not exposed** by this kernel build
+   (`ENOENT`), so there is no hard ceiling on zsmalloc growth — on a board whose
+   entire job is to host a 2 GiB VM, compressed anon competes directly with it.
+   Contrast `l-esp` (`memoryPercent = 50`, priority 100): three hosts, three
+   different zram policies, none documented.
+3. **zram priority 5 is below the swapfile (-2).** Kernel swaps to the
+   *higher* priority first, so zram wins here, which is the intent — but the
+   pair `(100, prio 5)` and `(50, prio 100)` across two hosts means the
+   documented intent differs per host with no written rationale.
+4. **Swap is completely unused** (0 B of 67 GiB) while 1.58 GiB `AnonPages`
+   sits resident on a 3.8 GiB board. Not wrong today, but it means the zram
+   sizing has never been exercised — the first time it is, it will be under VM
+   pressure, which is the worst moment to discover the bound is absent.
+5. **`systemd-oomd` enabled, config empty** (`/etc/systemd/oomd.conf` =
+   `[OOM]` only), same as l-esp. With `ManagedOOMMemoryPressure=auto` and no
+   PSI pressure observed, it will never act; if zram does fill, it fires late
+   and picks a victim by cgroup rather than by the VM's importance.
+6. **No CPU isolation for the router VM.** `CPUAffinity=` empty, `Nice=0`,
+   `IOSchedulingClass=2`. A 4-core/4-vCPU VM with no reservation will starve the
+   host's own netdev/softirq path under load — which is the one path the board
+   exists to serve. This is the actual explanation for `some avg60 = 47%` PSI CPU
+   on a machine with no page failures.
+7. **Journal is unbounded** (`Storage=persistent`, no `SystemMaxUse`):
+   724 MiB here, 3.9 GiB on l-esp. Smaller absolute impact on this board but the
+   same missing policy.
+
+#### Gaps to fix
+
+1. **Rebuild and re-activate s-nodus first.** Until generation 72 is replaced,
+   everything in `network.nix` is `improvement.md` fiction, not deployed state —
+   including the now-fixed TSO guard assertion and the already-correct kernel
+   patches 981/982. This is also the cleanest test of whether the `aarch64`
+   builder path from l-esp still works (it did during this investigation: the
+   unit built on `s-sigma-builder`). Confirm with
+   `systemctl status mtk-eth-tso-off` **and**
+   `ethtool -k eth1 | grep tcp-segmentation-offload`, plus
+   `xzcat .../mtk_eth.ko.xz | strings | grep 'no FE error'` to prove 981 landed.
+2. Merge s-nodus into the shared `profiles/nixos/hardware/memory.nix`
+   (step 14 above). It is the host most exposed to the zram decision, because
+   the VM's working set is a large fraction of RAM.
+3. Size zram against RAM *minus* the VM reservation, not total RAM. With a
+   fixed 2048 MiB guest, `memoryPercent` should be a small fraction, not 100%.
+4. Add CPU allocation for the VM: either pin the vCPUs and leave core 0 for
+   host netdev/softirq, or set `Nice`/`CPUWeight` on the VM slice. Measure with
+   `vmstat 1` `gu`/`sy` and `/proc/pressure/cpu` before and after.
+5. Bind journald like l-esp (`SystemMaxUse`).
+6. **Verify the TSO guard actually applies.** — **DONE (code fix applied).**
+   `nixos/server/s-nodus/network.nix` now asserts the result instead of ending
+   every call in `|| true`. The unit reads back
+   `tcp-segmentation-offload` and `generic-segmentation-offload` per interface
+   and exits non-zero if either is not `off`, and it `partOf`
+   `systemd-networkd.service` so a networkd restart (which is what a netdev
+   stop/start does, including patch 981's per-netdev recovery) re-applies it.
+   Verified: the readback expression returns `on` against today's host (i.e. it
+   would have caught the drift) and `off` immediately after
+   `ethtool -K eth1 tso off gso off`. Still outstanding: nothing in CI/SAT
+   detects a *missing* unit, only a failing one — a rebuild that drops
+   `mtk-eth-tso-off` entirely is still silent. Consider a SAT row for it.
+
+#### Verification recipe (s-nodus)
+
+```sh
+# stale-build detection: config in HEAD but not on the host
+systemctl status mtk-eth-tso-off --no-pager | head -3
+sudo ethtool -k eth1 | grep -E 'tcp-segmentation-offload|generic-segmentation'
+# CPU cost of the router VM (the failure mode here)
+vmstat 1 5                      # gu / sy columns
+cat /proc/pressure/cpu
+systemctl show s-router-cobalt-prod-vm.service -p CPUAffinity -p Nice
+# zram exposure (no mem_limit on this kernel => no ceiling)
+zramctl; cat /sys/block/zram0/mm_stat
+ls /sys/block/zram0/mem_limit   # ENOENT => unbounded
+```
+
+### Protected paths
+
+- `prod-network/{prod,testing,current}/` are near-duplicate large trees
+  (`intent.nix` alone is ~3.6k lines each, with matching inventory and per-device
+  SOPS secrets). These paths are protected: do not read, edit, or move them
+  without explicit, per-session permission naming the exact files. The
+  duplication is recorded only so a single-source-of-truth design can be
+  proposed deliberately later; do not act on it as a side effect of unrelated
+  work. The table in "Host naming (routers)" was derived from host files and
+  `flake.lock`, not by editing these trees.
+
+### Build distribution and shared binary cache
+
+The fleet rebuilds work that another host has already done. Builds are already
+centralized onto the remote builders (s-sigma / s-tau, ssh-ng + binfmt), but the
+resulting store paths never flow back to the other hosts as substitutable
+artifacts, so each host rebuilds the same flake outputs locally.
+
+Two things are true today and both matter for the design:
+
+- `services.nix-serve` exists but is **not enabled anywhere**. The module
+  `nixos/server/{s-sigma,s-tau}/cache-for-vms-and-lxc-containers/default.nix` is
+  not imported by either host, and `/etc/nix/nix.conf` on s-sigma lists no
+  loopback substituter, so nothing is being served. The module is also an
+  unfinished sketch (it generates the signing key with a `make-key` service on
+  every boot, which would invalidate all previously signed paths).
+- Every physical host already reaches the builders over nebula for *building*,
+  so the path for *substituting* is already there.
+
+### The dedicated build-and-cache VM
+
+**Status: proposal only. Nothing in this section exists in the repo yet** — no
+`s-cache` host config, no `services.nixosShellVmManager` entry, no signing key in
+SOPS, no `binary-cache.nix` profile.
+
+The preferred shape is one dedicated guest on the big builder, not the hypervisor
+root store. Working name `s-cache`: a new nixos-shell VM on s-sigma that would be
+declared through `services.nixosShellVmManager` alongside the existing guests
+(e.g. `s-router-prod`) so it is managed, restarted and supervised the same way.
+Standing it up is step 12 of the action list.
+
+Why a guest rather than serving s-sigma's own `/nix`:
+
+- **Blast radius.** A prebuild/warm job that misbehaves can only fill the
+  guest's disk, not the hypervisor's root store. Keeping a multi-hundred-GB
+  fleet closure out of `/nix` on s-sigma also avoids fighting the host's GC.
+- **Independent GC policy.** The cache can pin and retain fleet closures without
+  changing when s-sigma collects its own garbage.
+- **It is a real NixOS config**, so it is reproducible and rebuildable from this
+  repo instead of a hand-tuned host directory.
+- **Two failure domains.** s-sigma can reboot or reinstall without taking the
+  cache with it — the guest is a store path, so it comes back.
+
+Trade-offs to accept knowingly: the guest needs its own disk (a `virtio` disk on
+`/persist`, sized to the fleet closure, NOT a bind-mount of the host store), and
+it duplicates anything it builds rather than sharing s-sigma's already-built
+paths. Mitigate the duplication by making s-sigma a substituter *for the guest*,
+so the guest pulls instead of rebuilding what the host already has.
+
+Resource shape (s-sigma measured: **64 cores, 503 GiB RAM, 2.7 TiB free on
+`/persist`**):
+
+- **Never 100%.** The intent is a cache that fills gradually, not a second
+  build farm competing with interactive work and the router VMs. Cap the guest
+  at a fraction of the host and cap Nix *inside* it independently:
+  - guest `cores = 12` (of 64) and `memory = 48G` (of 503 GiB) — leaves the
+    hypervisor, the router VMs and the interactive load untouched;
+  - inside the guest, `nix.settings.max-jobs = 4` and `cores = 3`, so one
+    rebuild cannot explode into 12-wide parallelism;
+  - `systemd` `CPUQuota=75%` on the warm service and
+    `IOSchedulingClass=idle` / `Nice=19`, so it yields to everything else;
+  - this is the 80% rule in practice: **use at most ~80% of an allocated slice,
+    and allocate a slice well under the host.** Never size the guest to the
+    whole machine and rely on `nice` to save you.
+- **Disk sizing.** Start at ~500 GiB for the guest store; measure the real fleet
+  closure (`nix path-info -Sh ./result` summed over hosts) before committing to
+  a size. s-sigma has 2.7 TiB free, so this is cheap to be generous with.
+
+### Making it actually serve: the pieces
+
+1. **Sign the cache once, with a key that persists.** Generate one keypair,
+   store the private half in SOPS under the existing shared-secret convention
+   (`secrets/general-*.yaml`, whose `.sops.yaml` rule already encrypts to every
+   host key), and install it at a stable path. **Do not** regenerate per boot —
+   every path signed by a previous key becomes untrusted. The existing
+   `make-key` service in the VM/LXC module is exactly the bug to avoid.
+2. **Serve over nebula, not loopback.** `services.nix-serve.enable = true` in the
+   guest, bound to the guest's nebula address, with `secretKeyFile` pointing at
+   the SOPS-installed key. Clients reach it as `http://100.64.0.<x>:5000`.
+   The loopback-socket-plus-socat arrangement in the old module was a workaround
+   for VMs that could not reach the host's port; with the guest on nebula it is
+   unnecessary.
+3. **Subscribe every host** through one shared profile
+   (`profiles/nixos/nix/binary-cache.nix`) that sets `extra-substituters` and
+   `extra-trusted-public-keys`. This is the same mechanism already used for
+   cache.nixos.org, numtide and the CUDA cache, so it composes with them.
+4. **Warm on a timer, not on demand.** A systemd timer in the guest enumerates
+   `nixosConfigurations.<host>.config.system.build.toplevel` plus the flake's
+   packages and `nix build`s them, so the cache is warm before a laptop asks.
+   Run it nightly and let it be slow (`CPUQuota`, idle IO) — that is the whole
+   point of the 80% cap.
+5. **Keep GC from evicting it.** Pin the fleet closure with a root or
+   `nix-store --add-root`, or the guest's GC will delete exactly the artifacts
+   the cache exists to serve.
+6. **Clients must fail soft.** A cache that is down must degrade to "build
+   locally", never to "cannot rebuild". Every host keeps its normal
+   substituters and `fallback = true`.
+
+### Multi-site build coordination
+
+Two sites each run an R730 (s-sigma, s-tau) as a builder. Independent prebuild
+timers on both would race: each enumerates the same fleet closure and starts the
+same derivations concurrently, and nix-serve offers no claim/lock protocol, so
+duplicate work is the default. The rule is: **one build authority, the rest are
+mirrors and fallbacks.**
+
+- **Single prebuild authority.** Only one server runs the prebuild timer and
+  owns "build the fleet". The other site runs no timer; it is a cache consumer
+  and a fallback builder for when the authority is unreachable.
+- **Cache replication, not independent building.** The mirror site warms by
+  pulling, never by building: either lazy (its hosts list the authority as a
+  substituter and the mirror keeps what it fetches) or eager (a timer on either
+  side runs `nix store copy` of the fleet closure to the mirror's store over
+  ssh-ng).
+- **Local-first substituter ordering.** Each site's hosts list their own local
+  mirror before the remote one, and both before cache.nixos.org (which already
+  has priority 40). The LAN mirror serves the common case; the nebula link to
+  the other site only serves cache misses.
+- **Fallback builds still dedupe.** Keep `builders-use-substitutes = true`:
+  when the authority's cache is reachable the fallback builder downloads the
+  result instead of rebuilding; it only builds when the authority has nothing
+  to offer.
+- **True race elimination needs a coordinator.** If per-commit status and a
+  single dispatch queue become necessary, Hydra is the tool: one queue runner
+  dedupes jobs and hands them to machines, so two builders can never start the
+  same job. The timer approach above is a cheap approximation, not a
+  distributed scheduler.
+
+**Failure behaviour.** The single authority only owns *proactive warming*, not
+build capability. If it is down, nothing stops: hosts keep building locally or
+offload to the fallback server (`fallback = true`), and both sites' nix-serve
+mirrors keep serving whatever is already in their stores. What is lost is warm-
+cache progress, plus a small window for duplicate work: the fallback may build
+paths on demand while the authority is away, and when the authority returns it
+must not rebuild those same paths. Symmetric substituters close that gap — each
+server lists the other, so whoever builds a path first, the other downloads it.
+Promoting the fallback to authority is a manual decision (or a healthcheck-gated
+timer); only a coordinator (Hydra) makes failover automatic without
+reintroducing a race window.
+
+### What the builders actually do today (measured 2026-11-12)
+
+Recorded because the design above depends on it and the current behaviour is not
+what the config suggests.
+
+| | `s-sigma` (`100.64.0.16`) | `s-tau` (`100.64.0.17`) |
+|---|---|---|
+| Cores | 64 | 64 |
+| Load at time of check | **76** (oversubscribed) | 3.1 (96% CPU idle, 482 GiB RAM free) |
+| `nix.settings.builders` | **empty** | **empty** |
+| `max-jobs` | 64 | 64 |
+| `extra-platforms` | `aarch64-linux i686-linux` | `aarch64-linux i686-linux` |
+| `nixbld` processes | 240 | ~3 |
+| Doing | aarch64 kernel via `qemu-user` binfmt | one straggler `u-boot` build |
+
+Two conclusions:
+
+1. **Neither host offloads to the other.** `builders` is empty on both, so every
+   build is local. The `nix-ssh` authorized key on `s-tau` commented
+   `root@s-sigma-remote-builder` is **not** evidence of a working offload — it is
+   a key label. `nix-ssh` is a trusted user on `s-tau`
+   (`trusted-users = root nix-ssh`, with that key in
+   `/etc/ssh/authorized_keys.d/nix-ssh`), and the frequent short
+   `nix-daemon --stdio` sessions under `nix-ssh` are `s-sigma` **probing `s-tau`
+   as a substituter**, not shipping derivations to it. The target side is wired
+   and simply never used for builds.
+2. **The idle capacity is real and large.** `s-sigma` is pinned at ~76 load
+   while `s-tau` sits ~96% idle with half a terabyte of RAM free. The immediate
+   win is not new hardware, it is pointing `s-sigma`'s builds at `s-tau`.
+
+There is also a dead artifact to clean up: `/etc/ssh/authorized_keys.d/` on
+`s-tau` holds `nix-ssh.bak-1791317302`, a stale copy of the trusted `nix-ssh`
+key. It authorises nothing today, but if anything regenerates
+`~nix-ssh/.ssh/authorized_keys` from that directory it would re-authorise a
+possibly-rotated key. Delete it.
+
+### `builders` is not a queue
+
+`builders` is parallel *dispatch*, not a persistent queue. If the target is down,
+busy beyond `maxJobs`, or lacks a feature, the client silently builds locally.
+That is the observed failure mode above: nothing coordinates the two R730s, so
+the busy one builds and the idle one waits. Consequences for this plan:
+
+- A builder that is **off** cannot be a `builders` target without clients
+  noticing a hang or timeout; it needs `fallback = true` client-side.
+- Two independent prebuild timers race (already covered above).
+- "Queue a build and walk away" is not expressible; submission must be a
+  durable artefact on shared storage.
+
+A real queue is therefore **files on shared storage**, with claim done by atomic
+rename. See the NAS constraint below.
+
+### Storage for the store and the cache: CIFS is the blocker, not the NAS
+
+`/mnt/nas/private` is a **CIFS/SMB mount** from `192.168.1.75` (`vers=3.0`,
+`sec=ntlmssp`), 18 TiB total, 13 TiB free. Probed directly on `s-tau`: plain file
+create OK, hardlink OK, atomic `mv` OK, but `ln -s` returns **`EPERM` /
+`Operation not supported`** — at the syscall level, and still failing with the
+`mapposix` mount option. It is not a mount-flag problem.
+
+The remote end is a **QNAP Turbo NAS** (confirmed: `:8080` serves `<title>QNAP
+Turbo NAS</title>`). Its NFS service is simply **not enabled** — ports 111, 2049
+and 20048 are all closed, which is the QNAP default. Enabling it (*Control Panel
+→ Network & File Services → NFS Service*, then NFS host access on the share) is a
+toggle, and NFS supports symlinks natively. So the constraint below is a
+**current configuration, not an inherent property of the NAS**:
+
+| Use on `/mnt/nas/private` | Verdict |
+|---|---|
+| Nix store or `file://` cache, **over CIFS** | **No** — no symlinks |
+| Nix store or `file://` cache, **over NFS** | Technically yes — see the DB caveat |
+| Object storage for Attic (Garage/MinIO data dir) | **Yes** — plain files |
+| Queue spool `pending`/`running`/`done`/`failed` | **Yes** — atomic `mv` verified |
+| Build logs, `flake.lock` stamps, `last-built` markers | **Yes** |
+
+Two reasons to keep the *live* store off the NAS even after enabling NFS:
+
+- **A live store is a SQLite database.** `/nix/var/nix/db/db.sqlite` is exposed to
+  partial writes if the NAS or link drops mid-write. With `soft` mounts that is a
+  corruption risk; with `hard` it hangs instead. NFS is fine for artifacts, poor
+  for a live DB. Give the cache host a local virtio disk.
+- **The NAS is itself a VM on the same hypervisor.** Its NIC MAC (`24:5e:be:…`)
+  is a QEMU/KVM virtual interface, and `s-tau` is a Proxmox-style host
+  (`vmbr0/1/4`, `lxcbr0`). Mounting the QNAP from `s-tau` is not remote storage —
+  it is virtualised local storage reached through a network protocol stacked on
+  top, adding round-trips to media that is physically right there. `s-tau`'s own
+  `/nix` volume (3.7 TiB, 69% used) and `s-sigma`'s `/persist` (2.7 TiB free) are
+  both faster for this.
+
+What the NAS is genuinely good for is **durability and independence from the
+builders**: surviving a rebuild of `s-sigma`, and holding the `flake.lock` stamps
+so an on-demand builder knows what it already did. Those are small-file
+workloads with no symlinks, which is exactly its strength. This constrains step
+12, not step 13a.
+
+Related: a **shared block device** (iSCSI LUN) is the wrong fix for a *shared*
+store — a block device has no cluster coordination, so two hosts mounting the
+same filesystem corrupts it. It is fine as a single-mounter disk (e.g. the cache
+host's own virtio disk). `iscsi_tcp`/`libiscsi` modules are present on `s-tau`
+but no initiator is installed.
+
+### Cache server choice: `nix-serve`, Attic or harmonia
+
+Step 12 currently specifies `services.nix-serve`. That is the smallest possible
+thing and is fine, but decide explicitly before implementing, because it changes
+what `profiles/nixos/nix/binary-cache.nix` points at:
+
+- **`services.nix-serve`** — no dedup, no GC policy, signing key on the building
+  host. Smallest moving part.
+- **Attic** (`zhaofengli/attic`) — S3-compatible backend, global dedup, LRU GC,
+  and **server-side signing**: "signing is done on-the-fly by the server when
+  store paths are fetched; the user pushing store paths does not have access to
+  the signing key." That property is the reason to prefer it here: an ephemeral
+  builder never holds the cache signing key, so a throwaway on-demand box cannot
+  leak what it does not have. Caveat: its README still says "Attic is an early
+  prototype."
+- **harmonia** (`nix-community/harmonia`) — Rust single binary serving a local
+  store directory over HTTP. Fewer parts than Attic, no dedup, no managed
+  signing, and needs a real local filesystem (not the CIFS mount).
+
+If near-identical `flake.lock` bumps are the common case, Attic's dedup pays for
+itself; if "boring and tiny" wins, keep `nix-serve`. **Whichever is chosen, the
+cache host is a cache and never a builder**: no `nix-eval-jobs`, no `builders`
+pointing anywhere, sized for RAM and disk rather than cores.
+
+### An on-demand builder that powers itself off (solar case)
+
+Goal: the box powers on, asks "is the fleet closure for the current `flake.lock`
+already cached?", works only if not, then powers off. `flake.lock`'s hash *is*
+the job identity, so the change question is one file compare and needs no
+database.
+
+```bash
+#!/usr/bin/env bash
+# /etc/nix/prebuild.sh — systemd oneshot, ordered before poweroff.target
+set -euo pipefail
+
+PROJ=${PROJ:-fleet}
+STATE=/mnt/nas/private/nix-ci
+LOCK_HASH=$(sha256sum flake.lock | cut -d' ' -f1)
+
+mkdir -p "$STATE/last-built" "$STATE/logs"
+
+# 1. Cheap early-out: nothing to do, free to shut down immediately.
+if [ "$(cat "$STATE/last-built/$PROJ" 2>/dev/null || true)" = "$LOCK_HASH" ]; then
+  echo "$PROJ already built for $LOCK_HASH"
+  exit 0
+fi
+
+# 2. Evaluate. GC roots keep the .drv files alive for the whole run.
+nix-eval-jobs --gc-roots-dir /tmp/gc --flake .#hydraJobs \
+  | jq -r 'select(.error == null) | .drvPath' > /tmp/jobs
+
+# 3. Build, tolerating individual failures, logging to the NAS.
+nix build --keep-going --no-link $(cat /tmp/jobs) \
+  2>&1 | tee "$STATE/logs/$PROJ-$(date -u +%Y%m%dT%H%M%SZ).log"
+
+# 4. Record success only if the build actually succeeded.
+printf '%s\n' "$LOCK_HASH" > "$STATE/last-built/$PROJ"
+```
+
+`nix-eval-jobs` (Hydra's evaluator, extracted: same JSON shape, parallel
+evaluation, per-attribute failure isolation, creates a GC root per `.drv`) is
+the right tool for step 2. It needs no daemon and no Postgres, so this does not
+contradict the "Hydra only as a coordinator" decision above.
+
+Points that are easy to get wrong:
+
+- **Exit before doing the expensive thing.** The early-out is the feature; it is
+  what makes "turn it on when the sun shines" cheap on days with no change.
+- **Do not power off from inside the build.** A separate unit with
+  `After=prebuild.service` decides, so a failed build leaves the box up for
+  inspection instead of vanishing.
+- **Push results as they complete**, not at the end, so a mid-run power loss does
+  not discard hours of work.
+
+### The post-build hook must not block the build loop
+
+Nix's own manual is explicit about the hazard:
+
+> "The post build hook program runs after each executed build, and **blocks the
+> build loop**. … A more advanced implementation might pass the store paths to a
+> user-supplied **daemon or queue** for processing the store paths outside of the
+> build loop."
+
+So the hook only spools, and a long-running uploader on the always-on cache host
+drains it:
+
+```sh
+#!/bin/sh
+# /etc/nix/queue-upload.sh — must return immediately
+set -eu; set -f; IFS=' '
+mkdir -p /mnt/nas/private/nix-ci/cache-queue/pending
+printf '%s\n%s\n' "$DRV_PATH" "$OUT_PATHS" \
+  > "$(mktemp /mnt/nas/private/nix-ci/cache-queue/pending/XXXXXX)"
+exec true
+```
+
+Because the hook touches only the NAS, a slow or absent cache can never stall
+builds — the exact failure the manual warns about, and the reason a naive inline
+`nix copy` upload hook is wrong here. With Attic this composes cleanly: the
+builder pushes unsigned, the cache signs on fetch, and the private key never
+leaves the always-on host.
+
+## Target Layout (now largely realized)
+
+The goal is not to make every host list every tiny file, and not to import one
+huge bundle everywhere. Use the host root as a readable menu of small named
+bundles:
+
+```nix
+{
+  imports = [
+    inputs.lanzaboote.nixosModules.lanzaboote
+    inputs.impermanence.nixosModules.impermanence
+    inputs.home-manager.nixosModules.home-manager
+    inputs.sops-nix.nixosModules.sops
+
+    profiles.nixos.base.default
+    profiles.nixos.desktop.i3
+    profiles.nixos.virtualization.libvirt
+    profiles.nixos.virtualization.podman
+
+    ./hardware
+    ./connect-nas
+    ./nixos-shell-servers
+  ];
+}
+```
+
+Boundaries:
+
+- `nixos/`: only concrete machines and their local hardware.
+- `profiles/nixos/`: reusable system profiles (desktop, server, virtualization
+  host, impermanence, pentest, router VM host).
+- `profiles/home-manager/`: reusable user profiles.
+- `modules/nixos` / `modules/home-manager`: real option-bearing reusable modules.
+- `pkgs/`: all local package derivations.
+- `overlays/`: only package-set modifications that cannot be a package.
+- `library/`: helpers only, once `library/01-general` is fully split.
+
+### Convenience Bundles
+
+Convenience bundles are still useful; the mistake is having one catch-all such
+as `library/01-general/default.nix`. Prefer role-named bundles:
+
+```nix
+profiles.nixos.workstation.full = [
+  profiles.nixos.base.default
+  profiles.nixos.desktop.i3
+  profiles.nixos.virtualization.libvirt
+  profiles.nixos.virtualization.podman
+  profiles.nixos.packages.workstation
+];
+```
+
+A host can then import `profiles.nixos.workstation.full`, while `s-sigma`
+imports only the subset it needs. If a host imports a bundle, the bundle name
+should describe a real role, not just "general".
+
+### Practical Rule Of Thumb
+
+If a host file imports more than roughly 15 tiny shared files, introduce a named
+profile. If a profile configures unrelated domains, split it.
+
+Good names describe why a host wants them (`profiles.nixos.base.default`,
+`profiles.nixos.desktop.i3`, `profiles.nixos.virtualization.libvirt`,
+`profiles.nixos.workstation.pentesting`). Weak names hide intent (`general`,
+`common`, `default`, `everything`).
+
+`default.nix` is fine when it means "default for this specific role or
+directory", not "all shared config in the repo".
+
+### Use Module Export Sets
+
+Keep populating `modules/nixos/default.nix` and
+`modules/home-manager/default.nix` with stable named modules:
+
+```nix
+outputs.nixosModules.local-users
+outputs.nixosModules.cuda-cache
+outputs.homeManagerModules.editors-vscode
+```
+
+Hosts can still use relative paths, but exported names make reuse in tests, VMs,
+and external flakes easier. `modules/nixos` already carries several; the gap is
+`modules/home-manager`, which still has only `default.nix`.
+
+## Overlays
+
+### Overlay Policy
+
+Use overlays only for package-set changes that must affect dependency resolution
+inside nixpkgs:
+
+- replacing a dependency inside another package;
+- carrying a temporary upstream patch;
+- exposing an alternate package set such as `pkgs.unstable`.
+
+Do not use overlays for normal local packages. Put those in `pkgs/`.
+
+Add a comment to every non-empty overlay stating what it changes, why it exists,
+the upstream issue/PR if any, and the removal condition. `overlays/default.nix`
+already aggregates through `additions`, `modifications`, `unstable-packages`,
+and the remaining live workaround emits its own runtime warning (`libvirt`
+credential overlay), so it needs an explicit removal condition. The `angr` and
+`evil-winrm` workarounds were removed: angr 10.0.7
+(26.11/unstable) installs but crashes on import against pycparser 3.12
+(`TypeError: 'CLexer' object is not callable`) and 9.2.193 (26.05) does not
+build, so `angr` is dropped; `evil-winrm` is available from mainline
+(`pkgs.evil-winrm`, verified working) and no longer needs the extra tree.
+
+### Unstable Package Set
+
+`pkgs.unstable` is convenient but hides provenance. Standardize access:
+
+- use `pkgs.unstable.<package>` for intentionally unstable packages;
+- avoid ad hoc `import inputs.nixpkgs-unstable` in individual modules;
+- if a module must choose stable versus unstable, make that explicit in the
+  profile or module option.
+
+## Packages
+
+For host features that install a local package and configure system integration,
+split package from module:
+
+- derivation in `pkgs/<name>/default.nix`;
+- NixOS module in `profiles/nixos/<feature>.nix` or `modules/nixos/<feature>.nix`.
+
+Keep `burp-fix` host-local while it is only `l-envil`-specific `/etc` glue. If
+it becomes a reusable wrapper or package, move the derivation into `pkgs/` and
+keep the system integration in a profile or module.
+
+## Home Manager
+
+Shared Home Manager logic should live in one place. Either keep recognizable
+profiles under `profiles/home-manager`, or under `home-manager/01-general`, but
+do not split the shared surface across both without an explicit boundary.
+
+Recommended grouping:
+
+- `profiles/home-manager/base.nix`
+- `profiles/home-manager/editors/vscode.nix`
+- `profiles/home-manager/desktop-i3/default.nix`
+- `profiles/home-manager/git/default.nix`
+- `profiles/home-manager/virt-manager.nix`
+
+`profiles/home-manager/` already carries `agents-all`, `claude-code`,
+`deepseek`, `desktop`, `desktop-i3`, `desktop-sway`, `mail`, and `nix`. The
+`home-manager/01-general` side of the split is the remaining work.
+
+Host-specific user config should become mostly identity, secrets, and imports.
+
+## Host Layout
+
+Keep hardware and machine identity local:
+
+```text
+nixos/laptop/l-esp/
+  default.nix
+  hardware/
+  services/
+  home.nix
+```
+
+Keep reusable service stacks outside host directories unless truly single-host.
+For servers, keep role modules explicit:
+
+```text
+nixos/server/s-sigma/
+  default.nix
+  hardware/
+  roles/
+    vm-host.nix
+    nas-mounts.nix
+    router-lab-host.nix
+```
+
+## Secrets
+
+- Keep host SOPS file selection in the host root.
+- Keep user SOPS file selection in the Home Manager root.
+- Move repeated age key path conventions into small helper modules if identical
+  across hosts.
+
+Do not centralize secret names too early; centralize only repeated mechanics.
+Any host rename in the plan above rewrites SOPS keys, so do renames and secret
+path changes as one deliberate change, never interleaved with unrelated cleanup.
+
+## VM secret ownership and rekeying (proposal, 2026-12-25)
+
+### Problem
+
+The current split is inconsistent. `s-k3s-sigma` and `s-k3s-tau` already get
+their guest SOPS identity injected by the hypervisor from
+`secrets/s-sigma-k3s-guests.yaml` / `secrets/s-tau-k3s-guests.yaml`, but most
+other guests still have per-guest `.sops.yaml` recipients and/or keys inside a
+host-level bundle. Moving a guest to another hypervisor then touches either a
+second host bundle or every secret of the guest. The hypervisor is already the
+trust boundary for its guests (it can attach to the QEMU console/memory), so
+treating it as a second SOPS identity for all guest secrets buys little and
+makes rekeying/migration noisy.
+
+### Decision: per-VM bootstrap file, VM-owned secrets
+
+Use one small bootstrap SOPS file per VM, owned by the hypervisor, and keep the
+VM's application-secret SOPS file encrypted to the VM's own identity:
+
+- `secrets/vm-<vm>-bootstrap.yaml`
+  - Contains only the VM's SSH identity private key (for example
+    `id_ed25519`, plus its public key/fingerprints), not application secrets.
+  - Encrypted to the hypervisor host key(s) plus operator/recovery keys, never
+    to the guest.
+  - The hypervisor's pre-start service (`install-<vm>-secrets.service`, ordered
+    before `<vm>-vm.service`) decrypts this file and writes the private key
+    root-only (`0600`) to the guest's persistent disk path before the VM starts.
+    It is idempotent and never logs key material.
+- `secrets/<vm>.yaml` (the existing per-VM SOPS file)
+  - Contains the VM's actual secrets (application tokens, certificates, cluster
+    material, Wi-Fi/AP credentials where applicable).
+  - Encrypted to the VM's own SSH public key (age derived via `ssh-to-age`), not
+    to the hypervisor.
+  - The VM decrypts it itself using the private key injected on disk
+    (`sops.age.sshKeyPaths` / `sops.age.keyFile`).
+
+The hypervisor therefore only decrypts the bootstrap key needed to let the VM
+unlock its own secrets. It does not need to decrypt or hold the VM's
+application-secret file in normal operation.
+
+### Host migration and rekeying
+
+- **Migrating a VM to another hypervisor:** update the recipients of only
+  `secrets/vm-<vm>-bootstrap.yaml` (`sops updatekeys`), inject/start the VM on
+  the new host, verify, then remove the old host recipient. `secrets/<vm>.yaml`
+  and the VM's SSH/app identities stay untouched. During the transition both
+  host recipients may be present in the bootstrap rule; do not keep the old one
+  after verification.
+- **Rotating a VM identity:** generate the new VM private key, put it in the
+  per-VM bootstrap file, re-encrypt `secrets/<vm>.yaml` to the new public key,
+  deploy/verify the VM, then prune the old bootstrap generation. Use staged
+  active/pending/previous generations as with `scripts/rekey ssh`.
+- **Rotating a hypervisor key:** re-encrypt only the per-VM bootstrap files
+  encrypted to that host; VM application secrets are not rekeyed.
+- **SSH user/operator keys:** remain in `ssh-keys/manifest.json` and
+  `scripts/rekey ssh` (machines and humans authenticate each other; this is
+  separate from VM bootstrap identities).
+- **Wi-Fi SSID/PSK material:** belongs in the relevant VM/AP secret files
+  encrypted to those VM identities (or a shared guest recipient set), not in a
+  hypervisor bundle. `scripts/rekey wifi rotate` refreshes that secret; a host
+  migration only re-encrypts the VM bootstrap files.
+
+### Cleanup and implementation steps
+
+1. Replace `secrets/s-sigma-k3s-guests.yaml` and
+   `secrets/s-tau-k3s-guests.yaml` with per-VM bootstrap files for
+   `s-k3s-sigma` and `s-k3s-tau`; keep `secrets/s-k3s-sigma.yaml` and
+   `secrets/s-k3s-tau.yaml` as the VM secrets they unlock.
+2. Extract the duplicated seeding logic in `s-sigma/k3s-guest-identity.nix` and
+   `s-tau/k3s-guest-identity.nix` into one reusable pre-start module taking
+   `guest`, `bootstrapSecret`, destination path, mode and owner.
+3. Extend `scripts/rekey` with a `vm` flow (or document the VM bootstrap
+   stage/verify/promote/prune sequence) so rotating a VM identity updates only
+   that VM's bootstrap and secret recipients. Keep `scripts/rekey ssh` for user
+   identities and `scripts/rekey wifi` for the Wi-Fi seed/PSKs.
+4. Add checks (and wire them into the pre-commit/pre-push checks):
+   - every guest has either a per-VM bootstrap secret or an explicit documented
+     exception;
+   - no host-level guest bundle remains as the source for a VM identity;
+   - the pre-start service works from an empty guest `/persist` and writes the
+     key with `0600`/root ownership without logging it;
+   - a host migration test re-encrypts only the bootstrap file and proves the
+     VM still starts and decrypts its own secret file;
+   - `scripts/rekey wifi check` and the SSH identity checks still pass.
+
+### Security boundary
+
+A compromised hypervisor can already read guest memory and attach to its
+console; giving it the bootstrap key does not make a compromised guest-host
+pair worse. Keep the hypervisor bundle scoped to that host, keep operator keys
+separate from host keys, and do not give hypervisor bootstrap secrets to
+unrelated guests such as `s-agents`.
+
+## Profile Boundary Notes From 2026-06-29 Audit
+
+These were noticed while moving GUI applications out of NixOS package sets and
+into Home Manager. The unresolved ones remain open work.
+
+- Secure Boot tooling belongs in a boot profile, not core. `sbctl` should follow
+  `boot.lanzaboote.enable`; key enrollment stays an explicit per-machine action.
+  **Done:** `profiles/nixos/boot/secure-boot-tools.nix` owns `pkgs.sbctl` and is
+  the only importer of it, reached from `profiles/nixos/laptop/intel-workstation.nix`
+  and `profiles/nixos/server/dell-vm-host.nix`. Do not re-add `sbctl` to core.
+  **Superseded:** `pkiBundle` no longer belongs in host `hardware/` files —
+  `profiles/nixos/boot/lanzaboote.nix` owns it (see the profile-duplication
+  section above); the three spellings it had drifted into were all one path.
+- Rich Neovim/LSP setup stays an editor profile, not a core dependency. `core`
+  is imported by nixos-shell VM host configs, so editor-heavy profiles must
+  attach only to interactive hosts that want them. Keep plain `vim` in core
+  because nano is disabled and every machine needs a fallback editor.
+- Xorg and i3 helper packages stay in desktop/i3 profiles, not core.
+- Wireshark stays system-side (capture permissions/groups are NixOS concerns)
+  but should sit behind a small workstation or pentest-capture profile.
+- KDE Connect stays system-side where it enables `programs.kdeconnect`, but
+  host-local duplicates should collapse into the Android workstation profile or
+  an explicit KDE Connect profile. `profiles/nixos/workstation/android.nix` is
+  the natural home.
+- Desktop session plumbing stays NixOS-side (display manager, X11/i3, PAM/i3lock,
+  dconf, keyring); browsers, chat clients, PDF readers, RDP clients, LLM GUIs,
+  and torrent clients belong in Home Manager.
+- NAS/CIFS client glue is a repeated host-local `connect-nas` module. Consider a
+  storage/NAS client profile owning `cifs-utils`, mount defaults, and shared
+  mechanics while secrets and endpoints stay host-local.
+- Repeated `security.pam.services.login.enableGnomeKeyring = true` should become
+  part of a desktop keyring profile.
+- Host-local VM/nixos-shell support should keep moving toward clearly-named
+  profiles; do not mix VM host plumbing, debug packages, network management, and
+  persistence disks into a broad host root.
+- `library/01-general/desktop/packages.nix` still mixes virtualization, desktop
+  tools, CLI utilities, and privilege-bearing packages. Split or retire it before
+  reusing it on new hosts. It is still reached via
+  `library/01-general/default.nix` and individual imports.
+
+## Staged Cleanup Plan
+
+Rewritten to match the tree as it is. Finished steps are removed rather than
+kept as history; what remains is either ordinary remaining work or explicitly
+BLOCKED, and each blocked item says why.
+
+### Finished (removed from the plan)
+
+- **Dynamic-import question.** Both remaining call sites
+  (`home-manager/l-esp/configs/default.nix`,
+  `nixos/laptop/l-esp/optional/default.nix`) now import explicitly. Equality was
+  proven by comparing the helper's own resolved list against the explicit one,
+  and by evaluating `l-esp` both ways to the same toplevel derivation.
+  `library/imports.nix` survives only because `flake.nix` re-exports it as the
+  flake's `lib` output — delete it with that line.
+- **Window-manager leftovers.** `library/02-window-manager-i3` and
+  `library/03-window-manager-sway` are folded into
+  `profiles/nixos/desktop/{i3,sway}.nix` and deleted; `l-envil-llm-jail`
+  imports the i3 profile. Neutral for every host that already went through the
+  profile.
+- **Unstable usage.** `pkgs.unstable` is the only sanctioned way to reach the
+  set. The two ad-hoc imports are gone and the overlay is documented as the one
+  place allowed to `import inputs.nixpkgs-unstable`.
+- **Exported module sets.** `modules/nixos/default.nix` exports all five modules
+  in its directory; `modules/home-manager/default.nix` exports the reusable Home
+  Manager profiles instead of a single name.
+- **Stale files.** `overlays/not-workingyet/` is deleted; nothing referenced it.
+- **README.** The `build_`/`disabled_` prefix advice is corrected — it stopped
+  being true when the scanner was retired — and the README now points at
+  AGENTS.md and this file.
+- **Option convention.** Decided under "Conventions": new option-bearing
+  profiles get `mkEnableOption`; pure aggregators stay aggregators.
+- **Memory reclaim policy.** `profiles/nixos/hardware/memory.nix` exists and
+  `intel-workstation`, `l-envil`, `l-portal` and `s-nodus` route through it.
+- **`01-general` maintenance modules.** `system/autoupdate.nix` and
+  `system/garbage-collection.nix` are folded into
+  `profiles/nixos/base/maintenance.nix`, which the two jail hosts now import.
+
+- **`library/01-general` split — complete.** `desktop/`, `network/` (including
+  the SSID seed data and its derive script), `password-cracking/`, the whole
+  `packages/` tree, `impermanence/`, `virtualization-as-host/` and
+  `system/{locale,autoupdate,garbage-collection}` + `time/` + `terminals/tmux/`
+  now live in their owning profiles. The unreachable leaves and the bundle
+  itself are deleted; the directory is gone. Neutrality was checked per slice,
+  and for the last batch `l-esp`, `l-envil` and `l-portal` produced byte-identical
+  toplevel derivations before and after (evaluated on s-sigma at pinned clean
+  revisions with an unchanged `flake.lock`).
+- **PR-time check.** `.github/workflows/nix-check.yml` checks formatting and
+  parsing of the `.nix` files a change touches and evaluates the flake's host
+  discovery and module registries. Full `--all-systems` is documented there as
+  not runnable on a hosted runner.
+- **Fleet binary cache — server, clients and authority.** The signing key is
+  generated once and stored encrypted
+  (`secrets/general-binary-cache-signing-key.yaml`), `profiles/nixos/nix/cache-server.nix`
+  serves it from s-sigma on `100.64.0.16:5000`, `profiles/nixos/nix/binary-cache.nix`
+  is the client subscriber (off until the cache is activated), and
+  `profiles/nixos/nix/prebuild-authority.nix` is the single cron authority,
+  enabled on s-sigma.
+- **Build offload.** s-sigma dispatches to s-tau (`builders.s-tau-builder`,
+  `ssh-ng`, `maxJobs = 64`), and the profile's builder fleet is now a real
+  definition so a per-builder override no longer discards the rest.
+
+### Remaining: ordinary work
+
+None. The `library/01-general` split is complete (`library/01-general` no longer
+exists) and the PR-time check workflow is in place, so everything still open in
+this plan is blocked for a reason stated below rather than merely unstarted.
+
+### Remaining: BLOCKED
+
+3. **Formatter gate — BLOCKED on an owner decision, not on effort.** Making
+   `nix fmt` fail on drift means changing `flake.nix`'s `formatter` and adding a
+   `checks.<system>.formatting` output. The repo owner has forbidden `flake.nix`
+   edits ("keep the flake.nix as small as possible", AGENTS.md) and reverted a
+   version of exactly that change. The drift is real and measurable —
+   `nixpkgs-fmt --check .` reports 76 of 605 files, none of them under
+   `prod-network/` — but it cannot be gated in-tree until that rule changes.
+
+4. **Stale refs / stashes — BLOCKED on permission.** Three stashes exist and
+   several stale local branches. Resolving them means deciding what another
+   session's uncommitted work was; dropping the wrong one is unrecoverable, and
+   one stash sits over protected `prod-network` intent. Needs an explicit
+   instruction naming which stash to keep.
+
+5. **Router host naming — BLOCKED and still deliberately not scheduled.** See
+   "Host naming (routers)": renaming `s-router-prod` is a deploy-time identity
+   change to a live site, needs explicit per-session permission for protected
+   paths, and belongs in a from-scratch rebuild with a rollback path.
+
+6. **Build distribution — configured, BLOCKED on activation.** The code side is
+   done: the cache server, the client subscriber and the single prebuild
+   authority exist as profiles, the signing key is generated once and stored in
+   SOPS, and s-sigma offloads to s-tau. What remains is not code:
+   `nixos-rebuild` on s-sigma to activate `nix-serve` and the timer, and then
+   enabling `local.nix.binaryCache` on the hosts. Subscribing before activation
+   would give every host a substituter that times out before falling back to a
+   local build. The dedicated `.99` guest is separately BLOCKED on identity: a
+   guest needs its own age key (first boot) and a CA-signed nebula certificate,
+   both of which need the CA material. Serving from s-sigma uses the identity it
+   already has, so the cache could exist without that.
+
+7. **s-nodus re-activation — BLOCKED on deploy and build time.** Generation 72
+   still predates `mtk-eth-tso-off`. Confirming it needs a `nixos-rebuild` to
+   the board plus an aarch64 closure that is not substitutable; a full
+   evaluation alone is hours of emulation. The `|| true` gating asked for here
+   is already fixed in `nixos/server/s-nodus/network.nix`.
+
+8. **Renderer fleet — BLOCKED upstream**, exactly as recorded in "Canonical
+   realization content is absent" and the sections after it: canonical
+   routes/targets and the dropped equal-cost-multipath member set must come from
+   the producer before any renderer can consume them without inventing meaning.
+
+   A second, independent blocker surfaced while fixing CI: evaluating one
+   router VM's configuration costs ~21 GiB of RSS, which no hosted runner has.
+   Measured on s-sigma (503 GiB), forcing a single trivial attribute:
+
+     s-infra.config.networking.hostName            1 081 MiB   (normal guest)
+     s-router-clab.config.networking.hostName        1 236 MiB
+     s-router-nixos.config.networking.hostName       1 443 MiB
+     s-router-prod...toplevel                          7 707 MiB
+     s-router-cobalt.config.networking.hostName     18 538 MiB
+     s-router-neon-new.config.networking.hostName   20 891 MiB
+
+   The cost is in instantiating the rendered configuration, not in any one
+   attribute: asking for `networking.hostName` and asking for an (empty)
+   `networking.nftables.ruleset` both cost ~21 GiB. So `nix derivation show
+   .#nixosConfigurations.s-router-neon-new...toplevel` dies on a 16 GiB GitHub
+   runner with `error: arena ran out of space`, and it dies for the nightly
+   per-host check too. This is a renderer-size problem, not a CI-tuning problem,
+   and it cannot be fixed from this repo.
+
+## Validation Strategy
+
+For every cleanup step:
+
+- Run `nix flake check --all-systems` when the build cost is acceptable.
+- At minimum, run targeted evals:
+
+```sh
+nix eval .#nixosConfigurations.l-esp.config.system.build.toplevel.drvPath
+nix eval .#nixosConfigurations.l-envil.config.system.build.toplevel.drvPath
+nix eval .#nixosConfigurations.s-sigma.config.system.build.toplevel.drvPath
+```
+
+- For package changes, build the affected package directly.
+- For Home Manager-only moves, eval the affected user config before rebuilding
+  the host.
+
+For the memory profile (step 14), the config eval proves nothing. Validate on
+the host after activation:
+
+```sh
+# order-6 blocks must be non-zero after a day of normal use
+tr -s ' ' < /proc/buddyinfo | grep Normal
+dmesg | grep -c 'Tx queue alloc failed'          # expect 0, was 458
+journalctl -b -k | grep -c 'page allocation failure'   # expect 0, was 313
+grep -E 'SReclaimable|SUnreclaim' /proc/meminfo
+grep -E 'compact_|allocstall' /proc/vmstat
+```
+
+For s-nodus (step 15), the config eval is not enough either — the whole finding
+was that HEAD and the running system disagreed:
+
+```sh
+systemctl status mtk-eth-tso-off --no-pager | head -3   # must be active
+sudo ethtool -k eth1 | grep -E 'tcp-segmentation-offload'  # must be off
+readlink /run/current-system                             # must be the new drv
+vmstat 1 5                                               # gu/sy after CPU policy
+cat /proc/pressure/cpu
+```
+
+Concurrent `nix eval` runs contend on one eval cache and may emit an occasional
+SQLite "database is busy" warning; that is benign.
+
+## What Not To Do Yet
+
+- Do not rename host directories while host discovery depends on direct
+  subdirectories — except as the single, gated change in step 11.
+- Do not rename `s-router-prod`. It is the live neon-site router; the naming
+  inconsistency is documented here on purpose so it can be fixed at the next
+  from-scratch rebuild, not against a running site.
+- Do not convert everything into option-bearing modules at once.
+- Do not move secrets during the import cleanup.
+- Do not combine unrelated cleanup with package updates.
+- Do not touch `prod-network/{prod,testing,current}/` without explicit,
+  per-session permission naming the exact files.
+- Do not re-add `library/01-general/default.nix`. It is being retired on purpose;
+  a new host that needs much of it wants a `profiles.*` bundle instead.
+- Do not leave a mixed commit that "also adds" or "also removes" a probe host
+  stub alongside unrelated fixes; that pattern has silently undone deliberate
+  removals twice.
+- Do not "fix" wifi `Tx queue alloc failed` by changing `iwlwifi` module
+  parameters before checking `/proc/buddyinfo`. The failure is memory
+  fragmentation (see "Memory reclaim policy is absent" above); touching the
+  driver hides the symptom and leaves the real leak in place.
+- Do not set `vm.watermark_boost_factor` upward on hosts with `iwlwifi`. It
+  already fires and fails there.
+- Do not trust a comment in a host file as evidence a mitigation is active.
+  `s-nodus/network.nix` declares the MT7988 TSO/GSO guard and it was absent from
+  the running system for a month (`systemctl status mtk-eth-tso-off` -> not
+  found, `ethtool -k eth1` -> `tx-tcp-segmentation: on`). Verify against
+  `/run/current-system`, not against git.
+- Do not convert the tree to the dendritic pattern (see "The dendritic pattern:
+  not used here") as a cleanup step, and never alongside another fix. It
+  re-sorts import order, which is what the `mkForce`/`lib.mkAfter`
+  bridge-and-renderer overrides on `s-nodus` currently rely on; a wrong winner
+  there takes a site's client L2 (and its Wi-Fi) down. If it is ever wanted, it
+  is a from-scratch rebuild of one disposable host first, with the effective
+  config diffed before and after.
+- Do not size `zramSwap.memoryPercent` as a fraction of *total* RAM on a host
+  that also hosts a fixed-size VM. s-nodus runs a 2048 MiB guest on 3.8 GiB and
+  sizes zram at 100%; `/sys/block/zram0/mem_limit` does not exist on that
+  kernel, so there is no ceiling.
+
+## Desired End State
+
+The repo should make these questions easy to answer:
+
+- Which machines exist?
+- Which profiles does each machine use?
+- Which packages are local to this flake?
+- Which overlays are active, and why?
+- Which modules are reusable outside this repo?
+- Which files are host-specific hardware or secrets glue?
+
+The next concrete action is step 0 above: make `nix fmt` enforce something, then
+clear the formatter drift and the two stashes before finishing the
+`library/01-general` split one host at a time.
+
+## Canonical realization content is absent: the renderer fleet is BLOCKED on an upstream contract
+
+Recorded 2026-11-21 while bringing the containerlab renderer's test suite into the
+HAT. This is the single architectural item that keeps the renderer fleet from
+being "a small shim around the realization schema", and it cannot be fixed
+inside a renderer.
+
+### What is proven
+
+- `network-renderer-containerlab-linux-backend` CI run 44933503740 is **red** on
+  exactly one test, `tests/test-raw-cpm-consumption.sh`:
+  `FAIL RR_RAW_CPM_INPUT`, hits `host-module.nix:control_plane_model`,
+  `flake.nix:control_plane_model`, `flake.nix:controlPlaneEnvelope`.
+- `network-realization-model`'s `canonical-bundle-content` check is red by
+  design, and states the consequence: a renderer that needs canonical content
+  fails loudly (`network-renderer-openconfig`, no `canonicalInterfaces`), while
+  the ones that read the plain CPM keep passing and cannot see that the
+  canonical field is missing.
+
+### Why this is BLOCKED rather than pending work
+
+Three facts pin it, each measured, not inferred:
+
+1. **The model forbids carrying canonical content.**
+   `network-realization-model/src/default.nix` asserts, as an invariant:
+   `candidate.network.data == cpm`, failing with
+   `NR_REALIZATION_INVENTED_SEMANTIC` otherwise. Emitting
+   `canonicalInterfaces` therefore trips the model's own invariant until that
+   identity rule is replaced.
+2. **The schema defines no canonical network shape.**
+   `network-realization-schema` fixes the bundle envelope (`kind`, `revision`,
+   required keys) and nothing else: `grep -r canonicalInterface` over it returns
+   no hits. There is no contract for a renderer to consume.
+3. **Coverage is single-rule.** `canonicalRecordsFor` maps `network.data` leaf
+   for leaf with `transformationRule = "cpm-identity-v1"`, and the coverage
+   invariants reject any other rule. Canonical objects would need their own rule
+   *and* their own coverage rows for every leaf they add.
+
+So the fix is a spec-first, three-repository contract change (schema shape →
+model emission and coverage rule → renderer consumption), plus the GAMP chain
+(FS-310 governs it). It must not be done from inside
+one renderer, and it must not be made green by adding the hits to the test's
+allowlist — the test says so explicitly, and doing it would leave the fleet
+"consuming the CPM with a validation wrapper around it".
+
+### What must not be done instead
+
+- Do not allowlist the containerlab hits. The test's own text forbids it; the
+  allowlist is for deliberate, documented exceptions and there is no canonical
+  content to switch to yet.
+- Do not have a renderer derive interfaces from the raw CPM to silence the scan.
+  That is the invention FS-310 and SMS-100 forbid, and the goal of the whole
+  exercise.
+
+### Consequence for acceptance
+
+The HAT client result (both sites, both families, cross-tenant Tang) does not
+depend on this item and passes today. The containerlab renderer's *correct
+consumption* criterion does, and stays red until the contract above is changed.
+
+### Evidence (verbatim, 2026-11-21)
+
+`network-renderer-containerlab-linux-backend` CI run 44933503740,
+`tests/test-raw-cpm-consumption.sh` (exit 1):
+
+```
+FAIL RR_RAW_CPM_INPUT: this renderer takes network semantics from the plain control-plane model.
+
+  hits:
+    host-module.nix:control_plane_model
+    flake.nix:control_plane_model
+    flake.nix:controlPlaneEnvelope
+
+  `controlPlaneEnvelope` is the producer's CPM, returned by
+  canonical.validateInput unchanged. `control_plane_model` is the same value
+  under its own name. Reading either is not consuming the canonical bundle:
+  it is consuming the CPM with a validation wrapper around it.
+```
+
+`network-realization-model`, check `canonical-bundle-content`:
+
+```
+FAIL canonical-bundle-content: the realized bundle carries no canonical network content.
+  bundle.network.data is the producer's CPM data unchanged (sites,
+  secret projections, version). It has no canonicalInterfaces, no
+  canonical routes, no canonical anything.
+```
+
+The two violations that pin the blocker:
+
+```
+src/default.nix:      _network =
+                        if candidate.network.data == cpm then true
+                        else fail "NR_REALIZATION_INVENTED_SEMANTIC" "/network/data"
+
+src/default.nix:      coverageInvariants = {
+                        classification = "realized";
+                        transformationRule = "cpm-identity-v1";
+                      };
+```
+
+`network-realization-schema`: `grep -rn canonicalInterface .` -> no matches.
+The schema fixes `kind`, `revision` and the required top-level keys only.
+
+Note on the scan's other two hits: `flake.nix` contains a negative fixture
+(`rawRejected`) that builds a bare CPM to prove it is rejected, and an assertion
+(`accepted.controlPlaneEnvelope.control_plane_model == bundle.network.data`)
+that records this very gap. Neither is a read of semantics, but only
+`host-module.nix:181` is an actual consumption site; the gate cannot pass while
+that one exists, because there is no canonical content to switch it to.
+
+### Progress since the first record, and the part that is still BLOCKED
+
+`network-control-plane-model` 8568ab6 now:
+
+- publishes `canonicalInterfaces` (target-qualified identity, IANA ifType,
+  `enabled`, canonical path), so a renderer can map modelled interface identity
+  instead of deriving it from a platform interface name; and
+- fixes the exit-route defect: a core's egress-only provider overlay and its
+  fabric p2p handoff no longer install competing defaults into the one shared
+  policy table. Measured before: `table 1003 0.0.0.0/0 metric 50 claimed by
+  overlay-wg-egress, p2p-core-nebula-upstream-selector`. The exit owns the
+  default; the handoff carries reachability to it. That is the mechanism of the
+  2026-11-21 live cobalt IPv6 exit failure.
+
+`network-renderer-containerlab-linux-backend` (and the other four renderers) are
+still BLOCKED on the rest of the contract: they read network semantics — routes,
+interfaces, targets — from `network.data`/`controlPlaneEnvelope`, which is the
+CPM with a validation wrapper. Publishing `canonicalInterfaces` removes one
+class of read; it does not canonicalize routes, targets or policy, and until
+those exist in the bundle a renderer cannot consume them without inventing.
+The open gate is `tests/test-raw-cpm-consumption.sh` (RR_RAW_CPM_INPUT).
+
+No allowlist was added to that test and no renderer was taught to reconstruct
+meaning from the raw CPM.
+
+### Verified CI state after the pin advance (2026-11-21)
+
+- `network-control-plane-model` 8568ab6: CI run 44947343820 `success`
+  (job `test suite` green; full local suite 274 PASS / 0 FAIL).
+- `network-site-esp` 8b6b45f: client HAT passes on both sites, both families,
+  `tang6` returns a signed payload.
+- Still red by design, and left red: `network-renderer-{nixos,nebula,wireguard,
+  containerlab-linux-backend,access-endpoint-nixos}` `test-raw-cpm-consumption.sh`
+  and `network-realization-model` `canonical-bundle-content`.
+
+The gate is not silenced: no allowlist entry was added, and the fix is the
+contract change described above (canonical routes/targets/policy in the bundle),
+not a renderer-side reconstruction.
+
+### The renderer gate is mis-specified as well as unmet
+
+While removing a genuinely dead producer read from
+`network-renderer-nixos` (`s88/ControlModule/lookup/render-inputs.nix`, commit
+324eeffb), the RR_RAW_CPM_INPUT scan showed what it actually matches in a current
+tree: `s88/ControlModule/api/debug-payload.nix` reports six hits, of which ONE is
+a read (`controlPlaneOut.control_plane_model.data`) and five are provenance
+strings such as
+
+    source = "controlPlaneOut.control_plane_model.data.*.trafficPathValidation.validPaths";
+
+Those strings record where a rendered value came from. A scan that counts them
+cannot be satisfied by an honest renderer: passing it requires deleting the
+provenance it is supposed to preserve. So the gate needs a decision -- match code
+reads only (strip comments and string literals), or accept that provenance
+strings are not consumption -- before any renderer can pass it honestly.
+
+This is recorded as BLOCKED rather than patched, because changing the matcher to
+make the five strings stop counting is the same "adjust the test" move that was
+reverted for the S88 audit: the finding must be decided by the owner, not by
+whoever wants a green run.
+
+### Fleet hygiene fix landed; renderer gate still BLOCKED
+
+- `network-labs` 34071ccd: the no-private-reference guard now forbids BOTH
+  private repository names (it only knew one, which is how the private site
+  harness was named in a public GAMP document), and the document describes the
+  harness instead of naming it. CI 44949737196 success.
+- `network-renderer-nixos` 324eeffb: removed an inventory fallback that read the
+  producer artifact but could never fire (no producer emits that member). The
+  RR_RAW_CPM_INPUT gate is still red for a genuine read, and for provenance
+  strings it counts as reads — pending the owner's decision recorded above.
+
+### Per-relation policy routes share one table: the renderer gate's real cause
+
+Measured on `single-wan` (control-plane model, `access-admin` p2p interface):
+
+    dst 10.20.10.0/24  via 10.10.0.1  tableId null  metric null  relationId null
+    dst 10.20.10.0/24  via 10.10.0.1  tableId null  metric 40    relationId null
+    dst 10.20.10.0/24  via 10.10.0.1  tableId null  metric null  relationId null
+
+and the tenant interface carries `10.20.15.0/24` twice. The containerlab
+renderer reports these as one authority with several next hops and refuses the
+site (`FS-310: conflicting-next-hop`), which is why five
+renderer repos are red.
+
+Attempted fix, and why it is wrong: dedupe the emitted tuple
+(destination, next hop, table, metric). It looks right — two identical
+`ip route replace` commands — but it removes routes the model requires:
+`FS-370` then fails with "policy/DS per-lane
+return-path missing". So those routes ARE distinct selection authorities that
+`routeKey` keeps on purpose (relation identity), and the defect is one layer
+down: each relation's route is emitted with `tableId: null`, so several
+authorities share one policy table and collapse into one command.
+
+The fix therefore belongs in the table/lane assignment: a per-relation policy
+route must carry its own table (or an explicit multipath member set), which is
+FS-315's "each selection authority carries its own policy table or lane
+relation". That is a producer-side modelling change, and it needs the spec item
+to say which relation gets which table before it can be implemented.
+
+Reverted; the control-plane model is back to 274 PASS / 0 FAIL.
+
+### The modelled multipath behaviour is dropped between intent and renderer
+
+The `single-wan` conflicts are not missing data — the model *declares* multipath
+and nothing downstream carries it:
+
+- intent vocab: `network-labs/examples`
+  declares `behaviors = [ "equal-cost-multipath" ]` with `selects = [...]`, and
+  says outright that "the concurrent equal-cost behavior is declared, not
+  inferred from the member count".
+- forwarding model: `implementation/lib/routing/site-routing.nix` consumes the
+  behaviours list but only asks whether `"bgp"` is present; a site whose only
+  behaviour is equal-cost-multipath runs the base static scheme and the
+  declaration is discarded.
+- control-plane model: `grep -rn equal-cost-multipath src` returns nothing.
+- renderer: `clabgen/s88/CM/linux_routes.py` has
+  `_has_explicit_multipath_authority(...)` returning `False`, documented as
+  "Currently no multipath authority mechanism exists; this is a construction stub
+  that returns False until the upstream contract is implemented."
+
+So the chain is: declared in intent -> normalized into node behaviours -> dropped
+at the forwarding model -> never emitted by the CPM -> renderer stubs it out and
+rejects the site with `conflicting-next-hop`.
+
+The fix is the contract FS-315 already implies ("one route-selection authority
+shall have one modeled semantic next-hop set ... unless explicit multipath policy
+names the complete authorized member set"): the CPM must emit that member set
+from the declared behaviour, and the renderer must consume it instead of returning
+False. It cannot be inferred from route multiplicity — the intent explicitly
+forbids inferring it from the member count.
+
+### Renderer state after the CPM 48a63ae advance (verified via CI)
+
+Reduced to one gate in four of the five renderers:
+
+| repo | remaining failure |
+|---|---|
+| network-renderer-containerlab-linux-backend | `test-raw-cpm-consumption.sh` (RR_RAW_CPM_INPUT) |
+| network-renderer-nebula | `test-raw-cpm-consumption.sh` (RR_RAW_CPM_INPUT) |
+| network-renderer-wireguard | `test-raw-cpm-consumption.sh` (RR_RAW_CPM_INPUT) |
+| network-renderer-access-endpoint-nixos | `test-raw-cpm-consumption.sh` (RR_RAW_CPM_INPUT) |
+| network-renderer-nixos | SMS-060, SMS-020, RR_RAW_CPM_INPUT |
+
+Fixed and pushed this round:
+
+- containerlab `220c5bb`: the per-node `exec` list now carries one route per
+  (family, table, destination). The dedupe has to happen at the emitted topology
+  (`render_topology`), because the two writers are different modules and the
+  duplicates only coexist in the final exec list; it is token-based because the
+  list quotes `sh -c` payloads as `'"'"'` and `re.compile` trips the
+  dynamic-code guard (FS-310).
+- containerlab `86c57aa`: removed interface-name literals I had introduced in
+  docstrings (SMS-040 forbids them) — my own regression, confirmed against a
+  worktree at HEAD.
+- wireguard `de5916d`: two peers claiming one prefix on one interface is
+  refused with the SMS-022 diagnostic (it previously emitted both).
+
+Attempted and reverted in `network-renderer-nixos` (kept as history, reverted in
+`991048f4`): a cross-interface dedupe of `(family, table, destination, metric)`.
+It fixed SMS-060 (`537 rendered policy routes across 8 container(s) … no
+duplicated occurrence`) but broke three tests that pass at HEAD —
+`FS-540-…-SMS-040`, `test-transit-endpoint-return-routes`,
+`test-upstream-selector-core-main-routes` — because identical prefixes on several
+interfaces are legitimate for transit and upstream paths. A narrower variant
+(only drop a route whose `Table` differs from the interface's own allocation)
+keeps SMS-060 green and transit green but breaks the same two, so the
+discriminator is not the table alone; it is the lane relation the canonical
+record names.
+
+### The nixos renderer duplicate is a multipath choice, not a duplicate
+
+Two more predicates were measured on `network-renderer-nixos` SMS-060 and both
+are wrong, so both were reverted:
+
+1. Drop a route whose `Table` differs from the owning interface's allocation.
+   SMS-060 PASS and transit PASS; `FS-540-…-SMS-040` and
+   `test-upstream-selector-core-main-routes` FAIL. Those tests need a route
+   materialized into a table the interface does not itself allocate.
+2. Drop a route that is an exact duplicate including `Gateway`. SMS-040 PASS,
+   upstream PASS, transit FAIL, SMS-060 FAIL.
+
+Together they settle what the SMS-060 duplicate is: the two primitives carry
+**different next hops** for one (family, table, destination) — a multipath
+choice, not a repeated record. A renderer may not pick a member, and the model
+does not name one (the declared `equal-cost-multipath` behaviour is dropped by
+`network-forwarding-model/site-routing.nix`, which reads only `bgp`). So the fix
+belongs upstream: emit the member set for the declared behaviour, or select one
+member per (prefix, lane) — the same contract item recorded earlier.
+
+Renderer gates remaining: `RR_RAW_CPM_INPUT` in five repos, plus this SMS-060 and
+SMS-020 in `network-renderer-nixos`.
+
+BLOCKED: the remaining renderer gates need the upstream multipath member set
+(the declared `equal-cost-multipath` behaviour is dropped by
+`network-forwarding-model/site-routing.nix`) and canonical routes/targets for
+`RR_RAW_CPM_INPUT`. Neither can be decided in a renderer.
+
+### network-renderer-openconfig is green (2026-11-22)
+
+`5eb5c1a` advanced two inputs and the suite passes, including
+`PASS FS-310 (10 canonical interface(s) published for 5
+runtime target(s))`:
+
+- network-control-plane-model `7f33773` -> `48a63ae` (publishes
+  `canonicalInterfaces`; the old pin produced "carries 5 runtime target(s) but
+  publishes no canonicalInterfaces");
+- network-labs `b3c5b4e` -> `34071ccd` (the pinned FS-230 fixture predates
+  the FS-322 scope migration and still carried `from.uplinks`, rejected by
+  network-compiler/lib/correctness/policy/external-selector.nix as
+  E_SUPERSEDED_CONTRACT).
+
+Remaining red: containerlab, nebula, wireguard, access-endpoint (each only
+RR_RAW_CPM_INPUT) and the nixos renderer (that plus SMS-060/SMS-020). All of them
+need canonical routes/targets in the bundle, and the nixos SMS-060 additionally
+needs the multipath member set that the forwarding model never emits. BLOCKED on
+that upstream contract; no renderer-side workaround has been kept.
+
+### Canonical surface complete for the renderer fleet (2026-11-22)
+
+`network-control-plane-model` now publishes, beside each other and all CI-green:
+
+| key | what it carries | consumer proven |
+|---|---|---|
+| `canonicalInterfaces` | target-qualified interface identity + IANA ifType | openconfig (green, 5eb5c1a) |
+| `canonicalRoutes` | target, interface, runtimeIfName, sourceKind, policyOnly, family, dst, gateway, tableId, metric, kind, deploymentHost | containerlab (green, d9b166b) |
+| `canonicalWireGuard` | providers + providerContracts.wireguard | wireguard (green, fc2cdcd) |
+| `canonicalSites` | overlay facts per site, incl. each overlay's complete record (`facts`) | wireguard |
+| `canonicalRuntimeTargets` | enterprise, site, target, role, placementHost, logicalNode, containers | nebula (next) |
+
+Each is a projection of the producer's own values, so none can disagree with the
+model it came from. The pattern that has worked three times: publish the slice,
+consume it in the renderer, and the RR_RAW_CPM_INPUT gate passes without being
+loosened.
+
+Remaining: nebula (consume canonicalSites + canonicalRuntimeTargets, migrate its
+ten fixtures), access-endpoint (needs its own slice), nixos renderer (SMS-060
+multipath member set; SMS-020 fails identically at HEAD).
+
+### Renderer canonicalization: what worked, and the two traps (2026-11-22)
+
+Three renderers are now green on canonical content, each verified by CI:
+
+| renderer | commit | consumes |
+|---|---|---|
+| network-renderer-openconfig | 5eb5c1a | `canonicalInterfaces` |
+| network-renderer-containerlab-linux-backend | d9b166b / 3bc12db | `canonicalRoutes` |
+| network-renderer-wireguard | fc2cdcd | `canonicalSites` + `canonicalWireGuard` |
+
+Production side, all CI-green in network-control-plane-model: `canonicalInterfaces`,
+`canonicalRoutes` (6e56f39, 38103bb), `canonicalWireGuard` (d77d073 + 847af4e),
+`canonicalSites` incl. per-overlay `facts` (c016c19, bbb7782),
+`canonicalRuntimeTargets` incl. realized `interfaces` (02099bd, f6c35c7).
+
+Two traps, both measured, that explain why the remaining three renderers keep
+failing at their fixtures rather than at their source:
+
+1. **`compileAndBuildFromPaths` short-circuits.** When the input is a
+   renderer-input payload it returns `rendererInputPassThrough`, so the canonical
+   keys are never added. Measured on FS-540's `intent-test-clients.nix`:
+   `control_plane_model` keys are `[data, deployment, meta, realization, render]`
+   -- no `canonical*`. A renderer cannot consume canonical collections from such
+   a fixture no matter what the producer publishes.
+
+2. **A projection must be shape-defensive.** Flattening
+   `data.<ent>.<site>.endpointAssignment` in an assembly helper broke 48 of 274
+   CPM tests, because fixtures carry arbitrary site shapes. Reverted.
+
+Remaining, per renderer:
+
+- **nebula**: needs the canonical site model in full (its plan reads
+  node-level `dynamicFirewallCidrs` / `unsafeRoutes`, overlay runtime nodes);
+  small slices are provably insufficient after four attempts.
+- **access-endpoint**: needs endpoint assignments published from the build that
+  produced the model (not a pass-through payload), and its fixtures moved from
+  `.data.<ent>.<site>.endpointAssignment` to the artifact-level
+  `endpointAssignment`. FS-720's check 1c only requires
+  the source to consume endpoint assignments, so this is not a spec conflict.
+- **nixos renderer**: `canonicalRoutes` is available; SMS-060 needs the multipath
+  member set that `network-forwarding-model/.../site-routing.nix` drops (it reads
+  `behaviors` only for `bgp`), and SMS-020 fails identically at HEAD.
+
+### Final state of the renderer canonicalization (2026-11-22, end of session)
+
+Green, each verified by CI after consuming canonical content (no gate loosened):
+
+| renderer | commit | consumes |
+|---|---|---|
+| network-renderer-openconfig | 5eb5c1a | canonicalInterfaces |
+| network-renderer-containerlab-linux-backend | d9b166b / 3bc12db | canonicalRoutes |
+| network-renderer-wireguard | fc2cdcd | canonicalSites + canonicalWireGuard |
+
+Producer (`network-control-plane-model`, 274 PASS / 0 FAIL throughout):
+canonicalInterfaces, canonicalRoutes, canonicalWireGuard, canonicalSites (each
+entry carries the overlay's complete record in `facts`), canonicalRuntimeTargets
+(each entry carries the target's complete record in `facts`), all built on BOTH
+assembly paths after 6591f72.
+
+Three renderers remain red, and the reason is now precise for each:
+
+- **nebula** -- five attempts. Even with every canonical collection and full
+  `facts` published, and with fixtures adapted, its plan still resolves
+  `plan.nodes` from site-level structure that the canonical collections do not
+  express. Fixing it needs either a designed canonical *site* record (not a
+  rename of the model) or rewriting the plan to iterate
+  `canonicalRuntimeTargets` directly. Both are renderer design work.
+- **access-endpoint** -- needs endpoint assignments published from the building
+  assembly plus four fixtures moved to artifact-level `endpointAssignment`;
+  FS-720's check 1c is an OR over names, so this is not a spec conflict.
+- **nixos renderer** -- needs the multipath member set that
+  network-forwarding-model/.../site-routing.nix drops (it reads `behaviors` only
+  for `bgp`); SMS-020 fails identically at HEAD.
+
+BLOCKED on renderer design decisions (nebula) and on porting fixture inputs in
+the same commits as the source changes (access-endpoint), plus the multipath
+member set (nixos renderer). No gate was loosened and no renderer was taught to
+invent meaning at any point in this session.

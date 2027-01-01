@@ -7,7 +7,7 @@ let
   inherit (config.local.llmClients.agentModel) environment;
   # Change this one value to extend or shorten every router-bot timer. The
   # expiry unit disables the timers at this instant; it never deletes them.
-  routerBotEndDate = "2027-12-31 00:00:00";
+  routerBotEndDate = "2027-01-01 00:00:00";
 in
 {
   # Job panes (and their tee/pi children) are owned by this long-lived tmux

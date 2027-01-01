@@ -7,10 +7,9 @@
 #
 # Deliberate choices:
 #
-#   * rsync (not tar/restic): the target is an NFS export squashed to the
-#     dedicated NAS backup account. We copy content, permissions, mtimes, symlinks and hard
-#     links (`-rltpH`), which is what a restore needs; ownership stays mapped to
-#     the export account.
+#   * rsync (not tar/restic): the target is a CIFS share. It has no xattrs and
+#     no POSIX ACLs, so `-X`/`-A` would make every run fail. We copy content,
+#     mtimes and hard links (`-rltH`), which is what a restore needs.
 #   * `--delete` per source, never across the tree: removing a file locally must
 #     remove it from the snapshot, but a source that fails to mount must never
 #     let rsync delete the backup. Hence the `[ -d "$src" ]` guard and a
@@ -55,7 +54,13 @@ let
     if [ -d ${esc source.path} ]; then
       echo "== ${source.name} <- ${source.path}"
       ${pkgs.coreutils}/bin/install -d -m 0750 ${esc "${cfg.nasRoot}/${cfg.cluster}/${source.name}"}
-      ${pkgs.rsync}/bin/rsync -rltpH --numeric-ids --delete --delete-delay \
+      # No `-l`: CIFS cannot create symlinks, and some are pointers that only
+      # resolve inside the guest (the k3s node/agent token links into
+      # /var/lib/rancher), which makes `--copy-unsafe-links` fail with "symlink
+      # has no referent". Skipping links keeps the run honest: the data that
+      # matters (datastore snapshot, TLS material, volumes, mail) is regular
+      # files, and the links a guest needs are re-created at boot.
+      ${pkgs.rsync}/bin/rsync -rtH --numeric-ids --delete --delete-delay \
         --exclude='*.sock' \
         --info=stats1 \
         ${lib.concatMapStrings (pattern: "--exclude=${esc pattern} ") source.exclude} \
@@ -132,11 +137,12 @@ in
         exec 9>/run/nas-backup.lock
         ${pkgs.util-linux}/bin/flock -n 9 || { echo "another snapshot is running" >&2; exit 0; }
         ${pkgs.util-linux}/bin/mountpoint -q ${esc cfg.mountPoint} || { echo "error: ${cfg.mountPoint} is not a mountpoint" >&2; exit 1; }
-        # Only the NFS export is a valid backup target; a bare mountpoint or a
-        # leftover other filesystem must fail instead of capturing local state.
+        # The kernel reports the SMB dialect from the mount options, so a
+        # working share shows up as cifs, smb2 or smb3 depending on the
+        # negotiated version; anything else at that path is not the NAS.
         case "$(${pkgs.coreutils}/bin/stat -f -c %T ${esc cfg.mountPoint})" in
-          nfs|nfs4) ;;
-          *) echo "error: ${cfg.mountPoint} is not an NFS mount" >&2; exit 1 ;;
+          cifs|smb2|smb3) ;;
+          *) echo "error: ${cfg.mountPoint} is not an SMB mount" >&2; exit 1 ;;
         esac
         ${lib.concatMapStrings backupOne cfg.sources}
         echo "snapshot finished: ${cfg.nasRoot}/${cfg.cluster}"

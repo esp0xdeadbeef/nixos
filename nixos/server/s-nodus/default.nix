@@ -27,7 +27,6 @@ let
   builderCacheKeyFor = host: lib.removeSuffix "\n" (
     lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/builder-cache/${host}.pub")
   );
-  cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
 in
 {
   imports = [
@@ -62,7 +61,6 @@ in
     # interactive user through it; s-nodus does not import
     # profiles.nixos.base.default, which would normally pull this in).
     (relativeRepo.module "modules/nixos/local-users.nix")
-    (relativeRepo.module "modules/nixos/container-cross-build.nix")
 
     # Join the nebula overlay (100.64.0.18) so s-nodus can reach -- and
     # offload builds to -- the fleet's remote builders, and read secrets via
@@ -88,19 +86,24 @@ in
     # Host-level Wi-Fi AP (MT7996), reusing the cobalt AP-VM implementation.
     ./wifi-ap.nix
 
+    # Run the aarch64 cobalt router VM here (see ./vm-host.nix for why this is
+    # a single-instance config rather than the shared fleet inventory).
+    inputs.nixos-shell-vm-manager.nixosModules.default
+    ./vm-host.nix
+
     # Cobalt Tang (NBDE) as a host container instead of a nixos-shell VM.  The
     # VM only ever wrapped this container and cost a whole QEMU process
     # (250 MiB resident + 413 MiB swapped, 2 vCPU) for a ~25 MiB daemon on a
-    # 4-core / 3.8 GiB board that also hosts the cobalt router.  Its key
+    # 4-core / 3.8 GiB board that also hosts s-router-cobalt-new.  Its key
     # database lives on /persist (not SOPS) so rotation is a file operation.
     ./tang.nix
 
-    # Production cobalt router as host containers, rendered from the
-    # production model through the pinned -prod network-* inputs.
-    ./cobalt-router.nix
+    # Trial boot entry: runs the candidate cobalt router in place of production
+    # and reboots back to the default entry when the window ends.
+    ./cobalt-router-new.nix
 
-    # Alert-only check that the rendered core WAN veth is attached to the
-    # provider bridge.
+    # Host-side attachment of a container's WAN veth to the provider bridge.
+    # Disabled by default; only the container shape (cobalt-router-new) enables it.
     ./wan-anchor.nix
 
     # The board's USB-serial console adapter (04d9:b534) needs an explicit
@@ -125,6 +128,24 @@ in
 
   networking.hostName = lib.mkForce name;
 
+  # Build the `cobalt-router-new` trial boot entry again.
+  #
+  # The module's own default stays `false` (cobalt-router-new.nix:267) because
+  # the specialisation is only sound once the renderer publishes
+  # `canonicalFirewallRules` for the container target. Enabling it here, at the
+  # host site, keeps that conservative default intact for any other consumer of
+  # the module while opting THIS host in.
+  #
+  # Before this is deployed, confirm two things that the disable-note in
+  # cobalt-router-new.nix:273-288 made preconditions:
+  #   1. the pinned renderer chain no longer aborts with
+  #      FS-310 (missing `canonicalFirewallRules`);
+  #   2. `nixosConfigurations.s-nodus` still EVALUATES and BUILDS -- the whole
+  #      host closure is blocked by an eval failure here, not just the entry.
+  # Re-run `nix build .#nixosConfigurations.s-nodus.config.system.build.toplevel`
+  # after any renderer bump; a plain reboot never selects this entry.
+  local.cobaltRouterNew.enableSpecialisation = true;
+
   # The board carries many managed bridges whose members are often carrier-less
   # (AP radios before hostapd starts, the cobalt LAN/WAN taps, the dmz/vpn
   # planes). systemd-networkd-wait-online treats every managed link as required
@@ -147,7 +168,7 @@ in
 
   local.internetGuard.enable = true;
 
-  # 4 cores is very little for a box that also forwards a 10G WAN.
+  # 4 cores is very little for a box that also forwards a 10G WAN into a VM.
   # Measured with `nix run nixpkgs#fast` on the live prod router:
   #   schedutil : 682-779 Mbps down / 626-627 up
   #   performance: 836 Mbps down / 658 up   (12 ms, best of all variants)
@@ -158,7 +179,7 @@ in
   # Local fabric capacity, measured 2026-11-05 with iperf3 between netns pairs
   # on the board itself (no WAN involved), 4 parallel streams:
   #   veth pair:                     8.97 Gbits/sec
-  #   via the rendered LAN bridges:   8.84 Gbits/sec
+  #   via br-cobalt-lan (L2 paths):   8.84 Gbits/sec
   # eth1/eth2 negotiate speed=10000 with 0 tx_errors.
   # So the hardware, kernel and bridge paths do ~9 Gbps: the router is not the
   # bottleneck. Against internet test endpoints the same box managed only
@@ -213,9 +234,9 @@ in
       sopsFile = relativeRepo.sourcePath "secrets/s-nodus.yaml";
     });
 
-  # s-nodus is a server-class client: it offloads cross builds to the x86_64
-  # builder fleet (s-sigma/s-tau and the x86_64 laptops); there are no
-  # aarch64-linux builders.
+  # s-nodus is a server-class client: it may offload to the whole builder
+  # fleet (s-sigma/s-tau, both serving aarch64-linux), unlike a laptop, which
+  # never uses another laptop as a builder.
   local.nix.remoteBuilderClient.class = "server";
 
   # s-sigma signs everything it realises with its binary-cache key, so a
@@ -226,7 +247,6 @@ in
   # (secrets/s-sigma-root.yaml, nix-cache-signing-key).
   local.nix.remoteBuilderClient.trustedBuilderKeys = [
     (builderCacheKeyFor "s-sigma")
-    cacheIdentities.caches.fleet.publicKey
   ];
 
   # s-sigma substitutes from cache.numtide.com, so the closure it hands us
@@ -262,8 +282,8 @@ in
   # Interfaces are NOT listed here: s-nodus expresses its whole network as
   # systemd-networkd netdevs/networks (./cobalt-bridges.nix, ./network.nix,
   # ./wifi-ap.nix), and nix-topology's systemd-network extractor derives the
-  # interface graph -- the mxl_* jacks, the rendered trunk/tenant bridges and
-  # VLAN children -- from those units directly.  Repeating them below would
+  # interface graph -- the mxl_* jacks, the vlan20/30/50 netdevs, br-cobalt-lan
+  # and its members -- from those units directly.  Repeating them below would
   # create a second source of truth that silently drifts from the netdevs that
   # actually exist on the board.
   #
@@ -271,9 +291,9 @@ in
   # peers of those interfaces.  The board itself does not route -- the cobalt
   # router VM does (see the overview at the top of ./default.nix) -- so the
   # host-side uplink is lan5 (DHCP, carries the nebula underlay), and the
-  # bridges are the host side of the rendered router containers
-  # (./cobalt-router.nix); those nodes and their connections are declared by the
-  # renderer's topology output.
+  # bridges are taps into the guest listed in ./vm-host.nix.  Those are nodes
+  # owned by the VMs' own topology blocks; the connections are declared there,
+  # where the guest's NIC names are known.
   local.topology = {
     enable = true;
     hardwareInfo = "Banana Pi BPI-R4 Pro 4E (MediaTek MT7988A, 4x Cortex-A73, 4 GiB)";
@@ -287,22 +307,21 @@ in
   # decrypted and nebula-mesh has no config to start with.
   profiles.impermanence.minimal.enable = true;
 
-  # Serial console + SSH (password-login profile enables sshd).
-  # sshd/gssapi/key-auth all off, so this is key-only for deadbeef, using the
-  # explicit operator key list below. Root login is key-only and limited to
-  # s-agents.
+  # Serial console + SSH (password-login profile enables sshd with
+  # PermitRootLogin = "no"). sshd/gssapi/key-auth all off, so this is key-only
+  # for deadbeef, using the explicit operator key list below.
   services.getty.autologinUser = "root";
   users.users.root.initialPassword = "changeme"; # change on first login
 
-  services.openssh.settings.PermitRootLogin = "prohibit-password";
-  users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysFor "s-agents";
-
-  # Operator laptops plus the declared autonomous s-agents worker may log in.
-  # Other agent hosts must not add themselves; keep this list explicit so a
-  # shared profile cannot silently re-grant another host.
+  # No root keys and no PermitRootLogin override: root SSH stays disabled
+  # (password-login profile) by design -- deadbeef is in wheel with NOPASSWD
+  # sudo below, so root access is unnecessary.
+  # Only the operator laptops (l-esp, l-portal) may log in to s-nodus.
+  # s-agents, s-sigma and s-tau must not be able to add themselves for SATs;
+  # the operator is present for SAT runs. Keep this list explicit so a shared
+  # profile cannot silently re-grant another host.
   users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-sigma" "s-agents" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" ];
 
   # deadbeef in wheel so the sudo-nopasswd profile (NOPASSWD for group wheel)
   # grants passwordless sudo -- same arrangement as l-envil.
@@ -341,11 +360,25 @@ in
   # unless the flakes experimental feature is enabled.
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
-  # Mandatory remote builds: the board never builds locally (max-jobs = 0).
-  # All builds are cross closures with system=x86_64-linux dispatched to the
-  # x86_64 remote builders (s-sigma/s-tau) and copied back signed. No aarch64
-  # builder or binfmt is available on the fleet.
-  nix.settings.max-jobs = 0;
+  # Mostly-remote builds, with a small local allowance.
+  #
+  # The board has 4 Cortex-A73 cores and 4 GiB of RAM, and the QEMU-inclusive
+  # closures it needs (nixos-shell-vm-manager pulls in qemu -> spice/gtk) are
+  # far beyond what it can build locally -- an attempt gets SIGKILLed by the OOM
+  # killer.  Those must go to the ssh-ng builders from
+  # profiles.nixos.nix.remote-builder-client.
+  #
+  # max-jobs was 0, which sends EVERY derivation to the builders.  That is
+  # wrong during bootstrap: the builders are reached over nebula, nebula needs
+  # the secrets, and the secrets need a rebuild -- so with no builder reachable
+  # the board cannot rebuild itself at all, not even the trivial config
+  # derivations (users-groups.json, vconsole.conf).
+  #
+  # A small allowance lets those tiny derivations build locally while the large
+  # ones still go remote on their own merits (they are far slower to build than
+  # to send), and a local rebuild now works before nebula is up.  Swap is sized
+  # for it: a 64 GiB file on the NVMe root plus zram, see swapDevices below.
+  nix.settings.max-jobs = 2;
 
   # Evaluation of the network-* pipeline happens on this host and needs more
   # memory than the board's 4 GiB: it peaks around 3.3 GiB and an on-board

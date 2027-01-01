@@ -222,39 +222,6 @@ let
         }
       ];
     }
-
-    {
-      name = "cluster-api";
-      match = [
-        {
-          proto = "tcp";
-          dports = [ 6443 ];
-          family = "any";
-        }
-      ];
-    }
-
-    {
-      name = "context-egress-proxy";
-      match = [
-        {
-          proto = "tcp";
-          dports = [ 3128 8080 ];
-          family = "any";
-        }
-      ];
-    }
-
-    {
-      name = "context-backup";
-      match = [
-        {
-          proto = "tcp";
-          dports = [ 873 ];
-          family = "any";
-        }
-      ];
-    }
   ];
 
   # A tenant's outbound internet permission, as a bounded FS-180 tuple.
@@ -607,30 +574,6 @@ in
       required = true;
       interface = "vlan2";
       purpose = "hardware-management";
-    };
-    contextSegmentation = {
-      schema = "gamp-workload-context-intent-v1";
-      zones = [ "platform" "client-sandbox" ];
-      trafficClasses = [ "workload-exec" "context-ingress" "context-egress-proxy" "context-backup" "cluster-api" ];
-      contexts = [
-        { name = "private"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "neon-clients"; egress = "proxy"; ingress = "edge"; }
-        { name = "business"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "neon-svc"; egress = "proxy"; ingress = "edge"; }
-        { name = "shared-profiles"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "neon-iot-srv"; egress = "proxy"; ingress = "edge"; }
-        { name = "operator"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "neon-mgmt"; egress = "proxy"; ingress = "operator"; }
-        { name = "client"; kind = "client-sandbox"; zone = "client-sandbox"; trafficClass = "workload-exec"; tenant = "neon-dmz"; egress = "proxy"; ingress = "edge"; }
-      ];
-      siteRelations = [
-        { id = "neon-private-to-cobalt-private"; fromSite = "neon"; fromContext = "private"; toSite = "cobalt"; toContext = "private"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "neon-business-to-cobalt-business"; fromSite = "neon"; fromContext = "business"; toSite = "cobalt"; toContext = "business"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "neon-shared-profiles-to-cobalt-shared-profiles"; fromSite = "neon"; fromContext = "shared-profiles"; toSite = "cobalt"; toContext = "shared-profiles"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "neon-operator-to-cobalt-operator"; fromSite = "neon"; fromContext = "operator"; toSite = "cobalt"; toContext = "operator"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "neon-client-to-cobalt-client"; fromSite = "neon"; fromContext = "client"; toSite = "cobalt"; toContext = "client"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "neon-private-to-business"; fromSite = "neon"; fromContext = "private"; toSite = "neon"; toContext = "business"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "neon-business-to-private"; fromSite = "neon"; fromContext = "business"; toSite = "neon"; toContext = "private"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "neon-client-to-private"; fromSite = "neon"; fromContext = "client"; toSite = "neon"; toContext = "private"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "neon-private-to-client"; fromSite = "neon"; fromContext = "private"; toSite = "neon"; toContext = "client"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "neon-operator-to-shared-profiles"; fromSite = "neon"; fromContext = "operator"; toSite = "neon"; toContext = "shared-profiles"; trafficClass = "context-ingress"; action = "allow"; reason = "operator-managed-shared-profiles"; }
-      ];
     };
 
     communicationContract = {
@@ -1377,30 +1320,6 @@ in
       required = true;
       interface = "vlan10";
       purpose = "hardware-management";
-    };
-    contextSegmentation = {
-      schema = "gamp-workload-context-intent-v1";
-      zones = [ "platform" "client-sandbox" ];
-      trafficClasses = [ "workload-exec" "context-ingress" "context-egress-proxy" "context-backup" "cluster-api" ];
-      contexts = [
-        { name = "private"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "cobalt-clients"; egress = "proxy"; ingress = "edge"; }
-        { name = "business"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "cobalt-svc"; egress = "proxy"; ingress = "edge"; }
-        { name = "shared-profiles"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "cobalt-iot-srv"; egress = "proxy"; ingress = "edge"; }
-        { name = "operator"; kind = "platform"; zone = "platform"; trafficClass = "workload-exec"; tenant = "cobalt-mgmt"; egress = "proxy"; ingress = "operator"; }
-        { name = "client"; kind = "client-sandbox"; zone = "client-sandbox"; trafficClass = "workload-exec"; tenant = "cobalt-dmz"; egress = "proxy"; ingress = "edge"; }
-      ];
-      siteRelations = [
-        { id = "cobalt-private-to-neon-private"; fromSite = "cobalt"; fromContext = "private"; toSite = "neon"; toContext = "private"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "cobalt-business-to-neon-business"; fromSite = "cobalt"; fromContext = "business"; toSite = "neon"; toContext = "business"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "cobalt-shared-profiles-to-neon-shared-profiles"; fromSite = "cobalt"; fromContext = "shared-profiles"; toSite = "neon"; toContext = "shared-profiles"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "cobalt-operator-to-neon-operator"; fromSite = "cobalt"; fromContext = "operator"; toSite = "neon"; toContext = "operator"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "cobalt-client-to-neon-client"; fromSite = "cobalt"; fromContext = "client"; toSite = "neon"; toContext = "client"; trafficClass = "any"; action = "deny"; reason = "cross-site-context-isolation"; }
-        { id = "cobalt-private-to-business"; fromSite = "cobalt"; fromContext = "private"; toSite = "cobalt"; toContext = "business"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "cobalt-business-to-private"; fromSite = "cobalt"; fromContext = "business"; toSite = "cobalt"; toContext = "private"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "cobalt-client-to-private"; fromSite = "cobalt"; fromContext = "client"; toSite = "cobalt"; toContext = "private"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "cobalt-private-to-client"; fromSite = "cobalt"; fromContext = "private"; toSite = "cobalt"; toContext = "client"; trafficClass = "any"; action = "deny"; reason = "cross-context-isolation"; }
-        { id = "cobalt-operator-to-shared-profiles"; fromSite = "cobalt"; fromContext = "operator"; toSite = "cobalt"; toContext = "shared-profiles"; trafficClass = "context-ingress"; action = "allow"; reason = "operator-managed-shared-profiles"; }
-      ];
     };
 
     communicationContract = {

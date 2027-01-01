@@ -30,21 +30,6 @@ in
 
   local.tiling.generated.sway.windowRules = ''
     ${commonWindowRules}
-    for_window [app_id="google-chrome"] move container to workspace 2
-    for_window [app_id="Google-chrome"] move container to workspace 2
-    for_window [app_id="chromium"] move container to workspace 2
-    for_window [app_id="Chromium"] move container to workspace 2
-    for_window [app_id="Spotify"] move container to workspace 4
-    for_window [app_id="spotify"] move container to workspace 4
-    for_window [app_id="firefox"] move container to workspace 8
-    for_window [app_id="Firefox"] move container to workspace 8
-    for_window [app_id="Navigator"] move container to workspace 8
-    for_window [app_id="dropbox"] move container to workspace 10
-    for_window [app_id="Dropbox"] move container to workspace 10
-    for_window [app_id="Maestral"] move container to workspace 10
-    for_window [app_id="maestral"] move container to workspace 10
-    for_window [app_id="discord"] move container to workspace 5
-    for_window [class="discord"] move container to workspace 5
     ${lib.optionalString hasTeams (teamsWindowRule ''app_id="teams-for-linux"'')}
   '';
 }

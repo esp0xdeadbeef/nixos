@@ -356,7 +356,7 @@ in
       v6_line=$(${pkgs.iproute2}/bin/ip -6 -o addr show dev enp1s0 scope global | ${pkgs.coreutils}/bin/head -n1)
       set -- $v6_line
       v6_addr="''${4%%/*}"
-      listen_args="--listen $v4_addr@53 --listen ${config.local.etcd.preprod.ip}@53"
+      listen_args="--listen $v4_addr@53 --listen ${config.local.etcd.ip}@53"
       if [ -n "$v6_addr" ]; then
         listen_args="$listen_args --listen $v6_addr@53"
       fi

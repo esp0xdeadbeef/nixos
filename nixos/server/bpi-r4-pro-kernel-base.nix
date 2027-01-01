@@ -52,62 +52,6 @@ in
         sdlSupport = false;
         gtkSupport = false;
       };
-
-      spandsp3 = prev.spandsp3.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-        postPatch =
-          (old.postPatch or "")
-          + ''
-            substituteInPlace src/Makefile.am \
-              --replace-warn '$(CC_FOR_BUILD) -o make_' '$(CC_FOR_BUILD) -I${prev.lib.getDev prev.libtiff}/include -I${prev.lib.getDev prev.libjpeg}/include -I${prev.lib.getDev prev.libxml2}/include -I${prev.lib.getDev prev.libxml2}/include/libxml2 -I${prev.lib.getDev prev.audiofile}/include -I${prev.lib.getDev prev.libsndfile}/include -o make_'
-          '';
-      });
-
-      # Container packages under cross include yascreen, whose Makefile.main
-      # calls bare gcc-ar/gcc-ranlib; the cross stdenv only provides the
-      # target-prefixed names. s-nodus does not import local-overlays, so keep
-      # the same workaround as overlays/modifications.nix here.
-      yascreen = prev.yascreen.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-        postPatch =
-          (old.postPatch or "")
-          + ''
-            substituteInPlace Makefile.main \
-              --replace-warn 'gcc-ar' '${prev.stdenv.cc.targetPrefix}gcc-ar' \
-              --replace-warn 'gcc-ranlib' '${prev.stdenv.cc.targetPrefix}gcc-ranlib'
-          '';
-        preBuild =
-          (old.preBuild or "")
-          + ''
-            mkdir -p "$TMPDIR/crossbin"
-            for t in strip ar ranlib gcc-ar gcc-ranlib nm objcopy objdump readelf; do
-              ln -sf ${prev.stdenv.cc.bintools.bintools}/bin/${prev.stdenv.cc.targetPrefix}$t "$TMPDIR/crossbin/$t" 2>/dev/null || true
-            done
-            export PATH="$TMPDIR/crossbin:$PATH"
-          '';
-      });
-
-      # Same FRR cross-build shebang workaround as overlays/modifications.nix;
-      # s-nodus does not import local-overlays, so keep the local copy here.
-      frr = prev.frr.overrideAttrs (old: prev.lib.optionalAttrs (prev.stdenv.buildPlatform != prev.stdenv.hostPlatform) {
-        postFixup = (old.postFixup or "") + ''
-          HOST_PATH="${prev.bash}/bin" patchShebangs --host --update $out/bin $out/libexec
-          while IFS= read -r file; do
-            magic=
-            IFS= read -r -n 2 magic < "$file" 2>/dev/null || true
-            [ "$magic" = '#!' ] || continue
-            line=
-            IFS= read -r line < "$file" || true
-            interp=''${line#??}
-            interp=''${interp%% *}
-            case "$interp" in
-              /nix/store/*) ;;
-              *)
-                echo "frr cross-build: unpatched shebang in $file: $line" >&2
-                exit 1
-                ;;
-            esac
-          done < <(find $out/bin $out/libexec -type f)
-        '';
-      });
     })
   ];
 }

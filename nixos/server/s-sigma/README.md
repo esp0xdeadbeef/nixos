@@ -92,6 +92,9 @@ cp -r /var/lib/sbctl/* /mnt/persist/var/lib/sbctl
 nix-shell -p openssl --run 'openssl x509 -outform der -in /mnt/persist/var/lib/sbctl/keys/PK/PK.pem -out /mnt/boot/PK.cer'
 nix-shell -p openssl --run 'openssl x509 -outform der -in /mnt/persist/var/lib/sbctl/keys/KEK/KEK.pem -out /mnt/boot/KEK.cer'
 nix-shell -p openssl --run 'openssl x509 -outform der -in /mnt/persist/var/lib/sbctl/keys/db/db.pem -out /mnt/boot/db.cer'
+
+mkdir -p /persist/etc/secureboot/
+cp -r /mnt/persist/var/lib/sbctl/* /persist/etc/secureboot/
 ```
 
 

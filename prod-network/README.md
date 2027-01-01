@@ -14,8 +14,8 @@ from the name.
 
 | Tree | Host that consumes it | Lock pins |
 |---|---|---|
-| `prod` | `s-nodus` (cobalt host containers), `s-router-neon-prod` | `-prod` pinned `network-*` inputs |
-| `testing` | `s-router-neon-new`, cobalt HAT fixtures | `main` pins |
+| `prod` | `s-router-cobalt-prod`, `s-router-neon-prod` | `-prod` pinned `network-*` inputs |
+| `testing` | `s-router-cobalt-new`, `s-router-neon-new` | `main` pins |
 | `current` | `s-router-legacy-prod` | `-legacy-prod` pins |
 
 `testing` is the tree behind the `-new` routers: it is where the current

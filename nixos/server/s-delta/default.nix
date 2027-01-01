@@ -12,18 +12,6 @@ let
   # Hetzner cloud exposes the boot disk as /dev/sda (virtio-scsi).
   installDisk = "/dev/sda";
   nebulaSopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
-  preprodEtcd = profiles.nixos.containers.k3s-clusters.preprod;
-  preprodMember = lib.findFirst (member: member.name == "s-delta")
-    (throw "s-delta is not a member of the preprod etcd cluster")
-    preprodEtcd.members;
-  prodEtcd = profiles.nixos.containers.k3s-clusters.prod;
-  prodMember = lib.findFirst (member: member.name == "s-delta-prod")
-    (throw "s-delta-prod is not a member of the prod etcd cluster")
-    prodEtcd.members;
-  testingEtcd = profiles.nixos.containers.k3s-clusters.testing;
-  testingMember = lib.findFirst (member: member.name == "s-delta-testing")
-    (throw "s-delta-testing is not a member of the testing etcd cluster")
-    testingEtcd.members;
 in
 {
   networking.hostName = lib.mkForce hostName;
@@ -35,17 +23,18 @@ in
   imports = [
     inputs.disko.nixosModules.disko
     profiles.nixos.network.nebula-cluster
-    profiles.nixos.network.nebula-mesh
+    profiles.nixos.network.nebula-prod-cluster
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
-    profiles.nixos.network.edge-ingress
 
     ./base.nix
     ./impermanence.nix
     ./network.nix
     ./packages.nix
+    ./ingress.nix
     ./dns.nix
+    ./relay.nix
     ./hardware.nix
     ./ssh.nix
     ./upgrade.nix
@@ -59,17 +48,26 @@ in
     })
   ];
 
-  # The preprod etcd member shares this host with the prod and testing
-  # members, so each has its own overlay service, credentials and ports.
+  # The mesh identity. Same key names as s-gamma's host file, but in this
+  # host's own SOPS document: a cert is per-host, and sharing s-gamma's would
+  # put two machines on one nebula address.
   sops.secrets = lib.genAttrs [
-    "nebula-ca-crt"
-    "nebula-host-crt"
-    "nebula-host-key"
-    "nebula-lighthouse-public-ip"
-    "nebula-cobalt-lighthouse-public-ip"
+    "nebula-cluster-ca-crt"
+    "nebula-cluster-host-crt"
+    "nebula-cluster-host-key"
+    "nebula-cluster-lighthouse-endpoint"
   ]
     (_: {
       sopsFile = nebulaSopsFile;
+    })
+  // lib.genAttrs [
+    "nebula-prod-ca-crt"
+    "nebula-prod-host-crt"
+    "nebula-prod-host-key"
+    "nebula-prod-lighthouse-endpoint"
+  ]
+    (_: {
+      sopsFile = relativeRepo.sourcePath "secrets/s-delta-prod-nebula.yaml";
     })
   // {
     "s-delta-k3s-token" = {
@@ -83,96 +81,30 @@ in
   };
 
   local.ingress.enable = true;
-
-  # s-delta is a fixed-public-IPv4 lighthouse/relay on nebula.mesh, so the
-  # mesh survives a stale or changing neon home-WAN endpoint.
-  local.network.nebula-mesh = {
+  local.network.nebula-cluster.isLighthouse = true;
+  local.network.nebula-prod-cluster = {
+    enable = true;
     isLighthouse = true;
-    listenPort = 4255;
+    listenPort = 4246;
   };
 
-  # This public edge is a member of all three trust-zone overlays: it is the
-  # lighthouse/relay for each and the always-on third etcd voter. The same
-  # role is deployable on s-gamma.
-  local.network.nebula-clusters = {
-    preprod = {
-      enable = true;
-      isLighthouse = true;
-      listenPort = 4242;
-      sopsFile = relativeRepo.sourcePath "secrets/s-delta.yaml";
-    };
-    prod = {
-      enable = true;
-      isLighthouse = true;
-      listenPort = 4246;
-      sopsFile = relativeRepo.sourcePath "secrets/s-delta-prod-nebula.yaml";
-    };
-    testing = {
-      enable = true;
-      isLighthouse = true;
-      listenPort = 4247;
-      sopsFile = relativeRepo.sourcePath "secrets/s-delta-testing-nebula.yaml";
-    };
-  };
-
-  # Always-on third etcd voter for the preprod cluster, plus a tainted
+  # Third etcd voter, on its own always-on failure domain, plus a tainted
   # ingress-only k3s agent: no ordinary workloads run on this 1 GB VPS, only
   # the k3s-managed Traefik ingress node that the local nginx edge dials.
-  local.etcd.preprod = {
+  local.etcd = {
     enable = true;
-    serviceName = "etcd";
-    memberName = preprodMember.name;
-    ip = preprodMember.ip;
-    clientPort = preprodMember.clientPort;
-    peerPort = preprodMember.peerPort;
+    name = "s-delta";
+    ip = "100.66.0.20";
     dataDir = "/var/lib/etcd";
-    initialClusterToken = preprodEtcd.initialClusterToken;
-    sopsFile = relativeRepo.sourcePath preprodEtcd.sopsFile;
-    secretPrefix = preprodEtcd.secretPrefix;
-    nebulaService = preprodEtcd.nebulaService;
-    members = preprodEtcd.members;
-  };
-
-  # The production cluster's third etcd voter shares this host with the preprod
-  # member, so it has its own ports, credentials, token and data dir.
-  local.etcd.prod = {
-    enable = true;
-    serviceName = "etcd-prod";
-    memberName = prodMember.name;
-    ip = prodMember.ip;
-    clientPort = prodMember.clientPort;
-    peerPort = prodMember.peerPort;
-    dataDir = "/persist/var/lib/etcd-prod";
-    initialClusterToken = prodEtcd.initialClusterToken;
-    sopsFile = relativeRepo.sourcePath prodEtcd.sopsFile;
-    secretPrefix = prodEtcd.secretPrefix;
-    nebulaService = prodEtcd.nebulaService;
-    members = prodEtcd.members;
-  };
-
-  local.etcd.testing = {
-    enable = true;
-    serviceName = "etcd-testing";
-    memberName = testingMember.name;
-    ip = testingMember.ip;
-    clientPort = testingMember.clientPort;
-    peerPort = testingMember.peerPort;
-    dataDir = "/persist/var/lib/etcd-testing";
-    initialClusterToken = testingEtcd.initialClusterToken;
-    sopsFile = relativeRepo.sourcePath testingEtcd.sopsFile;
-    secretPrefix = testingEtcd.secretPrefix;
-    nebulaService = testingEtcd.nebulaService;
-    members = testingEtcd.members;
   };
 
   local.k3s = {
     enable = true;
     role = "agent";
-    # The agent remains in the preprod cluster; the public edge itself can
-    # reach all three clusters over their own overlays.
+    # The agent discovers the remaining API servers from whichever one it
+    # joins; sigma is the always-preferred control-plane endpoint.
     serverAddr = "https://100.66.0.22:6443";
     tlsSans = [ "100.66.0.20" ];
-    etcdCluster = "preprod";
     stateRoot = "/persist";
     tokenFile = config.sops.secrets."s-delta-k3s-token".path;
   };
@@ -218,29 +150,6 @@ in
     ${pkgs.python3}/bin/python3 ${./render-k3s-registry-mirrors.py} "$routes_file" > "$tmp"
     chmod 0644 "$tmp"
     mv -f "$tmp" /etc/rancher/k3s/registries.yaml
-  '';
-
-
-  # The edge host is a member of all three trust-zone overlays, but it must
-  # not become a bridge between them (or to nebula.mesh): forwarding between
-  # distinct Nebula interfaces is dropped. The edge itself may still dial each
-  # cluster's ingress endpoint over that cluster's own overlay.
-  networking.firewall.extraCommands = lib.mkAfter ''
-    set -eu
-    overlays="nebula.prod nebula.preprod nebula.testing"
-    for in_if in $overlays; do
-      for out_if in $overlays nebula.mesh; do
-        [ "$in_if" = "$out_if" ] && continue
-        iptables -C FORWARD -i "$in_if" -o "$out_if" -j DROP 2>/dev/null ||
-          iptables -I FORWARD 1 -i "$in_if" -o "$out_if" -j DROP
-      done
-    done
-    for in_if in nebula.mesh; do
-      for out_if in $overlays; do
-        iptables -C FORWARD -i "$in_if" -o "$out_if" -j DROP 2>/dev/null ||
-          iptables -I FORWARD 1 -i "$in_if" -o "$out_if" -j DROP
-      done
-    done
   '';
 
   system.stateVersion = "26.05";

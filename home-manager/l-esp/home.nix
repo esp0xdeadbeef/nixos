@@ -29,7 +29,6 @@ in
     profiles.home-manager.agents-all
     profiles.home-manager.claude-code
     profiles.home-manager.deepseek
-    profiles.home-manager.pi
 
     # update nix-index database
     inputs.nix-index-database.homeModules.nix-index
@@ -52,6 +51,31 @@ in
     };
   };
 
+  nixpkgs = {
+    # You can add overlays here
+    overlays = [
+      # Add overlays your own flake exports (from overlays and pkgs dir):
+      outputs.overlays.additions
+      outputs.overlays.modifications
+      outputs.overlays.unstable-packages
+
+      # You can also add overlays exported from other flakes:
+      # neovim-nightly-overlay.overlays.default
+
+      # Or define it inline, for example:
+      # (final: prev: {
+      #   hi = final.hello.overrideAttrs (oldAttrs: {
+      #     patches = [ ./change-hello-to-hi.patch ];
+      #   });
+      # })
+    ];
+
+    # Configure your nixpkgs instance
+    config = {
+      # Disable if you don't want unfree packages
+      allowUnfree = true;
+    };
+  };
 
   home.enableNixpkgsReleaseCheck = false;
 

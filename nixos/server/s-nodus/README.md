@@ -259,72 +259,88 @@ transition" guard).
 
 ## LAN ports and the cobalt trunk
 
-s-nodus runs the cobalt router containers through renderer-owned host bridges
-(`cobalt-bridges.nix` only binds physical jacks to those rendered bridges). The
-host itself has no address on them; the VM/containers own all routing/NAT
-(`./network.nix`).
+s-nodus feeds the `s-router-cobalt-new` VM through host-private L2 bridges
+(`./cobalt-bridges.nix`). The host itself has no address on them; the VM owns
+all routing/NAT (`./network.nix`).
 
 ### Port map
 
-Both the device-tree overlay and the networkd port rules are generated from the
+The MT7988 internal switch exposes exactly **four** PHY ports. Port 0 is the
+board's `lan5` management port (DHCP, host uplink/nebula); ports 1-3 are
+disabled by the mainline board dtsi and re-enabled here as `lan1`/`lan2`/`lan3`.
+There is **no `lan4`** -- the switch has no fifth port.
+
+Both the device-tree overlay and the networkd rules are generated from the
 single map in `./lan-port-map.nix`, so a port's DT label and its role cannot
 drift apart:
 
-| netdev | role | rendered bridge |
+| netdev | role | bridge |
 |---|---|---|
-| `mxl_lan0` | 802.1Q trunk (renderer uplink parent) | `br-lan-trunk` |
-| `mxl_lan1` | untagged access (VLAN 50) | `iot` |
-| `mxl_lan2` | untagged access (VLAN 50, bench) | `iot` |
-| `mxl_lan3` | untagged clients access (VLAN 30) | `vlan30` |
-| `lan5` | inert management jack | not bridged (host mgmt rides `mgmt`/VLAN 10) |
-| `eth1` | WAN uplink (VLAN 300) | `br-cobalt-wan` |
+| `mxl_lan0` | 802.1Q trunk (tagged) | `br-cobalt-lan` |
+| `mxl_lan1` | untagged access | `vlan50` |
+| `mxl_lan2` | untagged access | `vlan50` |
+| `mxl_lan3` | untagged clients access | `vlan30` |
+| `lan5` | management (DHCP) | not bridged |
 
-The renderer creates `br-lan-trunk`, its access VLAN children (`br-lan-trunk.10`,
-`.20`, `.30`, `.31`, `.50`, `.51`, `.60`, `.90`) and the transit bridges
-(`vlan30`, `iot`, `iot-srv`, `clients-vpn`, `mgmt`, `svc`, `unlock`, ...), as
-well as `br-cobalt-wan`, `br-onyx` and `br-opal`. Every host bridge gets a
-unique always-up dummy member (FS-992), so the internal virtual switch and its
-lower VLAN children stay carrier-up regardless of physical cables; physical
-ports are optional members bound by `cobalt-bridges.nix`. No host module creates
-a duplicate bridge/VLAN topology or per-bridge loopback/carrier workaround.
+`br-cobalt-lan` terminates the access VLANs off the trunk (`cobalt-lan.30`,
+`cobalt-lan.50`) into the untagged `vlan30`/`vlan50` bridges that the access
+jacks join. The cobalt VM attaches its LAN NIC to `br-cobalt-lan` and its WAN
+NIC to `br-cobalt-wan`; it starts only while the WAN SFP is present
+(`./vm-host.nix`), but `mxl_lan0` stays wired regardless.
 
 Every 2.5G jack on this board is `mxl_lanN` (the mainline DSA port labels),
-not the bare `lanN` of the vendor DTS. `NO-CARRIER`/`lowerlayerdown` on a
-physical jack is a physical fact, not a plumbing bug: the rendered bridge it is
-enslaved to stays up because of its dummy member, and the jack is just an
-optional member.
+not the bare `lanN` of the vendor DTS. All four jacks currently report
+`carrier=0` on the running host, i.e. **no cable is plugged into any of them**
+-- `NO-CARRIER`/`lowerlayerdown` on `mxl_lanN` is a physical fact, not a
+plumbing bug. Their bridge membership is what the map below sets, and it is
+correct whether or not a cable is present. Plug a device into `mxl_lan1`-`3`
+after wiring the trunk and it lands on the mapped plane.
 
-The clients plane is shared by three things -- this host's own management on
-the separate `mgmt` plane (VLAN 10), the `cobalt-clients` AP BSS, and the
-`mxl_lan3` access jack -- all on `vlan30`. `mxl_lan1`/`mxl_lan2` bind to `iot`
-(`cobalt-iot`, its own `10.2.50.0/24`) so bench traffic cannot reach this host's
-management address or the AP clients L2.
+Because the VM terminates the VLANs itself, the access jacks reach the router
+only through the trunk: with `mxl_lan0` unplugged, `vlan50` has no uplink into
+the VM and its jacks see link but never get DHCP. Wire `mxl_lan0` to the cobalt
+router's switch trunk before expecting the access jacks to pass traffic.
 
-### Verifying the trunk and bridge carrier independence
+The clients plane is shared by three things -- this host's own
+management/underlay address, the `cobalt-clients` AP BSS, and the `mxl_lan3`
+access jack -- all on `vlan30`. That is why `mxl_lan1`/`mxl_lan2` are on
+`vlan50` (`cobalt-iot`, its own `10.2.50.0/24`) and not `vlan30`: a VLAN-30
+device would otherwise share L2 with the host and the AP clients.
 
-Use the tunnel/transit bridge and its members rather than assuming a physical
-cable is present:
+### Verifying the trunk
+
+`mxl_lan3` is a **bridge member** of `vlan30`. `tcpdump -i mxl_lan3` can miss
+frames the bridge forwards straight through to another port, so a blank
+capture there is not proof that nothing arrives. Capture on the bridge or the
+VLAN child instead, and confirm the link state first:
 
 ```sh
-ip -br link show mxl_lan3              # physical jack: carrier may be 0
-bridge link show                      # jacks + containers on rendered bridges
-ip -br link show master br-lan-trunk  # trunk bridge members
-ip -d link show type dummy            # always-up members (unique <=15 chars)
-python3 scripts/hat-bridge-carrier.py # HAT probe: physical ports down, bridges stay up
+ip -br link show mxl_lan3              # must not be NO-CARRIER
+bridge link show                      # mxl_lan3 should be a member of vlan30
+ip -br link show master br-cobalt-lan # members (plus the VM tap when it runs)
+tcpdump -i br-cobalt-lan -n -e        # tagged VLAN 30 frames crossing the bridge
+tcpdump -i cobalt-lan.30 -n -e        # the same frames after tag termination
 ```
 
-Capture on the bridge or VLAN child, not just the physical access jack:
+The cobalt clients plane is `10.2.30.0/24`, gateway `10.2.30.1` (the VM), DHCP
+pool `10.2.30.100-200`. To prove the switch trunk is configured correctly
+without the VM, put a transient VLAN-30 address on the trunk and ping a known
+VLAN-30 peer:
 
 ```sh
-tcpdump -i br-lan-trunk -n -e        # tagged VLAN 30 frames crossing the bridge
-tcpdump -i br-lan-trunk.30 -n -e     # the same frames after tag termination
+# transient; not persisted. The bridge stays unaddressed otherwise.
+ip link add link br-cobalt-lan name t30 type vlan id 30
+ip addr add 10.2.30.250/24 dev t30
+ip link set t30 up
+ping -c3 10.2.30.1                    # or any live VLAN-30 host
+ip link del t30
 ```
 
-If `tcpdump -i br-lan-trunk -e` shows tagged VLAN-30 frames but the ping does
+If `tcpdump -i br-cobalt-lan -e` shows tagged VLAN-30 frames but the ping does
 not answer, the L2 path is fine and the problem is L3 (no VLAN-30 peer up). If
 the bridge capture is empty too, nothing is arriving from the switch: check
 that the switch port is a matching 802.1Q trunk (ports 1-2 carry VLAN 30
-tagged; `prod-network/cobalt/switch-vlan.toml`) and that the trunk is wired.
+tagged; `prod-network/cobalt/switch-vlan.toml`) and that lan1 has carrier.
 
 ## Wi-Fi (`wifi-ap.nix`)
 
@@ -342,11 +358,10 @@ band that can carry it:
 | `cobalt-unlock`      |   yes   |  yes  |   -   |
 
 The two WPA-PSK planes are 2.4/5 GHz only: 6 GHz forbids pre-RSNA security, so
-only the SAE planes can be advertised there. Each plane's BSS bridges directly
-onto the renderer-owned tenant bridge (`vlan30`, `clients-vpn`, `mgmt`,
-`unlock`), so a Wi-Fi client lands on the same tenant L2 as the wired ports and
-uses the same always-up dummy carrier members. SSIDs are the site-wide derived
-ones from `secrets/cobalt-wifi`.
+only the SAE planes can be advertised there. Each plane's BSS bridges onto the
+same tenant the wired ports use (`vlan30` / VLAN 31 / 10 / 90 off the
+`br-cobalt-lan` trunk), so a Wi-Fi client lands on the same `10.2.30.0/24` as a
+wired one. SSIDs are the site-wide derived ones from `secrets/cobalt-wifi`.
 
 Debugging:
 
@@ -364,8 +379,19 @@ one (`Name not unique on network`), so each VAP gets a distinct
 locally-administered MAC. If `ap-conf-*` fails with an empty SSID, `/run/ap`
 was cleared — restart `ap-ssid-*` to regenerate `ssids.env`.
 
-There is no host AP-bridge creation service: the renderer owns every bridge and
-VLAN child, and each BSS waits only for its rendered bridge device to exist.
+`ap-planes.service` creates the `ap-mgmt` / `ap-clients-vpn` / `ap-unlock`
+bridges and their `cobalt-lan.{10,31,90}` children, and it waits for the trunk
+bridge (`br-cobalt-lan`) *inside* its script. It must not carry a
+`requires`/`after` on `sys-subsystem-net-devices-br-cobalt-lan.device`: that
+bridge is a runtime networkd netdev, so its device unit does not exist when
+systemd builds the boot transaction, and a `Requires=` on it fails the job at
+transaction time (observed as `Dependency failed for ap-planes.service` after
+the device had already plugged). When that job fails, the three extra plane
+bridges never appear, every BSS on them loops in `start-pre` waiting for
+`state UP`, and `ap-vap-extra` (which requires `ap-planes`) also fails — so
+5/6 GHz loses its `wlp1s-5`/`wlp1s-6` base interfaces too. If only the
+`cobalt-clients` BSS (on `vlan30`) is running, look at
+`systemctl status ap-planes ap-vap-extra` first.
 
 ## TODOs / hardening
 
@@ -373,23 +399,3 @@ VLAN child, and each BSS waits only for its rendered bridge device to exist.
 - [ ] Add a `recovery` partition + second FIT so the stock U-Boot's
       `boot_recovery` path works.
 - [ ] 10G switch / SFP+ / Wi-Fi via an OpenWrt-delta kernel (see ly4096x port).
-
-## Deploying from an x86_64 builder
-
-Never build or deploy the native `s-nodus` attribute on an x86_64 builder: its
-derivations are `aarch64-linux` and would run under qemu-aarch64/binfmt. Use the
-cross evaluation, whose derivations are all `x86_64-linux`:
-
-```bash
-scripts/verify-cross-build.sh .#s-nodus-cross-x86_64
-nixos-rebuild boot --flake .#s-nodus-cross-x86_64 \
-  --target-host deadbeef@100.64.0.18 --sudo --no-reexec
-# or the guarded one-shot wrapper (passes --no-reexec and sets _NIXOS_REBUILD_REEXEC):
-scripts/deploy-cross.sh boot .#s-nodus-cross-x86_64 \
-  --target-host deadbeef@100.64.0.18 --sudo
-```
-
-`--no-reexec` is required because nixos-rebuild-ng otherwise re-execs into the
-built system's aarch64 `nixos-rebuild` binary on the x86_64 builder. It checks
-`_NIXOS_REBUILD_REEXEC`, not `NIXOS_REBUILD_REEXEC_ENV`. See
-`docs/cross-build-workarounds.md`.

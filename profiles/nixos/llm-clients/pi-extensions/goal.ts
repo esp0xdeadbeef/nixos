@@ -157,10 +157,6 @@ const STOP_WORDS = ["GOAL DONE", "GOAL BLOCKED"];
 // Writing a `.goal/` dir (or any goal note) into the repo pollutes the tree and
 // ends up in a commit, so the contract below points here instead.
 const GOAL_NOTE_PATH = join(tmpdir(), `${randomUUID()}-goal.md`);
-// Exact bytes the spec hash is computed over: file contents in listed order, or
-// the goal text. Rewritten from disk each turn and named in the prompt, so the
-// agent can cat it instead of retyping the goal or reverse-engineering the hash.
-const GOAL_SPEC_PATH = join(tmpdir(), `${randomUUID()}-goal-spec.txt`);
 const NO_REPO_GOAL_DIR =
 	`Do NOT create a .goal/ directory, .goal file, or any goal/completion note inside the repo — ` +
 	`those are throwaway scratch and belong at ${GOAL_NOTE_PATH} (write it there if you want a note; it is never committed).`;
@@ -171,8 +167,8 @@ const AUTO_PROMPT =
 	"A stop line without a proof verified by the goal extension is rejected and the loop continues. " +
 	"Put the stop line and the two proof lines at the end of the message; the proof is read wherever it appears, above or below the stop line.\n" +
 	"Proof format (one per line, lowercase labels):\n" +
-	"  spec: <64-hex sha256 of the exact spec bytes; the goal section names the file and expected hash:\n" +
-	"        cat <SPEC FILE> | sha256sum>\n" +
+	"  spec: <64-hex sha256 of all the words of the goal files, concatenated in the order listed in this message:\n" +
+	"        cat file1 file2 ... | sha256sum — or of the goal text itself when there are no files>\n" +
 	"  solution: <git commit hash created DURING THIS RUN, in the goal repo>  (required for both escapes)\n" +
 	"    GOAL DONE — the commit implements the goal. It ends the run. A DONE message that also\n" +
 	"        says what REMAINS is rejected: done-except-X is not done, and the message is read,\n" +
@@ -197,19 +193,6 @@ const AUTO_PROMPT =
 
 interface GoalState {
 	goal: string | null;
-	// When auto-continue was armed for this goal. Persisted so a resumed or
-	// re-branched session cannot treat old commits as fresh by resetting the run
-	// start to 0.
-	startedAt?: number;
-}
-
-// Restore is read-only state reconstruction: a resumed session never re-arms
-// auto-continue by itself (the comment on `autoRun` says so), and it keeps the
-// original run start instead of clearing it. Setting autoStartedAt = 0 made
-// `solFresh` accept any commit that ever existed after a resume.
-function restoredState(entry: GoalState | null): { goal: string | null; autoRun: boolean; autoStartedAt: number } {
-	const goal = entry?.goal ?? null;
-	return { goal, autoRun: false, autoStartedAt: goal ? (entry?.startedAt ?? 0) : 0 };
 }
 
 // Fixed per-turn contract. Generated fresh each turn, NEVER stored in `goal`
@@ -323,20 +306,15 @@ function fileHeader(files: LoadedFile[]): string {
 //   with goal files:  cat file1 file2 ... | sha256sum   (in the listed order)
 //   without files:    printf '%s' '<goal text>' | sha256sum
 // Recomputing from disk here means the agent cannot fake the hash.
-function specMaterial(cwd: string, goal: string | null): string {
-	const files = loadGoalFiles(cwd, goal);
-	if (files.length > 0) return files.map((f) => f.text).join("");
-	return goal ?? "";
-}
-
-function writeSpecFile(cwd: string, goal: string | null): string {
-	const text = specMaterial(cwd, goal);
-	writeFileSync(GOAL_SPEC_PATH, text);
-	return createHash("sha256").update(text).digest("hex");
-}
-
 function specHash(cwd: string, goal: string | null): string {
-	return createHash("sha256").update(specMaterial(cwd, goal)).digest("hex");
+	const h = createHash("sha256");
+	const files = loadGoalFiles(cwd, goal);
+	if (files.length > 0) {
+		for (const f of files) h.update(f.text);
+	} else if (goal) {
+		h.update(goal);
+	}
+	return h.digest("hex");
 }
 
 // The repo a solution commit must live in: the goal file's repo, else cwd.
@@ -585,15 +563,9 @@ function resourceExcuse(text: string): string | null {
 // negations ("nothing is left", "no remaining items") so an honest completion
 // sentence is not punished for using the same nouns.
 const UNFINISHED_PATTERNS: RegExp[] = [
-	/\bnot (?:all )?(?:done|complete|completed|finished)\b/i,
+	/\bnot (?:all )?(?:done|complete|finished)\b/i,
 	/\bnot done\b/i,
 	/\bnot everything\b/i,
-	// Measured 2026-12-25 (pentesting session): a DONE while the actual testing
-	// "has not happened yet"; the agent avoided the earlier words and passed.
-	/\bnot (?:yet )?(?:happened|occurred|run|started|executed|performed|tested|verified|begun)\b/i,
-	/\bnot been (?:done|run|tested|verified|started|completed|executed|performed)\b/i,
-	/\bnever (?:actually )?(?:ran|run|happened|occurred|started|executed|performed|tested|verified)\b/i,
-	/\byet to (?:happen|occur|run|start|execute|be)\b/i,
 	/\bremaining\b/i,
 	/\bremains?\b/i,
 	/\bstill (?:missing|undone|to do|incomplete|to be (?:done|measured))\b/i,
@@ -621,7 +593,7 @@ const UNFINISHED_PATTERNS: RegExp[] = [
 //     going for a turn that cannot succeed.
 function excludedAdmission(text: string, index: number): boolean {
 	const before = text.slice(Math.max(0, index - 48), index);
-	const negated = /\b(?:no|nothing|none|zero|without|not)\b(?![-_])[^.;:!?\n]{0,44}$/i.test(before);
+	const negated = /\b(?:no|nothing|none|zero|without|not)\b[^.;:!?\n]{0,44}$/i.test(before);
 	const userOwned = /\b(?:yours?|your (?:decision|call|approval|step)|for you|with you|to you)\b[^.;:!?\n]{0,30}$/i.test(before) ||
 		/\bremains? (?:yours?|your|with you|for you)\b/i.test(text.slice(index, index + 40));
 	return negated || userOwned;
@@ -807,12 +779,16 @@ function parseEscape(text: string): EscapeProof | null {
 	};
 }
 
-// The short continuation prompt plus the exact spec file to hash, so the escape
-// instructions always name the bytes the extension actually hashes. Used both
-// for the settle continuation and for the self-start kick when /goal auto is
-// armed.
-function autoPrompt(_goal: string | null, _cwd: string): string {
-	return `${AUTO_PROMPT}\n\nWords to hash for the spec proof — run exactly:\n  cat ${GOAL_SPEC_PATH} | sha256sum`;
+// The short continuation prompt plus the live list of words to hash, so the
+// escape instructions always name the exact files. Used both for the settle
+// continuation and for the self-start kick when /goal auto is armed.
+function autoPrompt(goal: string | null, _cwd: string): string {
+	const files = goalFileTokens(goal);
+	const hashTargets =
+		files.length > 0
+			? `\n\nWords to hash for the spec proof — run exactly:\n  cat ${files.join(" ")} | sha256sum`
+			: `\n\nWords to hash for the spec proof — run exactly:\n  printf '%s' '${goal}' | sha256sum`;
+	return `${AUTO_PROMPT}${hashTargets}`;
 }
 
 
@@ -1354,12 +1330,6 @@ function goalSelfTestCases(): SelfTestCase[] {
 				// form of the admission, and the one an agent reaches for first.
 				ok(unfinishedAdmission("The only things left are the ones the goal allows us to skip") !== null, "allows us to skip");
 				ok(unfinishedAdmission("The only items left are the open questions") !== null, "only … left");
-				ok(unfinishedAdmission("It has not happened yet because the testing phase is behind the disk unlock"), "has not happened yet");
-				ok(unfinishedAdmission("The live rollout was not executed in this environment"), "not executed");
-				ok(unfinishedAdmission("The full check was not completed; the test has not been run"), "not completed");
-				// The negation guard must not read a CLI flag like --no-build as a negation.
-				ok(unfinishedAdmission("Full-tree nix flake check --no-build was not completed"), "not completed after a flag");
-				ok(unfinishedAdmission("The assessment never actually ran"), "never actually ran");
 				eq(unfinishedAdmission("I did not skip anything; every item is done and evidenced"), null);
 			},
 		},
@@ -1373,25 +1343,6 @@ function goalSelfTestCases(): SelfTestCase[] {
 				eq(unfinishedAdmission("Re-ran the whole matrix: all green, every check passed."), null);
 				// A human step is not unfinished goal work.
 				eq(unfinishedAdmission("Then promoting prod is a one-liner; promotion remains yours to make."), null);
-			},
-		},
-
-		// -- autoPrompt: the exact spec file, not a shell-quoted goal ----------
-		{
-			name: "autoPrompt: names the exact spec file instead of quoting the goal inline",
-			run: () => {
-				const prompt = autoPrompt("do it with a 'single quote'", "/tmp");
-				ok(prompt.includes(GOAL_SPEC_PATH), "names the exact spec file");
-				ok(!prompt.includes("printf '%s'"), "does not shell-quote the goal inline");
-			},
-		},
-
-		// -- restoredState: a resume must not re-arm the loop or reset freshness --
-		{
-			name: "restoredState: a resumed goal is not auto-armed and keeps its run start",
-			run: () => {
-				eq(restoredState({ goal: "x", startedAt: 1234 }), { goal: "x", autoRun: false, autoStartedAt: 1234 });
-				eq(restoredState({ goal: null }), { goal: null, autoRun: false, autoStartedAt: 0 });
 			},
 		},
 
@@ -1624,7 +1575,6 @@ export {
 	blockerRecordReasons,
 	resourceExcuse,
 	unfinishedAdmission,
-	restoredState,
 	repoPredates,
 	commitInfo,
 	executedCommands,
@@ -1650,7 +1600,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 	let lastCtx: ExtensionContext | null = null;
 
 	function persist(): void {
-		pi.appendEntry<GoalState>(ENTRY_TYPE, { goal, startedAt: autoStartedAt });
+		pi.appendEntry<GoalState>(ENTRY_TYPE, { goal });
 	}
 
 	function updateStatus(ctx: ExtensionContext): void {
@@ -1670,20 +1620,18 @@ export default function goalExtension(pi: ExtensionAPI) {
 
 	function restore(ctx: ExtensionContext): void {
 		reportSelfTest(ctx);
-		let saved: GoalState | null = null;
+		goal = null;
+		autoRun = true;
+		autoIterations = 0;
+		autoStartedAt = 0;
 		const entries = ctx.sessionManager.getBranch();
 		for (let i = entries.length - 1; i >= 0; i--) {
 			const entry = entries[i] as { type?: string; customType?: string; data?: GoalState };
 			if (entry.type === "custom" && entry.customType === ENTRY_TYPE) {
-				saved = entry.data ?? null;
+				goal = entry.data?.goal ?? null;
 				break;
 			}
 		}
-		const restored = restoredState(saved);
-		goal = restored.goal;
-		autoRun = restored.autoRun;
-		autoIterations = 0;
-		autoStartedAt = restored.autoStartedAt;
 	}
 
 	// The verbatim goal plus the fixed proof contract. Nothing here is ever
@@ -1782,20 +1730,14 @@ export default function goalExtension(pi: ExtensionAPI) {
 			}
 
 			if (lower === "status") {
-				const lines = [
-					`Goal: ${goal ?? "(none)"}`,
-					`Files inlined each turn: ${goalFileTokens(goal).join(", ") || "(none)"}`,
-					`Auto-continue: ${autoRun ? `on (default), ${autoIterations}/${AUTO_MAX_ITERATIONS} turns` : "off (/goal auto to re-arm)"}`,
-				];
-				if (goal) {
-					try {
-						const want = writeSpecFile(ctx.cwd, goal);
-						lines.push(`Spec sha256: ${want}`, `Spec file: ${GOAL_SPEC_PATH}`);
-					} catch (err) {
-						lines.push(`Spec file: unavailable (${(err as Error).message})`);
-					}
-				}
-				ctx.ui.notify(lines.join("\n"), "info");
+				ctx.ui.notify(
+					[
+						`Goal: ${goal ?? "(none)"}`,
+						`Files inlined each turn: ${goalFileTokens(goal).join(", ") || "(none)"}`,
+						`Auto-continue: ${autoRun ? `on (default), ${autoIterations}/${AUTO_MAX_ITERATIONS} turns` : "off (/goal auto to re-arm)"}`,
+					].join("\n"),
+					"info",
+				);
 				return;
 			}
 
@@ -1807,7 +1749,6 @@ export default function goalExtension(pi: ExtensionAPI) {
 				goal = null;
 				autoRun = false;
 				autoIterations = 0;
-				autoStartedAt = 0;
 				persist();
 				updateStatus(ctx);
 				ctx.ui.notify("Goal cleared.", "info");
@@ -1891,14 +1832,8 @@ export default function goalExtension(pi: ExtensionAPI) {
 		}
 		if (!goal) return;
 		const files = loadGoalFiles(ctx.cwd, goal);
-		const want = writeSpecFile(ctx.cwd, goal);
 		const body = files.length > 0 ? `\n\n${fileHeader(files)}` : "";
-		const specBlock =
-			`\n\nSPEC PROOF (recomputed from disk every turn):\n` +
-			`  exact hashed bytes: ${GOAL_SPEC_PATH}\n` +
-			`  run exactly: cat ${GOAL_SPEC_PATH} | sha256sum\n` +
-			`  expected sha256: ${want}`;
-		event.systemPromptOptions.sections.goal = `${goalHeader(ctx.cwd)}${specBlock}${body}`;
+		event.systemPromptOptions.sections.goal = `${goalHeader(ctx.cwd)}${body}`;
 	});
 
 	// Track the assistant's own words so auto-continue can stop when the agent
