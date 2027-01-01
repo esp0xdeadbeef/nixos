@@ -87,10 +87,10 @@ in
       # of the neon site: it consumes the -prod network-* inputs in flake.lock
       # for stability, while s-router-neon-new tracks the same model against
       # main for testing.
-      controlPlaneModelInput = inputs.network-control-plane-model-prod;
-      networkRealizationModelInput = inputs.network-realization-model-prod;
-      nixosRendererInput = inputs.network-renderer-nixos-prod;
-      wireguardRendererInput = inputs.network-renderer-wireguard-prod;
+      controlPlaneModelInput = inputs.network-control-plane-model-neon-prod;
+      networkRealizationModelInput = inputs.network-realization-model-neon-prod;
+      nixosRendererInput = inputs.network-renderer-nixos-neon-prod;
+      wireguardRendererInput = inputs.network-renderer-wireguard-neon-prod;
       intentFileName = "intent-neon.nix";
       inventoryFileName = "inventory-neon.nix";
       inherit vmNics;

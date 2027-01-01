@@ -126,11 +126,11 @@ in
       #
       # Distinct from s-router-cobalt-new, which tracks the default
       # (unstable/main) inputs and prod-network/testing.
-      controlPlaneModelInput = inputs.network-control-plane-model-prod;
-      networkRealizationModelInput = inputs.network-realization-model-prod;
-      nixosRendererInput = inputs.network-renderer-nixos-prod;
-      nebulaRendererInput = inputs.network-renderer-nebula-prod;
-      wireguardRendererInput = inputs.network-renderer-wireguard-prod;
+      controlPlaneModelInput = inputs.network-control-plane-model-cobalt-prod;
+      networkRealizationModelInput = inputs.network-realization-model-cobalt-prod;
+      nixosRendererInput = inputs.network-renderer-nixos-cobalt-prod;
+      nebulaRendererInput = inputs.network-renderer-nebula-cobalt-prod;
+      wireguardRendererInput = inputs.network-renderer-wireguard-cobalt-prod;
       intentFileName = "intent-cobalt.nix";
       inventoryFileName = "inventory-cobalt.nix";
       inherit system vmNics;

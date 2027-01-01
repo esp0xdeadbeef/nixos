@@ -10,13 +10,21 @@
       url = "github:nixos/nixpkgs/nixos-26.11";
     };
 
-    # Frozen nixpkgs tree for the production router VMs.  Selected per host
-    # through `<host>/nixpkgs.nix`; pinning it here means a nightly root
-    # `nixpkgs` bump cannot move a production VM image.  The rev is an exact
-    # commit so `nix flake update` cannot advance it either.
-    nixpkgs-prod = {
+    # Frozen nixpkgs trees for the per-site production router VMs.  Selected
+    # per host through `<host>/nixpkgs.nix`; neon, cobalt and legacy each have
+    # their own pin so a bump for one site cannot move another site's image.
+    nixpkgs-neon-prod = {
       url = "github:nixos/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
     };
+
+    nixpkgs-cobalt-prod = {
+      url = "github:nixos/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
+    };
+
+    nixpkgs-legacy-prod = {
+      url = "github:nixos/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
+    };
+
 
     # Pinned Rust toolchain for the out-of-tree nvdriver kernel module
     # (needs 1.100.0 with the bare-metal x86_64-unknown-none target).
@@ -28,9 +36,18 @@
     # The network compilers/models carry a second nixpkgs input named
     # `nixpkgs-network`.  Pin it for the production stacks so it cannot follow
     # a mutable branch through the root lock.
-    nixpkgs-network-prod = {
+    nixpkgs-network-neon-prod = {
       url = "github:nixos/nixpkgs/ac56c456ebe4901c561d3ebf1c98fbd970aea753";
     };
+
+    nixpkgs-network-cobalt-prod = {
+      url = "github:nixos/nixpkgs/ac56c456ebe4901c561d3ebf1c98fbd970aea753";
+    };
+
+    nixpkgs-network-legacy-prod = {
+      url = "github:nixos/nixpkgs/ac56c456ebe4901c561d3ebf1c98fbd970aea753";
+    };
+
 
     nixos-router-vpn-gateway = {
       url = "github:esp0xdeadbeef/nixos-router-vpn-gateway";
@@ -99,11 +116,11 @@
 
     # Testing-chain WireGuard renderer, bound to the *main* realization model.
     #
-    # Consumers on a -prod chain must NOT inherit this default: their
-    # `networkRealizationModelInput` is `network-realization-model-prod`, and a
-    # bundle stamped by the main model fails the prod model's release check
-    # closed with `NR_RENDERER_BUNDLE_UNVALIDATED`. Use
-    # network-renderer-wireguard-prod below for those.
+    # Consumers on a per-site prod chain must NOT inherit this default: their
+    # realization model is the matching *-neon-prod / *-cobalt-prod input, and
+    # a bundle stamped by the main model fails the prod model's release check
+    # closed with `NR_RENDERER_BUNDLE_UNVALIDATED`. Use the per-site renderer
+    # pins below for those.
     network-renderer-wireguard = {
       url = "github:esp0xdeadbeef/network-renderer-wireguard";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -127,168 +144,283 @@
       inputs.network-labs.follows = "network-labs";
     };
 
-    # Pinned production stack (frozen: never advanced by `nix flake update`).
-    # s-router-neon-prod consumes these; s-router-neon-new tracks the same model on main.
-    #
-    # Every input in the prod closure must be pinned here: either an exact-rev
-    # URL or a follows override reaching one of these root inputs.  A transitive
-    # input left to the upstream flake is re-resolved by `nix flake update`,
-    # which is how prod pins used to move without touching the root pins.
-    #
-    # The prod compilers and models declare their own `network-labs` input; pin
-    # it explicitly so a non-prod `network-labs` bump can never be dragged into
-    # the frozen stack through the mutable root. The revs are the ones the
-    # frozen stack resolved to when it was pinned (see flake.lock at the
-    # commit that froze the -prod inputs).
-    network-labs-prod = {
+    # Per-site pinned production stacks (never advanced by `nix flake update`).
+    # Neon and cobalt prod pins are separate so a cobalt pin bump cannot move
+    # neon-prod (the 2026-12-29 shared-pin incident). Legacy keeps its own pins.
+
+    # NEON production stack.
+    network-labs-neon-prod = {
       url = "github:esp0xdeadbeef/network-labs/376614f36eecb976bb59081f5fe1610babf2b5c1";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-compiler.follows = "network-compiler-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-forwarding-model.follows = "network-forwarding-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.network-realization-schema.follows = "network-realization-schema-prod";
-      inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-prod";
-      inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-prod";
-      inputs.network-renderer-nebula.follows = "network-renderer-nebula-prod";
-      inputs.network-renderer-nixos.follows = "network-renderer-nixos-prod";
-      inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-prod";
-      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-prod";
-      inputs.nixos-network-compiler.follows = "nixos-network-compiler-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-compiler.follows = "network-compiler-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-neon-prod";
+      inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-neon-prod";
+      inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-neon-prod";
+      inputs.network-renderer-nebula.follows = "network-renderer-nebula-neon-prod";
+      inputs.network-renderer-nixos.follows = "network-renderer-nixos-neon-prod";
+      inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-neon-prod";
+      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-neon-prod";
+      inputs.nixos-network-compiler.follows = "nixos-network-compiler-neon-prod";
     };
 
-    # The prod renderer resolved to a distinct labs rev when it was pinned.
-    network-labs-prod-renderer = {
+    network-labs-neon-prod-renderer = {
       url = "github:esp0xdeadbeef/network-labs/376614f36eecb976bb59081f5fe1610babf2b5c1";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-compiler.follows = "network-compiler-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-forwarding-model.follows = "network-forwarding-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.network-realization-schema.follows = "network-realization-schema-prod";
-      inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-prod";
-      inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-prod";
-      inputs.network-renderer-nebula.follows = "network-renderer-nebula-prod";
-      inputs.network-renderer-nixos.follows = "network-renderer-nixos-prod";
-      inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-prod";
-      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-prod";
-      inputs.nixos-network-compiler.follows = "nixos-network-compiler-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-compiler.follows = "network-compiler-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-neon-prod";
+      inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-neon-prod";
+      inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-neon-prod";
+      inputs.network-renderer-nebula.follows = "network-renderer-nebula-neon-prod";
+      inputs.network-renderer-nixos.follows = "network-renderer-nixos-neon-prod";
+      inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-neon-prod";
+      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-neon-prod";
+      inputs.nixos-network-compiler.follows = "nixos-network-compiler-neon-prod";
     };
 
-    network-compiler-prod = {
+    network-compiler-neon-prod = {
       url = "github:esp0xdeadbeef/network-compiler/e9907209a790fe87a9fbe447c158f60e08ac175d";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
-      inputs.network-labs.follows = "network-labs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
     };
 
-    network-forwarding-model-prod = {
+    network-forwarding-model-neon-prod = {
       url = "github:esp0xdeadbeef/network-forwarding-model/a86b4f60815e3488786d0bbb3e103698ef9f431c";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
-      inputs.network-compiler.follows = "network-compiler-prod";
-      inputs.network-labs.follows = "network-labs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-neon-prod";
+      inputs.network-compiler.follows = "network-compiler-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
     };
 
-    network-control-plane-model-prod = {
+    network-control-plane-model-neon-prod = {
       url = "github:esp0xdeadbeef/network-control-plane-model/b29d872e724660c42dec5b98a38dc5b658777b5f";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
-      inputs.network-forwarding-model.follows = "network-forwarding-model-prod";
-      inputs.network-labs.follows = "network-labs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-neon-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
     };
 
-    network-realization-schema-prod = {
+    network-realization-schema-neon-prod = {
       url = "github:esp0xdeadbeef/network-realization-schema/782509c1c35c6319b0fd5a39d6658fe27a91aba3";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
     };
 
-    network-realization-model-prod = {
+    network-realization-model-neon-prod = {
       url = "github:esp0xdeadbeef/network-realization-model/a97b1a0b81796537133d3086ae77fef3084db863";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-realization-schema.follows = "network-realization-schema-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-neon-prod";
     };
 
-    nixos-network-compiler-prod = {
+    nixos-network-compiler-neon-prod = {
       url = "github:esp0xdeadbeef/nixos-network-compiler/e9907209a790fe87a9fbe447c158f60e08ac175d";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
-      inputs.network-labs.follows = "network-labs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
     };
 
-    network-renderer-access-endpoint-nixos-prod = {
+    network-renderer-access-endpoint-nixos-neon-prod = {
       url = "github:esp0xdeadbeef/network-renderer-access-endpoint-nixos/4675ba8f151575332a3423a91386be11e4f9ef42";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.network-labs.follows = "network-labs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
     };
 
-    network-renderer-containerlab-linux-backend-prod = {
+    network-renderer-containerlab-linux-backend-neon-prod = {
       url = "github:esp0xdeadbeef/network-renderer-containerlab-linux-backend/cc1375ff5b7c7658818cfed59e29ea692cd4d243";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.network-labs.follows = "network-labs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
     };
 
-    network-renderer-openconfig-prod = {
+    network-renderer-openconfig-neon-prod = {
       url = "github:esp0xdeadbeef/network-renderer-openconfig/8cac9410656e217d1ba7459a7fd2df079ec50752";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.network-realization-schema.follows = "network-realization-schema-prod";
-      inputs.network-labs.follows = "network-labs-prod";
-      inputs.openconfig.follows = "openconfig-public-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod";
+      inputs.openconfig.follows = "openconfig-public-neon-prod";
     };
 
-    openconfig-public-prod = {
+    openconfig-public-neon-prod = {
       url = "github:openconfig/public/9e074506c24efeffd1af544f3783f9bd1a803e3a";
       flake = false;
     };
 
-    network-renderer-nixos-prod = {
+    network-renderer-nixos-neon-prod = {
       url = "github:esp0xdeadbeef/network-renderer-nixos/c8556986b2f7add2153dffda1e5f5119303286f5";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-compiler.follows = "network-compiler-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-forwarding-model.follows = "network-forwarding-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.nixos-network-compiler.follows = "nixos-network-compiler-prod";
-      inputs.network-labs.follows = "network-labs-prod-renderer";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-compiler.follows = "network-compiler-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.nixos-network-compiler.follows = "nixos-network-compiler-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod-renderer";
     };
 
-    # Pinned nebula renderer for the production cobalt router.  Cobalt models
-    # nebula overlays (unlike prod-network, which declares none), so the
-    # prod cobalt pipeline needs a nebula renderer on the -prod chain rather
-    # than following the unpinned main branch that s-router-cobalt-new uses.
-    network-renderer-nebula-prod = {
+    network-renderer-nebula-neon-prod = {
       url = "github:esp0xdeadbeef/network-renderer-nebula/4013bc1573773377e07e69961d3078c3d9dd7e98";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
-      inputs.network-labs.follows = "network-labs-prod-renderer";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
+      inputs.network-labs.follows = "network-labs-neon-prod-renderer";
     };
 
-    # Pinned WireGuard renderer for the production cobalt router.  Cobalt
-    # models WireGuard overlays (core-vpn-onyx / core-vpn-opal), so the prod
-    # cobalt pipeline needs a WireGuard renderer bound to the -prod chain.  It
-    # previously fell back to the unpinned `network-renderer-wireguard`, whose
-    # own `network-realization-model` input followed main -- so the prod
-    # realization model (a97b1a0) validated a bundle stamped by the testing
-    # model, failing closed with NR_RENDERER_BUNDLE_UNVALIDATED.
-    network-renderer-wireguard-prod = {
+    network-renderer-wireguard-neon-prod = {
       url = "github:esp0xdeadbeef/network-renderer-wireguard/6b583f554598d7d1567fc7776e13184eccb51ea2";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-prod";
-      inputs.network-realization-model.follows = "network-realization-model-prod";
+      inputs.nixpkgs.follows = "nixpkgs-neon-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-neon-prod";
+      inputs.network-realization-model.follows = "network-realization-model-neon-prod";
     };
+
+
+    # COBALT production stack.
+    network-labs-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-labs/376614f36eecb976bb59081f5fe1610babf2b5c1";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-compiler.follows = "network-compiler-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-cobalt-prod";
+      inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-cobalt-prod";
+      inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-cobalt-prod";
+      inputs.network-renderer-nebula.follows = "network-renderer-nebula-cobalt-prod";
+      inputs.network-renderer-nixos.follows = "network-renderer-nixos-cobalt-prod";
+      inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-cobalt-prod";
+      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-cobalt-prod";
+      inputs.nixos-network-compiler.follows = "nixos-network-compiler-cobalt-prod";
+    };
+
+    network-labs-cobalt-prod-renderer = {
+      url = "github:esp0xdeadbeef/network-labs/376614f36eecb976bb59081f5fe1610babf2b5c1";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-compiler.follows = "network-compiler-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-cobalt-prod";
+      inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-cobalt-prod";
+      inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-cobalt-prod";
+      inputs.network-renderer-nebula.follows = "network-renderer-nebula-cobalt-prod";
+      inputs.network-renderer-nixos.follows = "network-renderer-nixos-cobalt-prod";
+      inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-cobalt-prod";
+      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-cobalt-prod";
+      inputs.nixos-network-compiler.follows = "nixos-network-compiler-cobalt-prod";
+    };
+
+    network-compiler-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-compiler/e9907209a790fe87a9fbe447c158f60e08ac175d";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+    };
+
+    network-forwarding-model-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-forwarding-model/a86b4f60815e3488786d0bbb3e103698ef9f431c";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-cobalt-prod";
+      inputs.network-compiler.follows = "network-compiler-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+    };
+
+    network-control-plane-model-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-control-plane-model/b29d872e724660c42dec5b98a38dc5b658777b5f";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-cobalt-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+    };
+
+    network-realization-schema-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-realization-schema/782509c1c35c6319b0fd5a39d6658fe27a91aba3";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+    };
+
+    network-realization-model-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-realization-model/a97b1a0b81796537133d3086ae77fef3084db863";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-cobalt-prod";
+    };
+
+    nixos-network-compiler-cobalt-prod = {
+      url = "github:esp0xdeadbeef/nixos-network-compiler/e9907209a790fe87a9fbe447c158f60e08ac175d";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+    };
+
+    network-renderer-access-endpoint-nixos-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-access-endpoint-nixos/4675ba8f151575332a3423a91386be11e4f9ef42";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+    };
+
+    network-renderer-containerlab-linux-backend-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-containerlab-linux-backend/cc1375ff5b7c7658818cfed59e29ea692cd4d243";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+    };
+
+    network-renderer-openconfig-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-openconfig/8cac9410656e217d1ba7459a7fd2df079ec50752";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.network-realization-schema.follows = "network-realization-schema-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod";
+      inputs.openconfig.follows = "openconfig-public-cobalt-prod";
+    };
+
+    openconfig-public-cobalt-prod = {
+      url = "github:openconfig/public/9e074506c24efeffd1af544f3783f9bd1a803e3a";
+      flake = false;
+    };
+
+    network-renderer-nixos-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-nixos/c8556986b2f7add2153dffda1e5f5119303286f5";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-compiler.follows = "network-compiler-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-forwarding-model.follows = "network-forwarding-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.nixos-network-compiler.follows = "nixos-network-compiler-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod-renderer";
+    };
+
+    network-renderer-nebula-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-nebula/4013bc1573773377e07e69961d3078c3d9dd7e98";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+      inputs.network-labs.follows = "network-labs-cobalt-prod-renderer";
+    };
+
+    network-renderer-wireguard-cobalt-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-wireguard/6b583f554598d7d1567fc7776e13184eccb51ea2";
+      inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";
+      inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
+    };
+
 
     # Frozen legacy production stack: the previous production render
     # (prod-network/current), retained as s-router-legacy-prod.
     network-labs-legacy-prod = {
       url = "github:esp0xdeadbeef/network-labs/11ac8629278d255dcc0c353858a75bf59e918bd3";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
       inputs.network-compiler.follows = "network-compiler-legacy-prod";
       inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
       inputs.network-forwarding-model.follows = "network-forwarding-model-legacy-prod";
@@ -296,57 +428,57 @@
       inputs.network-realization-schema.follows = "network-realization-schema-legacy-prod";
       inputs.network-renderer-access-endpoint-nixos.follows = "network-renderer-access-endpoint-nixos-legacy-prod";
       inputs.network-renderer-containerlab-linux-backend.follows = "network-renderer-containerlab-linux-backend-legacy-prod";
-      inputs.network-renderer-nebula.follows = "network-renderer-nebula-prod";
+      inputs.network-renderer-nebula.follows = "network-renderer-nebula-legacy-prod";
       inputs.network-renderer-nixos.follows = "network-renderer-nixos-legacy-prod";
       inputs.network-renderer-openconfig.follows = "network-renderer-openconfig-legacy-prod";
-      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-prod";
+      inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-legacy-prod";
       inputs.nixos-network-compiler.follows = "nixos-network-compiler-legacy-prod";
     };
 
     network-compiler-legacy-prod = {
       url = "github:esp0xdeadbeef/network-compiler/f4c7cbb1b0dd0ae68baf52958e9b0d1266ee52e5";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
     };
 
     network-forwarding-model-legacy-prod = {
       url = "github:esp0xdeadbeef/network-forwarding-model/5f6a6cd12a68650fc9fb920981ecf0d2f5dd8f73";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-legacy-prod";
       inputs.network-compiler.follows = "network-compiler-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
     };
 
     network-control-plane-model-legacy-prod = {
       url = "github:esp0xdeadbeef/network-control-plane-model/5f32cfe04b25e1619a12cd24365ac9165a648c8c";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-legacy-prod";
       inputs.network-forwarding-model.follows = "network-forwarding-model-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
     };
 
     network-realization-schema-legacy-prod = {
       url = "github:esp0xdeadbeef/network-realization-schema/782509c1c35c6319b0fd5a39d6658fe27a91aba3";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
     };
 
     network-realization-model-legacy-prod = {
       url = "github:esp0xdeadbeef/network-realization-model/a97b1a0b81796537133d3086ae77fef3084db863";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
       inputs.network-realization-schema.follows = "network-realization-schema-legacy-prod";
     };
 
     nixos-network-compiler-legacy-prod = {
       url = "github:esp0xdeadbeef/nixos-network-compiler/f4c7cbb1b0dd0ae68baf52958e9b0d1266ee52e5";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
-      inputs.nixpkgs-network.follows = "nixpkgs-network-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.nixpkgs-network.follows = "nixpkgs-network-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
     };
 
     network-renderer-access-endpoint-nixos-legacy-prod = {
       url = "github:esp0xdeadbeef/network-renderer-access-endpoint-nixos/4675ba8f151575332a3423a91386be11e4f9ef42";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
       inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
       inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
@@ -354,7 +486,7 @@
 
     network-renderer-containerlab-linux-backend-legacy-prod = {
       url = "github:esp0xdeadbeef/network-renderer-containerlab-linux-backend/cc1375ff5b7c7658818cfed59e29ea692cd4d243";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
       inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
       inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
@@ -362,7 +494,7 @@
 
     network-renderer-openconfig-legacy-prod = {
       url = "github:esp0xdeadbeef/network-renderer-openconfig/8cac9410656e217d1ba7459a7fd2df079ec50752";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
       inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
       inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
       inputs.network-realization-schema.follows = "network-realization-schema-legacy-prod";
@@ -377,7 +509,7 @@
 
     network-renderer-nixos-legacy-prod = {
       url = "github:esp0xdeadbeef/network-renderer-nixos/d78c529e95127bef2b19f990c1dd6faadc22f3e5";
-      inputs.nixpkgs.follows = "nixpkgs-prod";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
       inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
       inputs.network-forwarding-model.follows = "network-forwarding-model-legacy-prod";
       inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
@@ -389,6 +521,21 @@
       inputs.network-compiler.follows = "network-compiler-legacy-prod";
       inputs.nixos-network-compiler.follows = "nixos-network-compiler-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
+    };
+
+    network-renderer-nebula-legacy-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-nebula/4013bc1573773377e07e69961d3078c3d9dd7e98";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
+      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
+      inputs.network-labs.follows = "network-labs-legacy-prod";
+    };
+
+    network-renderer-wireguard-legacy-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-wireguard/6b583f554598d7d1567fc7776e13184eccb51ea2";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
+      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
     };
 
     network-renderer-containerlab-linux-backend = {

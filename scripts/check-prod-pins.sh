@@ -113,6 +113,30 @@ snapshot = {
 print(json.dumps(snapshot, indent=2, sort_keys=True))
 PY
 
+# Shared `*-prod` inputs are forbidden: neon and cobalt production pins must be
+# per-site (`*-neon-prod` / `*-cobalt-prod`; legacy keeps `*-legacy-prod`) so a
+# bump for one router cannot move the other site (2026-12-29 incident).
+unscoped=$(python3 - "$lock" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+root_inputs = (d.get("nodes", {}).get(d.get("root"), {}) or {}).get("inputs", {})
+bad = [
+    name for name in sorted(root_inputs)
+    if "prod" in name and not re.search(r"-(neon|cobalt|legacy)-prod(?:$|-)", name)
+]
+for name in bad:
+    print(name)
+PY
+)
+if [ -n "$unscoped" ]; then
+  echo "shared (non-site-scoped) production inputs are not allowed:" >&2
+  printf '%s\n' "$unscoped" >&2
+  echo >&2
+  echo "Use *-neon-prod and *-cobalt-prod (and *-legacy-prod) pins instead of a" >&2
+  echo "shared *-prod input, so one site's bump cannot move another site." >&2
+  exit 1
+fi
+
 # Mutable input sources defeat pinning entirely: a `path:` (or file/git+file)
 # input follows the working tree, so a rebuild silently produces different
 # artifacts with flake.lock unchanged -- the same failure mode as a derived
