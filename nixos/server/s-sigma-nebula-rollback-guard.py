@@ -27,7 +27,7 @@ DEFAULT_CURRENT_SYSTEM = "/run/current-system"
 DEFAULT_SYSTEM_PROFILE = "/nix/var/nix/profiles/system"
 DEFAULT_NIX_ENV = "nix-env"
 DEFAULT_PING = "ping"
-DEFAULT_FAILURES = 6
+DEFAULT_FAILURES = 8
 DEFAULT_MIN_UPTIME = 600
 DEFAULT_PING_TIMEOUT = 5
 
@@ -136,11 +136,12 @@ def rollback(
     closure: str,
     system_profile: str,
     nix_env: str,
-    switch_runner,
+    reboot_runner,
     profile_runner=None,
 ) -> tuple[bool, str]:
-    # Update the system profile first, then run that closure's
-    # switch-to-configuration switch non-interactively.
+    # Update the boot/system profile to gen 1446, then reboot into it.  A live
+    # A live switch is not safe when the new generation itself
+    # broke the network/overlay path; a reboot boots the known-good generation.
     argv = [nix_env, "-p", system_profile, "--set", closure]
     if profile_runner is not None:
         ok, detail = profile_runner(argv)
@@ -159,30 +160,28 @@ def rollback(
             return False, f"nix-env failed: {exc}"
         if env_rc.returncode != 0:
             return False, f"nix-env exit {env_rc.returncode}: {env_rc.stdout.strip()[:200]}"
-    script = os.path.join(closure, "bin", "switch-to-configuration")
-    ok, detail = switch_runner(script, "switch")
-    return ok, detail
+    return reboot_runner()
 
 
 def run_once(
     args: argparse.Namespace,
     *,
     ping_runner=None,
-    switch_runner=None,
+    reboot_runner=None,
     profile_runner=None,
 ) -> int:
-    if switch_runner is None:
-        def switch_runner(script: str, action: str) -> tuple[bool, str]:
+    if reboot_runner is None:
+        def reboot_runner() -> tuple[bool, str]:
             try:
                 res = subprocess.run(
-                    [script, action],
+                    ["systemctl", "reboot"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     check=False,
                 )
             except (OSError, subprocess.SubprocessError) as exc:
-                return False, f"switch failed: {exc}"
+                return False, f"reboot failed: {exc}"
             return res.returncode == 0, res.stdout.strip()[:200]
 
     state_dir = Path(args.state_dir)
@@ -260,7 +259,7 @@ def run_once(
         )
         save_state(state_path, state)
         append_log(log_path, rec)
-        print("nebula-rollback-guard: gen-1446 target missing; fail closed, no switch")
+        print("nebula-rollback-guard: gen-1446 target missing; fail closed, no rollback")
         return 0
 
     if not target_readable(closure):
@@ -275,11 +274,11 @@ def run_once(
         )
         save_state(state_path, state)
         append_log(log_path, rec)
-        print("nebula-rollback-guard: gen-1446 target unreadable; fail closed, no switch")
+        print("nebula-rollback-guard: gen-1446 target unreadable; fail closed, no rollback")
         return 0
 
     ok, detail = rollback(
-        closure, args.system_profile, args.nix_env, switch_runner, profile_runner
+        closure, args.system_profile, args.nix_env, reboot_runner, profile_runner
     )
     rec.update(
         {
@@ -310,7 +309,7 @@ def run_once(
     save_state(state_path, state)
     append_log(log_path, rec)
     print(
-        "nebula-rollback-guard: rollback %s to %s"
+        "nebula-rollback-guard: rollback reboot %s to %s"
         % ("succeeded" if ok else "failed", closure)
     )
     return 0 if ok else 1
@@ -328,14 +327,14 @@ def selftest() -> None:
             self.calls.append(argv)
             return self.result
 
-    class FakeSwitch:
+    class FakeReboot:
         def __init__(self, ok: bool = True):
-            self.calls: list[tuple[str, str]] = []
+            self.calls: int = 0
             self.ok = ok
 
-        def __call__(self, script: str, action: str) -> tuple[bool, str]:
-            self.calls.append((script, action))
-            return self.ok, "fake switch"
+        def __call__(self) -> tuple[bool, str]:
+            self.calls += 1
+            return self.ok, "fake reboot"
 
     class FakeProfile:
         def __init__(self, ok: bool = True):
@@ -377,38 +376,37 @@ def selftest() -> None:
         tmp = Path(tmp_s)
 
         # 1. healthy -> no rollback
-        calls = FakeSwitch()
+        calls = FakeReboot()
         ping = FakePinger(True)
         ns = make_args(tmp / "healthy")
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls)
-        assert rc == 0 and calls.calls == [], calls.calls
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls)
+        assert rc == 0 and calls.calls == 0, calls.calls
         assert ping.calls and ping.calls[0][:1] == ["ping"], ping.calls
         assert "nebula.mesh" in ping.calls[0] and "100.64.0.1" in ping.calls[0], ping.calls
         events = (tmp / "healthy" / "state" / "events.jsonl").read_text().splitlines()
         assert json.loads(events[-1])["outcome"] == "healthy"
 
         # 2. transient failures below threshold -> no rollback
-        calls = FakeSwitch()
+        calls = FakeReboot()
         ping = FakePinger(False)
         ns = make_args(tmp / "transient")
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls)
-        assert rc == 0 and calls.calls == []
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls)
+        assert rc == 0 and calls.calls == 0
         state = json.loads((tmp / "transient" / "state" / "state.json").read_text())
         assert state["consecutive_failures"] == 1
         assert state["last_outcome"] == "probe_failed"
 
         # 3. sustained consecutive failures + time threshold -> exact rollback
-        calls = FakeSwitch()
+        calls = FakeReboot()
         profile = FakeProfile()
         ping = FakePinger(False)
         ns = make_args(tmp / "sustained")
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls, profile_runner=profile)
-        assert rc == 0 and calls.calls == []
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls, profile_runner=profile)
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls, profile_runner=profile)
+        assert rc == 0 and calls.calls == 0
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls, profile_runner=profile)
         assert rc == 0
         expected_closure = str(tmp / "sustained" / "gen1446")
-        expected_script = os.path.join(expected_closure, "bin", "switch-to-configuration")
-        assert calls.calls == [(expected_script, "switch")], calls.calls
+        assert calls.calls == 1, calls.calls
         assert profile.calls == [
             ["nix-env", "-p", ns.system_profile, "--set", expected_closure]
         ], profile.calls
@@ -418,28 +416,28 @@ def selftest() -> None:
         events = (tmp / "sustained" / "state" / "events.jsonl").read_text().splitlines()
         assert json.loads(events[-1])["rolled_back"] is True
 
-        # 4. missing target -> fail closed, no switch
-        calls = FakeSwitch()
+        # 4. missing target -> fail closed, no rollback
+        calls = FakeReboot()
         profile = FakeProfile()
         ping = FakePinger(False)
         ns = make_args(tmp / "missing")
         ns.target = str(tmp / "missing" / "does-not-exist")
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls, profile_runner=profile)
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls, profile_runner=profile)
-        assert rc == 0 and calls.calls == [], calls.calls
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls, profile_runner=profile)
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls, profile_runner=profile)
+        assert rc == 0 and calls.calls == 0, calls.calls
         assert profile.calls == [], profile.calls
         events = (tmp / "missing" / "state" / "events.jsonl").read_text().splitlines()
         assert json.loads(events[-1])["outcome"] == "target_missing"
         assert json.loads(events[-1])["rolled_back"] is False
 
         # 5. already on gen 1446 -> no-op
-        calls = FakeSwitch()
+        calls = FakeReboot()
         profile = FakeProfile()
         ping = FakePinger(False)
         ns = make_args(tmp / "already")
         ns.current_system = str(tmp / "already" / "gen1446")
-        rc = run_once(ns, ping_runner=ping, switch_runner=calls, profile_runner=profile)
-        assert rc == 0 and calls.calls == [], calls.calls
+        rc = run_once(ns, ping_runner=ping, reboot_runner=calls, profile_runner=profile)
+        assert rc == 0 and calls.calls == 0, calls.calls
         assert profile.calls == [], profile.calls
         events = (tmp / "already" / "state" / "events.jsonl").read_text().splitlines()
         assert json.loads(events[-1])["outcome"] == "already_on_target"

@@ -40,7 +40,7 @@ in
 
     failures = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 6;
+      default = 8;
       description = "Consecutive failed probes required before rollback.";
     };
 
@@ -53,7 +53,7 @@ in
     target = lib.mkOption {
       type = lib.types.str;
       default = "/nix/store/nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a";
-      description = "Known-good gen-1446 system closure to switch back to.";
+      description = "Known-good gen-1446 system closure to reboot into.";
     };
 
     targetLink = lib.mkOption {
@@ -70,7 +70,7 @@ in
 
     interval = lib.mkOption {
       type = lib.types.str;
-      default = "5min";
+      default = "1min";
       description = "How often the guard runs.";
     };
   };
