@@ -12,6 +12,8 @@ let
   cobaltLighthouseAddress = "100.64.0.2";
   gammaLighthouseAddress = "100.64.0.3";
   deltaLighthouseAddress = "100.64.0.4";
+  gammaLighthousePort = 4242;
+  deltaLighthousePort = 4255;
   meshLighthouseSopsFile = ../../../secrets/nebula-mesh.yaml;
   sharedEndpoints = {
     neon = "nebula-neon-lighthouse-public-ip";
@@ -113,10 +115,10 @@ in
             "10.2.20.2:4242"
           ];
           ${gammaLighthouseAddress} = [
-            "${config.sops.placeholder.${sharedEndpoints.gamma}}:4242"
+            "${config.sops.placeholder.${sharedEndpoints.gamma}}:${toString gammaLighthousePort}"
           ];
           ${deltaLighthouseAddress} = [
-            "${config.sops.placeholder.${sharedEndpoints.delta}}:4242"
+            "${config.sops.placeholder.${sharedEndpoints.delta}}:${toString deltaLighthousePort}"
           ];
         };
         lighthouse = {

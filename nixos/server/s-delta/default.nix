@@ -85,6 +85,10 @@ in
 
   local.ingress.enable = true;
 
+  # The preprod trust-zone overlay already owns UDP 4242 on this host; keep
+  # the dedicated nebula.mesh lighthouse on the old mesh lighthouse port 4255.
+  local.network.nebula-mesh-lighthouse.listenPort = 4255;
+
   # This public edge is a member of all three trust-zone overlays: it is the
   # lighthouse/relay for each and the always-on third etcd voter. The same
   # role is deployable on s-gamma.
