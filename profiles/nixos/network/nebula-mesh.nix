@@ -8,7 +8,6 @@ let
   certSecret = "nebula-host-crt";
   keySecret = "nebula-host-key";
   publicIpSecret = "nebula-lighthouse-public-ip";
-  cobaltPublicIpSecret = "nebula-cobalt-lighthouse-public-ip";
   lighthouseAddress = "100.64.0.1";
   cobaltLighthouseAddress = "100.64.0.2";
   gammaLighthouseAddress = "100.64.0.15";
@@ -16,6 +15,7 @@ let
   meshLighthouseSopsFile = ../../../secrets/nebula-mesh.yaml;
   sharedEndpoints = {
     neon = "nebula-neon-lighthouse-public-ip";
+    cobalt = "nebula-cobalt-lighthouse-public-ip";
     gamma = "nebula-s-gamma-lighthouse-public-ip";
     delta = "nebula-s-delta-lighthouse-public-ip";
   };
@@ -84,8 +84,11 @@ in
         inherit restartUnits;
       };
       ${publicIpSecret}.restartUnits = restartUnits;
-      ${cobaltPublicIpSecret}.restartUnits = restartUnits;
       ${sharedEndpoints.neon} = {
+        sopsFile = meshLighthouseSopsFile;
+        restartUnits = restartUnits;
+      };
+      ${sharedEndpoints.cobalt} = {
         sopsFile = meshLighthouseSopsFile;
         restartUnits = restartUnits;
       };
@@ -113,7 +116,7 @@ in
           ];
           ${cobaltLighthouseAddress} = [
             "10.2.20.2:4242"
-            "${config.sops.placeholder.${cobaltPublicIpSecret}}:4242"
+            "${config.sops.placeholder.${sharedEndpoints.cobalt}}:4242"
           ];
           ${gammaLighthouseAddress} = [
             "${config.sops.placeholder.${sharedEndpoints.gamma}}:4255"
