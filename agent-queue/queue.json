@@ -369,7 +369,7 @@
         "p0-queue",
         "operator"
       ],
-      "task": "Sanitization DONE on branch preprod/p1-network-setup-notes-sanitize: inline ansible_user/ansible_ssh_pass values in hosts/hosts_netconf.ini and hosts/hosts_network_cli.ini replaced with <REDACTED-ROTATE-ME>, SECURITY.md rotation/history-purge notice added, and a sanitized canonical/junos-core-switch.toml seed added. Operator action remains: rotate the exposed credentials and purge the plaintext values from git history. Never copy credential values into model/fixtures/tasks/commits.",
+      "task": "Sanitization DONE on branch preprod/p1-network-setup-notes-sanitize: inline ansible_user/ansible_ssh_pass values in hosts/hosts_netconf.ini and hosts/hosts_network_cli.ini replaced with <REDACTED-ROTATE-ME>, SECURITY.md rotation/history-purge notice added, and a sanitized canonical/junos-core-switch.toml seed added. Plaintext values were also purged from git history (all reachable commits rewritten, backup refs/reflogs pruned, both branches force-pushed; fresh clone shows 0 credential-bearing commits). Operator action remains: rotate the exposed credentials. Never copy credential values into model/fixtures/tasks/commits.",
       "acceptance": "Sanitized files committed on preprod branch with no credential values in output or commit; SECURITY.md rotation notice present; canonical JunOS seed added; show redacted evidence and operator-confirm rotation."
     },
     {

@@ -104,9 +104,14 @@ sanitization/rotation and were replaced with `<REDACTED-ROTATE-ME>`
 placeholders on branch `preprod/p1-network-setup-notes-sanitize`, together with
 a `SECURITY.md` rotation/history-purge notice and a sanitized
 `canonical/junos-core-switch.toml` seed (coreswitch-10/20, per-port roles left
-for operator confirmation; no values invented). The operator must still rotate
-the credentials and purge git history. No credential value is copied here or
-into any commit.
+for operator confirmation; no values invented). The plaintext values were also
+**purged from git history** (all reachable commits rewritten with
+`git filter-branch --tree-filter`; the backup refs and reflogs pruned; both
+`main` and `preprod/p1-network-setup-notes-sanitize` force-pushed). A fresh
+clone of the remote now shows 0 credential-bearing commits. The operator still
+rotates the exposed credentials (the values were committed in plaintext) — that
+is an operator action outside a git rewrite. No credential value is copied here
+or into any commit.
 
 ### (e) nixos Cobalt/s-nodus/Netgear definitions (in this repo)
 
@@ -303,8 +308,11 @@ the private repo; this task owns the schema + validator + renderer.
    inline `ansible_user` / `ansible_ssh_pass` values replaced with
    `<REDACTED-ROTATE-ME>`, `SECURITY.md` rotation/history-purge notice added,
    `canonical/junos-core-switch.toml` seed (coreswitch-10/20) added. The
-   operator must still rotate the credentials and purge git history; no value
-   is copied into the model, fixtures, tasks or commits.
+   plaintext values were purged from git history (all reachable commits
+   rewritten, backup refs/reflogs pruned, both branches force-pushed; a fresh
+   clone shows 0 credential-bearing commits). The operator still rotates the
+   exposed credentials; no value is copied into the model, fixtures, tasks or
+   commits.
 5. **JuneOS/NG — migration requirement** (probe-only): not present in this
    host or the owner's GitHub repos (see §2(f)); do not guess values.
 6. **Host profiles — follow-up** (task P113): move s-nodus/cobalt port maps
