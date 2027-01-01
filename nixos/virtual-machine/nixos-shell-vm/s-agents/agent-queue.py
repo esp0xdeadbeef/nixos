@@ -4289,10 +4289,14 @@ def run_task_in_repo(
             queue_branch = TESTING_BRANCH if priority_number >= 200 else BRANCH
             queue_repo_name = REPO.partition("/")[2] or task_repo
             queue_repo_dir = job_dir / "queue-repo"
-            if from_queue:
+            # Queue tasks carry the mandatory P0 docs in the queue checkout.
+            # Trigger tasks for a non-queue repository need that checkout too,
+            # otherwise the fresh repo checkout fails the mandatory-doc gate.
+            if from_queue or task_repo != queue_repo_name:
                 ensure_clean_repo(
                     queue_repo_name, queue_repo_dir, queue_branch, cfg, askpass
                 )
+            if from_queue:
                 queue_file = queue_repo_dir / queue_path
                 if not queue_file.is_file():
                     raise RuntimeError(
@@ -7379,6 +7383,37 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             check=True,
         ).stdout.splitlines()
         assert any(subj.startswith("solution:") for subj in other_subjects)
+
+        # A trigger task for a non-nixos repository also receives the
+        # mandatory P0 docs snapshot from the nixos queue checkout.
+        trigger_foreign_dir = work / "trigger-goals-foreign"
+        trigger_foreign_dir.mkdir(parents=True, exist_ok=True)
+        trigger_foreign_source = trigger_foreign_dir / "foreign.json"
+        trigger_foreign_source.write_text("{}\n", encoding="utf-8")
+        trigger_foreign_archive = trigger_foreign_dir / "foreign-archive.json"
+        trigger_foreign_archive.write_text("{}\n", encoding="utf-8")
+        _, task_tfr, state_tfr, record_tfr, job_tfr = run_case(
+            "foreign-trigger",
+            "success",
+            task_patch={"repo": "other"},
+            extra_repo="other",
+            from_queue=False,
+            trigger_source=trigger_foreign_source,
+            trigger_archive=trigger_foreign_archive,
+        )
+        entry_tfr = state_tfr["tasks"][task_tfr["id"]]
+        assert entry_tfr["status"] == "done", (
+            f"foreign trigger task failed: {entry_tfr}"
+        )
+        context_tfr = (job_tfr / "p0-context.md").read_text(encoding="utf-8")
+        for rel, text in selftest_docs.items():
+            assert text in context_tfr, (
+                f"foreign trigger context missing {rel}"
+            )
+        assert [d["path"] for d in entry_tfr.get("context_docs", [])] == list(
+            P0_MANDATORY_DOCS
+        )
+        assert record_count(record_tfr) == 1
 
         # Trigger file single-consumption and idempotent atomic cleanup.
         trigger_task = dict(goal_task_base)
