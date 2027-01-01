@@ -1,6 +1,22 @@
 {
   "tasks": [
     {
+      "id": "p1-host-as-switch-port-model-vm-proof",
+      "repo": "nixos",
+      "priority": "P100",
+      "subagents": true,
+      "branch": "preprod/p1-host-as-switch-port-model-vm-proof",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Design and prove a declarative host-as-switch port model safely in a nixos-shell/nixosTest VM before touching any production host. Target methodology: one canonical switch/port map (TOML-compatible or equivalent clear schema) owned by network-realization-schema/network-realization-model, consumed by network-renderer-nixos to generate host br-* bridges, VLAN children/filtering and port bridge membership, plus backend adapters for DSA/Netgear/prosafe-vlan/future core/ng switches. Ports are declared like switch-vlan.toml: role trunk (tagged VLAN list), access (untagged VLAN + PVID), unused; host profiles keep only hardware/DTS binding, no hardcoded bridge/VLAN port maps (e.g. s-nodus cobalt-bridges/lan-port-map) and no name-based inference. Fail closed on missing/empty topology, unknown VLAN, duplicate/conflicting tags, wrong PVID, missing bridge. This nixos-repo P100 task is phase 1 (preprod branch, no prod/s-sigma/s-tau changes): create an isolated nixos-shell/nixosTest fixture under prod-network/testing (or tests) with a synthetic host using virtio/veth ports (no physical NICs, no prod networks/VMs) that loads a switch-port fixture, generates the host network units, boots the VM and proves via real runtime checks (bridge vlan show/tcpdump or equivalent): access port untagged on declared VLAN/PVID, trunk carries only declared tagged VLANs, unused port unbridged, no VLAN leak; bridges/VLANs stay carrier-up with all physical links down (FS-160 always-up dummy members); negative cases fail evaluation/build (missing/empty switch topology, unknown VLAN, conflicting tags, bad PVID, orphan bridge/missing port) and cannot produce an empty rendered host. Deliver a concise design doc stating exact schema additions for network-realization-schema/model, renderer rules for network-renderer-nixos, migration path for nixos host profiles, and follow-up per-repo P100 tasks for implementation (including core/ng switch driver boundary). Do not edit prod-network/prod or prod-network/current, secrets values, protected prod pins, s-gamma, or live s-sigma/s-tau; no flake.lock changes; run VM test offline and record exact commands/output.",
+      "acceptance": "Show exact commands/output proving the isolated nixos-shell/nixosTest VM test runs green and demonstrates access/trunk tagged/untagged traffic, unused-port isolation, carrier independence with physical links down, and fail-closed evaluation/build for missing/empty topology and invalid port/VLAN/PVID/bridge cases; design doc names the single canonical switch/port schema and exact owning-layer changes in network-realization-schema, network-realization-model, network-renderer-nixos and nixos, plus follow-up per-repo implementation tasks including core/ng switch driver boundary; no prod/s-sigma/s-tau changes, no secrets/protected paths, no flake.lock changes.",
+      "acceptance_checks": [
+        "isolated nixos-shell/nixosTest VM proof of trunk/access/unused VLAN behavior and carrier independence",
+        "negative fail-closed tests prevent empty rendered topology and invalid port/VLAN definitions",
+        "design doc defines canonical switch/port methodology and per-repo implementation task split including core/ng switch driver"
+      ]
+    },
+    {
       "id": "p0-s-tau-canary-and-s-sigma-rebuild-reboot",
       "repo": "nixos",
       "priority": "P000",
