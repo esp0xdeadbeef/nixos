@@ -39,6 +39,7 @@ in
     ./hardware
     ./connect-nas
     ./github-token.nix
+    ./nebula-rollback-guard.nix
   ];
 
   # Binary-cache signing key for this builder (see cacheSigningKeyFile below).
@@ -75,6 +76,13 @@ in
   };
 
   local.k3sSupplyLayer = {
+    enable = true;
+  };
+
+  # Autonomous host-level Nebula rollback guard: when the lighthouse stays
+  # unreachable past the configured consecutive-failure/time threshold after
+  # boot, switch back to the known-good gen-1446 closure non-interactively.
+  local.nebulaRollbackGuard = {
     enable = true;
   };
 
