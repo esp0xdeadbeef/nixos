@@ -110,6 +110,25 @@ let
       exit "$status"
     fi
 
+    # Prod guard: a router whose rendered firewall lost its public-ingress
+    # DNAT/SNAT/exact-forward rules must fail health and roll back instead of
+    # being promoted (the 2027-01-01 neon production ingress outage).
+    nft=/run/current-system/sw/bin/nft
+    systemd_run=/run/current-system/sw/bin/systemd-run
+    if ! core_rules=$("$systemd_run" --machine=core --pipe --wait --collect "$nft" list ruleset 2>/dev/null); then
+      printf 'core-public-ingress=unreadable\n'
+      exit 1
+    fi
+    for needle in 'dnat to' 'snat to' 'ct status dnat'; do
+      if [[ "$core_rules" != *"$needle"* ]]; then
+        printf 'core-public-ingress-rule=%s=missing\n' "$needle"
+        status=1
+      fi
+    done
+    if [[ "$status" -ne 0 ]]; then
+      exit "$status"
+    fi
+
     ip=/run/current-system/sw/bin/ip
     bash=/run/current-system/sw/bin/bash
     ping=/run/current-system/sw/bin/ping
