@@ -960,6 +960,10 @@ creation_rules:
           - *l-esp-deadbeef-27bf57e2
           - *s-gamma
           - *s-gamma-31835aac
+          - *s-agents-u
+          - *s-agents-u-73f990a8
+          - *s-agents-r
+          - *s-agents-r-596a8803
 
   # The fleet binary-cache signing key. Its own rule rather than a `general-*`
   # file: only the hosts that BUILD into the fleet cache need it, and widening
