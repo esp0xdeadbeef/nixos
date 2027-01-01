@@ -236,6 +236,24 @@
         "cleanup-verifier selftest, worker selftests and priority tests pass; live fixed-checkout verification on s-agents produces sanitized pass evidence and no false stale alert",
         "no secrets printed, no protected prod-network paths, no unsafe worker restart/reboot; deployed-service rollout status or exact blocker recorded"
       ]
+    },
+    {
+      "id": "p0-k3s-prod-preprod-overlay-context-recovery",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": true,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Recover the prod and preprod/testing k3s clusters and fix the s-delta overlay problem that blocks them, coordinating with P000 p0-edge-ingress-context-dns and p0-s-nodus-nebula-cobalt-container. Observed state: prod etcd lost quorum: s-delta etcd-prod runs but peers 100.67.0.23:2380/100.67.0.24:2380 time out; s-k3s-sigma-prod etcd/k3s crash-loop (k3s activating, API 127.0.0.1:6443 refused, >1300 restarts); s-k3s-tau-prod VM runs on s-tau; s-k3s-sigma and s-k3s-sigma-testing VMs are inactive. Root-cause in the owning layers and fix declaratively: prod etcd peer transport over nebula.prod, s-delta per-overlay nebula.prod/preprod/testing listeners/lighthouses/static host maps/firewall/port ownership (including conflicts with the nebula.mesh 4242/4255 roles), etcd member health/quorum and k3s bootstrap; then roll out/start preprod/testing k3s control planes and context platform. Do not use plain nft DNS redirects or touch public Knot authoritative :53; preserve per-overlay context DNS/HTTP[S] redirect and context_edge_routes behavior, including s-delta's active public edge web/mail/TLS and cross-overlay isolation. Do not read/edit protected prod-network/prod or prod-network/current paths or secrets values/pins; do not print addresses/secrets; do not reboot s-sigma or stop s-router-neon-prod-vm. Use exact read-only/live probes and report operator-only blockers instead of destructive guesses.",
+      "acceptance": "Show root-cause evidence and declarative fixes for the prod etcd quorum and s-delta overlay/context issues. Prod etcd endpoints healthy/quorum restored across the three members and k3s prod active with local API reachable/Ready nodes; prod router/overlay and public edge untouched. Preprod/testing k3s VMs/control planes active and Ready, context platform namespaces/manifests present, with boot/rollout policy preserved. s-delta overlay proof: nebula.prod/preprod/testing listeners/static maps/lighthouses/peers healthy, no port collision with nebula.mesh, cross-overlay isolation; per-overlay context DNS listeners and HTTP[S] redirect/context routes verified; public Knot and s-delta web/mail/TLS unchanged; coordination with p0-edge-ingress-context-dns recorded. Exact sanitized command/output evidence; no protected prod-network paths, no prod pin changes, no secret values printed; no unsafe s-sigma reboot or prod-VM stop; exact operator blocker reported if one remains.",
+      "acceptance_checks": [
+        "prod external-etcd quorum restored (all three members healthy/reachable over nebula.prod) and s-k3s-sigma-prod k3s active with API 6443/kubectl/Ready nodes; s-delta etcd peer timeouts resolved",
+        "preprod/testing k3s clusters and control-plane VMs active/Ready with context platform namespaces/manifests rendered and tested; boot/rollout policy preserved",
+        "s-delta overlay root cause fixed: nebula.prod/preprod/testing listeners/lighthouse/static maps/firewall/ports healthy, no conflict with nebula.mesh 4242/4255, cross-overlay isolation verified",
+        "per-overlay context DNS and HTTP[S] redirect/context_edge_routes verified on s-delta; no nft DNS redirects; public Knot :53 and public web/mail/TLS unchanged; coordination with p0-edge-ingress-context-dns recorded",
+        "exact sanitized evidence; no protected prod-network/prod|current edits, no prod pin changes, no secret values; no unsafe s-sigma reboot/prod-VM stop; remaining operator blocker stated precisely"
+      ]
     }
   ]
 }
