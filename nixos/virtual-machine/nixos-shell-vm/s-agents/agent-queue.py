@@ -3775,8 +3775,16 @@ def glob_repo_names(pattern: str, names: list[str]) -> list[str]:
     return sorted(name for name in names if fnmatch.fnmatchcase(name, pattern))
 
 
+def github_owner_token() -> str:
+    """Load the GitHub owner API token from the existing gh-token secret.
+    Discovery must use the gh token even when the canonical internal forge
+    endpoint is configured (its PSK is not a GitHub credential)."""
+    return read_secret_file(GH_TOKEN_FILE, "GitHub token")
+
+
 def github_owner_repos(cfg: GitConfig, owner: str) -> list[dict]:
     """List every repo of the GitHub owner with the existing gh token."""
+    token = github_owner_token()
     url = (
         f"{GITHUB_API_URL}/users/{urlparse.quote(owner, safe='')}/repos"
         "?per_page=100&type=owner"
@@ -3790,7 +3798,7 @@ def github_owner_repos(cfg: GitConfig, owner: str) -> list[dict]:
         request = urlrequest.Request(
             url,
             headers={
-                "Authorization": f"Bearer {cfg.psk}",
+                "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",
                 "User-Agent": "s-agents-agent-queue",
             },
@@ -6792,8 +6800,11 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             sel_wc = json.loads((wc_job / "repo-selection.json").read_text(encoding="utf-8"))
             assert sel_wc["selected_repos"] == ["network-core", "network-ui"]
             assert gh_state["auth"] and all(
-                auth.startswith("Bearer ") and len(auth) > 7 for auth in gh_state["auth"]
+                auth == "Bearer selftest-gh-token" for auth in gh_state["auth"]
             ), f"gh token not used for discovery: {[a[:12] for a in gh_state["auth"]]}"
+            assert active_psk not in json.dumps(gh_state["auth"]), (
+                "internal forge PSK leaked into GitHub discovery"
+            )
             assert not (root_queue / "owner" / "network-secret.git").exists(), "private repo was touched/cloned"
             assert not (work / "job-wc-multi" / "repos" / "network-secret").exists()
             for repo_name in ("network-core", "network-ui"):
