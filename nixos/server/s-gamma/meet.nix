@@ -33,12 +33,6 @@ let
 
   createRoomScript = ./create-meet-room.py;
 
-  galenePackage = pkgs.galene.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./galene-autorecord.patch ];
-  });
-
-  recordingRetentionDays = 30;
-
   waitForReadableFiles = label: paths: ''
     for path in ${lib.concatMapStringsSep " " lib.escapeShellArg paths}; do
       until [ -r "$path" ]; do
@@ -126,7 +120,6 @@ in
   # --------------------------------------------------------------------
   services.galene = {
     enable = true;
-    package = galenePackage;
     insecure = true;
     httpAddress = "127.0.0.1";
     httpPort = 8443;
@@ -257,7 +250,6 @@ in
       MEET_GROUPS_DIR = "/persist/srv/galene/groups";
       MEET_RECORDINGS_DIR = "/persist/srv/galene/recordings";
       MEET_DATA_DIR = "/persist/srv/galene/data";
-      MEET_RECORDING_RETENTION_DAYS = toString recordingRetentionDays;
     };
     path = [
       pkgs.jq

@@ -457,9 +457,9 @@ echo "[$(ts)] waiting for guest boot completion"
 # trial was taken during container convergence, which is why the probe retries.
 #
 # Open forward-path finding, 2026-11-06 09:08 (candidate live, prod stopped):
-#   laptop -> github.com (resolved address) : SYN seen on the guest's LAN tap and
+#   laptop -> github.com (<redacted-address>) : SYN seen on the guest's LAN tap and
 #     retransmitted, NEVER on tap-wan, request times out
-#   the candidate's own core -> same resolved address : 443 connects OK
+#   the candidate's own core -> same IP : 443 connects OK
 #   same laptop through the production shape, minutes later: gh=200, SYN present
 #     on both taps
 #   guest root: ip rule is only 0/32766/32767, so this is not policy routing
