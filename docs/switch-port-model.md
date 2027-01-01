@@ -333,6 +333,15 @@ Added to `agent-queue/queue.json` in this branch, validated with
 If the queue consumer requires these on `main`, the branch carries the exact
 validated `queue.json` and the PR carries the main-merge note.
 
+Open PR (review only, never main): https://github.com/esp0xdeadbeef/nixos/pull/3
+(branch `preprod/p1-host-as-switch-port-model-vm-proof` vs `main`; contains the
+validated `queue.json` update aligning `p1-host-as-switch-port-model-vm-proof`
+and `p0-connect-family-access-portal` plus P110-P117). Sibling preprod branches
+pushed and verified on origin: `network-layout-private`
+`preprod/p1-network-layout-canonicalize` (d5169f6), `network-setup-notes`
+`preprod/p1-network-setup-notes-sanitize` (93b3837),
+`autonomous-pentesting-service` `preprod/p1-network-layout-pointer` (cba164e).
+
 ## 10. Fixture + VM proof (what was run)
 
 Location: `prod-network/testing/switch-port-model/`
