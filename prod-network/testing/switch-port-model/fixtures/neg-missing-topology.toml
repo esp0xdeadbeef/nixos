@@ -1,0 +1,2 @@
+# Negative fixture: no [switches.*] table at all -> E_MISSING_TOPOLOGY.
+schema = "network-switch-port/v1"

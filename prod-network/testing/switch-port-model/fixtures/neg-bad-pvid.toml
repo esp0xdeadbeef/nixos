@@ -1,0 +1,11 @@
+# Negative fixture: access pvid != untagged -> E_BAD_PVID.
+schema = "network-switch-port/v1"
+
+[switches.bad-pvid]
+backend = "linux-bridge"
+model = "x"
+
+[switches.bad-pvid.ports.1]
+role = "access"
+untagged = 30
+pvid = 50

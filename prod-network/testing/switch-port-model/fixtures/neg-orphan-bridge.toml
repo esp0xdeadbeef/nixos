@@ -1,0 +1,11 @@
+# Negative fixture: access untagged VLAN with no rendered host bridge -> E_ORPHAN_BRIDGE.
+schema = "network-switch-port/v1"
+
+[switches.orphan]
+backend = "linux-bridge"
+model = "x"
+
+[switches.orphan.ports.1]
+role = "access"
+untagged = 60
+pvid = 60

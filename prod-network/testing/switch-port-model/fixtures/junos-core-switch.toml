@@ -1,0 +1,35 @@
+# Sanitized host-as-switch port model fixture: JunOS core-switch shape.
+#
+# SOURCE STATUS: the legacy `network-setup-notes` repo (with the real
+# coreswitch-10/20 JunOS/NETCONF/Ansible definitions) is ABSENT on this host
+# (see docs/switch-port-model.md probes: `ls ~/github/network-setup-notes` ->
+# No such file or directory). This fixture therefore encodes ONLY the
+# structural shape of a JunOS core-switch port map (trunk with a tagged VLAN
+# list + access with untagged VLAN/PVID + unused), NOT the operator's real
+# VLAN numbers. It exists to prove the schema and the JunOS-OpenConfig backend
+# adapter boundary compile and validate; the real values are a follow-up
+# migration requirement carried by the design doc.
+#
+# No credentials, hostnames, or addresses: the legacy repo contains plaintext
+# credentials and private host data that must be rotated/sanitized rather than
+# widened into fixtures.
+
+schema = "network-switch-port/v1"
+
+[switches.junos-core-switch]
+# Backend adapter boundary: JunOS is driven through OpenConfig/NETCONF.
+backend = "junos-openconfig"
+model = "junos-core-switch"
+
+[switches.junos-core-switch.ports."ge-0/0/0"]
+role = "trunk"
+tagged = [2, 3, 100, 200]
+pvid = 1
+
+[switches.junos-core-switch.ports."ge-0/0/1"]
+role = "access"
+untagged = 2
+pvid = 2
+
+[switches.junos-core-switch.ports."ge-0/0/2"]
+role = "unused"

@@ -1,0 +1,38 @@
+# Sanitized host-as-switch port model fixture: s-nodus banana-pi LAN ports.
+#
+# Derived from nixos/server/s-nodus/lan-port-map.nix (mxl_lan0 trunk,
+# mxl_lan1/2 access VLAN 50, mxl_lan3 access VLAN 30, lan5 management).
+# The physical NIC/DTS binding stays in the host profile (lan-port-map.nix);
+# this fixture states only the port ROLE map that the renderer consumes to
+# bind each physical port to a rendered bridge. No hardware/DTS data and no
+# addresses live here.
+
+schema = "network-switch-port/v1"
+
+[switches.s-nodus]
+# Backend adapter: the host's own rendered linux-bridge + DSA port binding.
+backend = "linux-bridge"
+model = "bpi-r4-pro-4e"
+
+[switches.s-nodus.ports.mxl_lan0]
+role = "trunk"
+tagged = [20, 30, 31, 50, 51, 60, 90]
+pvid = 1
+
+[switches.s-nodus.ports.mxl_lan1]
+role = "access"
+untagged = 50
+pvid = 50
+
+[switches.s-nodus.ports.mxl_lan2]
+role = "access"
+untagged = 50
+pvid = 50
+
+[switches.s-nodus.ports.mxl_lan3]
+role = "access"
+untagged = 30
+pvid = 30
+
+[switches.s-nodus.ports.lan5]
+role = "unused"

@@ -1,0 +1,56 @@
+# Sanitized host-as-switch port model fixture: Cobalt site Netgear GS108PEv3.
+#
+# Derived from nixos prod-network/cobalt/switch-vlan.toml (the provisioning
+# input) so the canonical switch/port schema can be proven in the VM without
+# any secret, device address, or management credential. The password is never
+# part of the model (it stays in SOPS/runtime); the management address is a
+# device fact, not a switch/port fact, and is carried only in `[switches.*]`
+# metadata as an inventory reference, never inline plaintext.
+#
+# Schema: network-switch-port/v1 (owned by network-realization-schema,
+# validated by network-realization-model, consumed by network-renderer-nixos
+# and the backend adapters).
+
+schema = "network-switch-port/v1"
+
+[switches.cobalt-switch]
+# Backend adapter that applies the port map to the real device. The model is
+# backend-neutral; this names only the driver capability, not credentials.
+backend = "prosafe-vlan"
+model = "gs108ev3"
+# The management address is a deployment fact, referenced by name so the model
+# carries no device address in plaintext.
+inventory_ref = "inventory/hosts/s-nodus/netgear-management"
+
+[switches.cobalt-switch.ports.1]
+role = "trunk"
+# Tagged VLAN list for a trunk; every listed VLAN is tagged (T) on this port.
+tagged = [20, 30, 31, 50, 51, 60, 90]
+pvid = 1
+
+[switches.cobalt-switch.ports.2]
+role = "trunk"
+tagged = [20, 30, 31, 50, 51, 60, 90]
+pvid = 1
+
+[switches.cobalt-switch.ports.3]
+role = "unused"
+
+[switches.cobalt-switch.ports.4]
+role = "access"
+untagged = 30
+pvid = 30
+
+[switches.cobalt-switch.ports.5]
+role = "access"
+untagged = 30
+pvid = 30
+
+[switches.cobalt-switch.ports.6]
+role = "unused"
+
+[switches.cobalt-switch.ports.7]
+role = "unused"
+
+[switches.cobalt-switch.ports.8]
+role = "unused"

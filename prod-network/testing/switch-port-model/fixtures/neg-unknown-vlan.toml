@@ -1,0 +1,11 @@
+# Negative fixture: tagged VLAN 999 is not in the site VLAN set -> E_UNKNOWN_VLAN.
+schema = "network-switch-port/v1"
+
+[switches.bad-vlan]
+backend = "linux-bridge"
+model = "x"
+
+[switches.bad-vlan.ports.1]
+role = "trunk"
+tagged = [30, 999]
+pvid = 1

@@ -1,0 +1,12 @@
+# Negative fixture: VLAN 30 tagged and untagged on the same port -> E_CONFLICTING_TAG.
+schema = "network-switch-port/v1"
+
+[switches.bad-tag]
+backend = "linux-bridge"
+model = "x"
+
+[switches.bad-tag.ports.1]
+role = "trunk"
+tagged = [30, 50]
+untagged = 30
+pvid = 30

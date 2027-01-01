@@ -16,6 +16,11 @@
         "negative fail-closed tests prevent empty rendered topology and invalid port/VLAN definitions",
         "design doc defines canonical switch/port methodology and per-repo implementation task split including core/ng switch driver",
         "integration decision recorded and validated queue update aligns portal task and follow-up Pxxx tasks"
+      ],
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
       ]
     },
     {
@@ -184,6 +189,11 @@
       "branch": "preprod/p0-connect-family-access-portal",
       "acceptance_checks": [
         "concrete infra test run against affected host/service with exact commands and observed output"
+      ],
+      "linked_issue": "p0-connect-family-access-portal",
+      "notify": [
+        "p0-queue",
+        "operator"
       ]
     },
     {
@@ -249,6 +259,134 @@
       "acceptance_checks": [
         "concrete infra test run against affected host/service with exact commands and observed output"
       ]
+    },
+    {
+      "id": "p1-switch-port-schema-network-realization-schema",
+      "repo": "network-realization-schema",
+      "priority": "P110",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-schema-network-realization-schema",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Add the canonical network-switch-port/v1 schema (owned by network-realization-schema): trunk(tagged)+access(untagged,PVID)+unused port roles, the canonicalSwitchPorts collection in the closed canonicalCollections set, and fail-closed codes E_MISSING_TOPOLOGY, E_EMPTY_TOPOLOGY, E_UNKNOWN_VLAN, E_DUPLICATE_TAG, E_CONFLICTING_TAG, E_BAD_PVID, E_ORPHAN_BRIDGE, E_UNKNOWN_ROLE, E_UNUSED_HAS_VLAN, E_TRUNK_EMPTY. Design and migration contract live in nixos docs/switch-port-model.md and prod-network/testing/switch-port-model/.",
+      "acceptance": "tests/test_schema_contract.sh adds schema + validation contract assertions and negative cases for every fail-closed code; run ./run-all-tests.sh and show output."
+    },
+    {
+      "id": "p1-switch-port-model-network-realization-model",
+      "repo": "network-realization-model",
+      "priority": "P111",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-model-network-realization-model",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Publish canonicalSwitchPorts from the validated canonical bundle, normalize trunk/access/unused role and VLAN/PVID sets from public switch/port inventory, and fail closed with the schema codes (missing/empty topology, unknown VLAN, duplicate/conflicting tag, bad PVID, orphan bridge). No renderer may infer roles from interface names.",
+      "acceptance": "tests/test_realization_contract.sh asserts canonicalSwitchPorts publication and negative fail-closed cases; run ./run-all-tests.sh and show output."
+    },
+    {
+      "id": "p1-switch-port-renderer-network-renderer-nixos",
+      "repo": "network-renderer-nixos",
+      "priority": "P112",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-renderer-network-renderer-nixos",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Consume canonicalSwitchPorts only; render host bridges, VLAN filtering/children, port bridge membership (trunk tagged-only, access untagged/PVID, unused unbridged) and the FS-992 always-up dummy member per bridge. Must not parse raw intent/inventory or infer roles from names; fail closed (non-empty rendered host, gen-1447 regression).",
+      "acceptance": "test_nixos_render_contract.sh + bridge carrier contract assert port-model rendering and negatives; run ./run-all-tests.sh and show output."
+    },
+    {
+      "id": "p1-switch-port-nixos-host-profile-migration",
+      "repo": "nixos",
+      "priority": "P113",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-nixos-host-profile-migration",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Migrate nixos host profiles (s-nodus cobalt-bridges.nix + lan-port-map.nix, prod-network/cobalt/switch-vlan.toml) to keep only the hardware/DTS binding and consume the canonical switch/port model; remove hardcoded bridge/VLAN port maps and name-based inference.",
+      "acceptance": "Targeted eval + VM test show s-nodus/cobalt port map comes from the canonical model with no hardcoded map; nix fmt clean; show output."
+    },
+    {
+      "id": "p1-switch-port-backend-adapters-core-ng",
+      "repo": "network-renderer-nixos",
+      "priority": "P114",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-backend-adapters-core-ng",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Implement backend adapter boundaries for linux-bridge/DSA/prosafe-vlan/JunOS-OpenConfig and the future core/ng switch boundary, consuming the canonical network-switch-port/v1 model; fail closed on unsupported backend/role.",
+      "acceptance": "Adapter contract tests cover each backend boundary and the core/ng fail-closed boundary; show test output."
+    },
+    {
+      "id": "p1-switch-port-network-layout-private-migration",
+      "repo": "network-layout-private",
+      "priority": "P115",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-network-layout-private-migration",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p0-connect-family-access-portal",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Create/import the dedicated private network-layout repo: consolidate autonomous-pentesting-service/docs/network-layout (origin/main, 79 files) with Obsidian ![[...]]/[[...]] links converted and oud/conflicted/.old excluded; add machine-readable network-switch-port/v1 files for Kantoor_Switch/Huis_Switch/GS_Paneel_Switch/Server_Switch; reduce the autonomous-pentesting-service copy to a pointer and update its README.",
+      "acceptance": "Consolidated tree exists with converted links and canonical switch-port files; pointer + README updated; no credentials; show commands/output. Cross-link p0-connect-family-access-portal."
+    },
+    {
+      "id": "p1-switch-port-network-setup-notes-sanitize-rotate",
+      "repo": "network-setup-notes",
+      "priority": "P116",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-network-setup-notes-sanitize-rotate",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Locate the absent network-setup-notes repo (hosts/targeted_hosts.yaml coreswitch-10/20, testing_jupiner.yml, configure_default.yaml, set_vlans_on_more_interfaces.yaml); flag and rotate plaintext credentials/private host data, sanitize the repo, and derive the JunOS core-switch network-switch-port/v1 fixtures from the cleaned definitions. Never copy credential values into model/fixtures/tasks/commits.",
+      "acceptance": "Repo located and sanitized with credentials rotated (operator confirm); sanitized JunOS core-switch fixture produced; no credential values in output or commit; show probe + redacted evidence."
+    },
+    {
+      "id": "p1-switch-port-juneos-ng-config-migration",
+      "repo": "nixos",
+      "priority": "P117",
+      "subagents": false,
+      "branch": "preprod/p1-switch-port-juneos-ng-config-migration",
+      "requester": "operator",
+      "origin": "p1-host-as-switch-port-model-vm-proof",
+      "linked_issue": "p1-host-as-switch-port-model-vm-proof",
+      "notify": [
+        "p0-queue",
+        "operator"
+      ],
+      "task": "Locate the operator-reported JuneOS/NG configs (missing ~/github/autonomous-pentesting on this host) and migrate them into the canonical switch/port model; record the exact probe and do not guess values. Boundary: future core/ng switch driver.",
+      "acceptance": "Exact probe + location recorded; either migrated fixtures or a precise migration requirement with no invented values; show output."
     }
   ]
 }

@@ -1,0 +1,6 @@
+# Negative fixture: switch present but no ports -> E_EMPTY_TOPOLOGY.
+schema = "network-switch-port/v1"
+
+[switches.empty]
+backend = "linux-bridge"
+model = "x"
