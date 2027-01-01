@@ -273,7 +273,7 @@
         "p0-queue",
         "operator"
       ],
-      "task": "Add the canonical network-switch-port/v1 schema (owned by network-realization-schema): trunk(tagged)+access(untagged,PVID)+unused port roles, the canonicalSwitchPorts collection in the closed canonicalCollections set, and fail-closed codes E_MISSING_TOPOLOGY, E_EMPTY_TOPOLOGY, E_UNKNOWN_VLAN, E_DUPLICATE_TAG, E_CONFLICTING_TAG, E_BAD_PVID, E_ORPHAN_BRIDGE, E_UNKNOWN_ROLE, E_UNUSED_HAS_VLAN, E_TRUNK_EMPTY. Design and migration contract live in nixos docs/switch-port-model.md and prod-network/testing/switch-port-model/.",
+      "task": "Add the canonical network-switch-port/v1 schema (owned by network-realization-schema): trunk(tagged)+access(untagged,PVID)+unused port roles and fail-closed codes E_MISSING_TOPOLOGY, E_EMPTY_TOPOLOGY, E_UNKNOWN_VLAN, E_DUPLICATE_TAG, E_CONFLICTING_TAG, E_BAD_PVID, E_ORPHAN_BRIDGE, E_MISSING_PORT, E_UNKNOWN_ROLE, E_UNUSED_HAS_VLAN, E_TRUNK_EMPTY. PREPROD BRANCH preprod/p1-switch-port-schema-network-realization-schema: switchPort contract + validateSwitchPortDocument + test_schema_contract.sh assertions/negatives are in place (commit ee4db93). Remaining: add canonicalSwitchPorts to the closed canonicalCollections/rendererView set when network-control-plane-model publishes it (FS-167 checks both directions against a live producer). Design and migration contract live in nixos docs/switch-port-model.md and prod-network/testing/switch-port-model/.",
       "acceptance": "tests/test_schema_contract.sh adds schema + validation contract assertions and negative cases for every fail-closed code; run ./run-all-tests.sh and show output."
     },
     {

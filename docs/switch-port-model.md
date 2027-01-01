@@ -194,10 +194,21 @@ inventory_ref = "<optional inventory pointer; never a device address plaintext>"
 ```
 
 Port label is the netdev name for a host (`xp0`, `mxl_lan1`) or the switch
-physical port name for a switch (`1`, `ge-0/0/0`). The schema is added to the
-`network-realization-schema` closed `canonicalCollections` list as
-`canonicalSwitchPorts` so no renderer can read it from raw intent/inventory
-(FS-090/FS-310).
+physical port name for a switch (`1`, `ge-0/0/0`).
+
+The schema and its validator are now **landed in `network-realization-schema`**
+(preprod branch `preprod/p1-switch-port-schema-network-realization-schema`, commit `ee4db93`):
+`schema/default.nix` carries the `switchPort` contract (`network-switch-port/v1`,
+roles, backends, fail-closed error codes) and `lib/default.nix` exports the one
+`validateSwitchPortDocument` validator; `tests/test_schema_contract.sh` proves
+the contract and its positives/negatives. FS-993 records the requirement in
+network-codex-agent (branch `preprod/p1-switch-port-fs-993`, commit `3309933f`).
+
+`canonicalSwitchPorts` is the collection name a future producer
+(`network-control-plane-model`) must publish and the
+`network-realization-schema` `canonicalCollections`/`rendererView` closed set
+must admit (FS-167 checks both directions against a live producer, so the set
+entry lands with that producer change; it is not added ahead of it).
 
 `collect-schema` additions (error codes, see §5): `E_MISSING_TOPOLOGY`,
 `E_EMPTY_TOPOLOGY`, `E_UNKNOWN_VLAN`, `E_DUPLICATE_TAG`, `E_CONFLICTING_TAG`,
@@ -232,9 +243,12 @@ The same rules are enforced in two places with the same codes:
 
 ## 6. Per-layer changes (what each repo must carry)
 
-- **network-realization-schema**: add `network-switch-port/v1` schema table,
-  the `canonicalSwitchPorts` collection name, and the validation codes above to
-  the closed validation contract; `tests/test_schema_contract.sh` negatives.
+- **network-realization-schema** (done: `preprod/p1-switch-port-schema-network-realization-schema`,
+  `ee4db93`): owns the `network-switch-port/v1` schema table, the
+  `validateSwitchPortDocument` fail-closed validator, and the error codes;
+  `tests/test_schema_contract.sh` proves the contract + positives/negatives.
+  `canonicalSwitchPorts` in `canonicalCollections`/`rendererView` lands with the
+  producer (network-control-plane-model) change that publishes it.
 - **network-realization-model**: publish `canonicalSwitchPorts` in the
   validated bundle/canonical output from the switch/port source (public
   inventory), normalize role/VLAN sets, and fail closed with the same codes.
