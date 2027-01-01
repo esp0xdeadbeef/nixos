@@ -1,64 +1,6 @@
 {
   "tasks": [
     {
-      "id": "p0-s-tau-canary-and-s-sigma-rebuild-reboot",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "Decent P000 for autonomous s-tau canary + mandatory s-sigma rebuild/reboot. Operator wants l-esp turned off: the s-agents queue must own this and complete it without manual l-esp monitoring. Current state: s-sigma runs gen 1446 (/nix/store/nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a); prod VM is the good 4w2khgm... image; s-agents VM was stopped by operator (systemctl stop s-agents-vm.service) and must not be assumed to stay running through an s-sigma switch/reboot; s-tau current gen is /nix/store/gs8zls8vla0rhknf739mxni08x34myrs-nixos-system-s-tau-26.11.20261229.2b3e32f, eno1 is DOWN/unused and s-tau is the safe canary (do not require eno1). What went wrong in gen 1447 (must be proven absent): prod pin bump network-realization-model-prod d601823e changed structural-view to read deployment facts only from platformBinding.categories.deployment.hosts; s-router-neon-prod/renderers.nix passed vmNicsPlatformBinding without deploymentHosts, so rendered-host.json had uplinks:{} and transitBridges:{} and no physical 20-eth0.network/20-eth1.network/30-br-lan-trunk.network/30-br-wan6.network units; containers/Kea/lan2 stayed up so the candidate promoted and DoS'd the site. Fixes on main: b03b5e7f/36a2543a deploymentHosts + fail-closed assertion; keep 12c989ab sops activation sshKeyPaths gate, ea5a02be nebula-mesh relative path fix, e7e9f726 multi-WAN nebula check, ab87446a strict numeric PXXX ordering. Rollback guard (must be present in new s-sigma generation): a prior interrupted worktree implementation with passing selftest exists at persisted job path /persist/agent-queue/jobs/p0-s-sigma-nebula-auto-rollback-gen1446-1798759269/worktrees/s1 (nixos/server/s-sigma/nebula-rollback-guard.nix, nixos/server/s-sigma-nebula-rollback-guard.py, default.nix import); review/commit it or reimplement. It must ping 100.64.0.1 over nebula.mesh, and only after sustained consecutive failures + post-boot threshold automatically switch s-sigma back to the gen-1446 closure /nix/store/nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a (or system-1446-link) using non-interactive profile set + that closure's switch-to-configuration switch, without SSH/in-box login. Must be idempotent/no-op when already gen 1446, fail closed on missing/unreadable target, ignore transient failures below threshold, log persistent events, and pass hermetic selftest for healthy/transient/sustained/missing/already cases. 1) s-tau canary (do first, never touch s-sigma yet): from fixed origin/main build offline; verify attrsets/eval for s-tau and s-sigma plus guard/sops/nebula fixes; prove 1447 regression absent: s-router-neon-prod rendered-host.json has exactly 2 uplinks (trunk, upstream-core), 11 transitBridges (clients,dmz,iot,iot-srv,lan2,lan3,lan7,lan8,mgmt,svc,unlock), 57 netdevs, 59 networks, 15 containers, 20-eth0.network/20-eth1.network/30-br-lan-trunk.network/30-br-wan6.network, 76 extraVeths all with valid bridge netdev/units; fail closed on empty/missing topology. Then reboot s-tau into the new generation and prove from s-agents SSH (no l-esp) that it returns; enumerate s-tau wiring (links eno3/eno4/vmbr0/vmbr1/vmbr4/vlan2/nebula.mesh; bridges, VLANs, routes, VM/services, DNS, systemctl failed units compared with baseline mnt-nas-private/fleet-prebuild/offsite-backup); no new failures; abort before s-sigma if s-tau fails. 2) MANDATORY INTERLOCKED s-sigma rebuild+reboot (secondary issue): only after s-tau canary proof, rebuild s-sigma with the same validated fixed tree and the rollback guard, stage/verify expected-images and new generation attrsets, verify ping 100.64.0.1 is healthy and rollback guard selftest/target/systemd units, then reboot s-sigma into the newly rebuilt generation (not merely switch; full generation rebuild + reboot required) and prove post-reboot: s-sigma boots new gen, prod router VM active on good image with no failed units, 15 containers, eth0/eth1/br-lan-trunk/br-wan6, routes/DNS, s-agents SSH keys now authorized, rollback guard active and healthy/no-op, gen-1446 rollback link intact. Task is NOT done without actual s-sigma rebuild+reboot evidence. Do not add SSH keys, touch prod-network/prod|current, read/print SOPS values, touch s-gamma, or run neon-new+neon-prod together.",
-      "acceptance": "Exact command/output evidence proving: (a) offline build/eval of fixed s-tau and s-sigma generations succeeds with guard/sops/nebula fixes; (b) gen-1447 bug absent \u2014 rendered-host.json has 2 uplinks/11 transitBridges/57 netdevs/59 networks/15 containers/4 physical networkd units/76 extraVeth attachments matching bridges, no empty topology, asserted fail-closed; (c) s-tau was rebooted into new gen, returned via s-agents SSH without l-esp, wiring enumerated (eno1 down/not required; eno3/eno4/vmbr0/vmbr1/vmbr4/vlan2/nebula, bridges/VLAN/routes/VMs/services/DNS), no new failed units vs baseline; (d) rollback guard code committed with passing selftest healthy/transient/sustained/missing/already-1446 cases, s-sigma generation includes service+timer+gen-1446 target and healthy guard does no rollback; (e) s-sigma was actually rebuilt and rebooted into the new generation, post-reboot prod router active/healthy on good image (no failed units, 15 containers, physical units/routes/DNS), rollback guard active/healthy, gen-1446 link intact to allow offline autologin rollback if nebula ping 100.64.0.1 fails; (f) no l-esp dependency, no SSH key additions, no protected prod-network paths/SOPS values/s-gamma touched; queue retains task until all evidence is complete.",
-      "acceptance_checks": [
-        "s-tau canary reboot proof via s-agents SSH without l-esp with wiring enumeration and no gen-1447 empty topology",
-        "mandatory s-sigma full rebuild + reboot proof (not switch-only) with prod router healthy and nebula rollback guard armed/no-op healthy",
-        "rollback guard selftest covers healthy/transient/sustained/missing/already-1446 and target gen-1446 path"
-      ]
-    },
-    {
-      "id": "p0-newgen-prod-validation-sagents-update",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "Ensure the new s-sigma generation works like gen 1446 with the correct production pins and without taking prod/overlay/hardware down; keep prod online. s-sigma is already on the correct gen 1446 and does NOT need a reboot; do NOT reboot, switch, stop or restart s-sigma, s-router-neon-prod or s-agents, do NOT run SAT or any live prod rollout/test, and never perform a live test before 04:00 CET on 2026-01-01 (and only after explicit operator instruction). All validation in this task is offline/read-only eval/build/static/selftest. Current baseline: s-sigma runs gen 1446 (`/nix/store/nmlsyiqpxazcy8zy2xi5pajqvww13c3j-nixos-system-s-sigma-26.11.20261223.a70507a`) with s-router-neon-prod-vm.service active on the known-good gen 1446 prod image; overlay lighthouses/peers are up. First verify .19/s-agents itself is fully updated to the new image/version (system path contains agent-queue.service, agent-queue.service active, queue worker running; state under /persist/agent-queue intact) and verify prod works read-only now (s-sigma SSH, router VM active/manager phase/current image, DHCP/WAN/overlay/DNS/health checks, no failed prod units). Then evaluate the new generation and correct prod pins offline with --no-write-lock-file --no-update-lock-file: check all -prod pins match the intended fixed set, s-router-neon-prod/renderers.nix passes deploymentHosts into vmNicsPlatformBinding and keeps the fail-closed uplink assertion, build/evaluate s-router-neon-prod and s-sigma new toplevel non-activating, inspect rendered-host.json equals gen1446 topology (uplinks trunk+upstream-core, 11 transitBridges, 57 netdevs/59 networks, physical eth0/eth1/br-lan-trunk/br-wan6 units, every extraVeth has matching 40-*.network unit and bridge netdev), container set/diffs sane, and compare against the known-good gen 1446 prod image. Run targeted evals/tests and overlay health/selftest (fix multi-WAN false-positive check if needed; never print public IPs/addresses). No reboot/stop/restart prod or s-agents, no touching s-gamma, no reading/decrypting/editing SOPS secrets, no protected prod-network/prod or prod-network/current edits, no SAT. Report exact commands/output and green offline evidence plus an operator handoff plan; do NOT execute any rollout/reboot/switch yourself; report exact blocker if offline validation fails.",
-      "acceptance": "Show exact commands/output proving: .19 updated to new s-agents image with agent-queue.service active and worker consuming this P000; prod baseline and post-check healthy (s-sigma gen 1446 until staged test, router VM active, manager phase/current image (known-good gen 1446 image), DHCP/WAN/overlay/DNS checks); offline evaluation of new generation/prod pins passes, deploymentHosts wiring + fail-closed assertion present, rendered-host topology matches gen1446 (2 uplinks, 11 transit bridges, 57/59 netdevs/networks, physical + 40-*.network extraVeth attachments), targeted evals/tests/selftests pass; time/no-reboot rule respected: s-sigma remained on correct gen 1446 and prod/agents stayed online throughout; no reboot/switch/live rollout/SAT performed. No SOPS values/public IPs printed, no s-gamma/protected-path edits. CONCRETE INFRA TEST REQUIREMENT: run and record real tests/checks against affected host/service with exact command(s) and observed output; failing tests leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
-      "id": "p0-cleanup-verifier-repair-20261230T112147Z",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "p0-cleanup-verifier.service on s-agents failed. Read the latest fail record in /persist/agent-queue/p0-cleanup-verifier.jsonl and /persist/agent-queue/jobs, then fix the verifier itself and the s-agents wiring in this nixos repo so the verification passes and the failure alert path works. Push the P000 fix to main. Then deploy s-agents from s-sigma per docs/p0xx-breakglass.md: rsync a clean checkout of the fixed repo to a directory on s-sigma and run `sudo vm-update s-agents <rsynced-dir>` (or `sudo vm-rollout s-agents` after the hypervisor generation admits the candidate), completing the queue-drain and boot/decryption gate first.",
-      "acceptance": "Show the fix pushed to main; cleanup-verifier.py --selftest passes and a manual p0-cleanup-verifier.service run exits 0; s-agents is deployed from the rsynced checkout on s-sigma via vm-update/vm-rollout, p0-cleanup-verifier.service/timer and agent-queue are active, and queue/state data are intact. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
-      "id": "p0-cleanup-verifier-repair-20261230T133306Z",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "p0-cleanup-verifier.service on s-agents failed. Read the latest fail record in /persist/agent-queue/p0-cleanup-verifier.jsonl and /persist/agent-queue/jobs, then fix the verifier itself and the s-agents wiring in this nixos repo so the verification passes and the failure alert path works. Push the P000 fix to main. Then deploy s-agents from s-sigma per docs/p0xx-breakglass.md: rsync a clean checkout of the fixed repo to a directory on s-sigma and run `sudo vm-update s-agents <rsynced-dir>` (or `sudo vm-rollout s-agents` after the hypervisor generation admits the candidate), completing the queue-drain and boot/decryption gate first.",
-      "acceptance": "Show the fix pushed to main; cleanup-verifier.py --selftest passes and a manual p0-cleanup-verifier.service run exits 0; s-agents is deployed from the rsynced checkout on s-sigma via vm-update/vm-rollout, p0-cleanup-verifier.service/timer and agent-queue are active, and queue/state data are intact. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-cobalt-clients-vpn-ipv6-egress-whataremyips",
       "repo": "nixos",
       "priority": "P000",
@@ -99,22 +41,8 @@
       ]
     },
     {
-      "id": "p0-nebula-overlay-dead-analysis",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "The Nebula mesh overlay from l-esp (100.64.0.10) to s-sigma (100.64.0.16) is dead: l-esp SSH/ping to 100.64.0.16 and 192.168.1.98 time out and l-esp nebula-mesh logs only handshake timeouts. Observed baseline to reproduce and record: from the operator VPS host s-gamma (100.64.0.15), `ping 100.64.0.1` returns `3 packets transmitted, 0 received, 100% packet loss`; from s-gamma SSH/ping to 100.64.0.16 and 100.64.0.17 also times out. Do NOT assume s-sigma is down: s-agents is online and pushing commits through GitHub, and an s-agents commit shows successful SSH to 192.168.1.98 and s-sigma VMs. Perform a decent root-cause analysis in the owning layer(s): inspect Nebula service/config/keys/certs/CA, static_host_map and lighthouse public-IP references versus real current WAN/lighthouse reachability, handshake/relay/tunnel logs, routing, UDP/NAT/WiFi/firewall/MTU, and the 2026-12-31 03:33-04:45 timeline. Use online s-agents/s-sigma read-only where needed; do not stop/restart/reload the prod router, do not reboot hosts, do not run SAT, do not edit protected prod-network/prod or prod-network/current paths, and never read/decrypt/print or edit SOPS secret values or print public IPs. Fix the first wrong owning layer declaratively and add/repair a fail-closed overlay health check and monitoring/alerting with redacted output. Mandatory validation: fix/check logic first\u2014never compare every lighthouse public endpoint to the local host WAN (multi-WAN false positive); `python3 nixos/server/nebula-overlay-check.py --selftest` must cover healthy multi-WAN topology (two lighthouses on different WANs, host on a third WAN), stale endpoint fail, dead peer fail, WAN-discovery fail-closed, and redacted output. Run the check and probes from BOTH l-esp and the s-gamma VPS context (100.64.0.15, approved root SSH); healthy means empty check output plus `ping -c1 -W2` 0% loss and `ssh -o BatchMode=yes -o ConnectTimeout=5 deadbeef@100.64.0.16 true` (and `.17`) succeeding from both sides, with lighthouse 100.64.0.1/100.64.0.2 handshakes alive; repeat the baseline commands above and show they changed from 100% loss/timeout to healthy. Name exact referenced keys (`nebula-lighthouse-public-ip`, `nebula-cobalt-lighthouse-public-ip`) and host SOPS files only; secret rotation stays operator-only. If operator-only action is required, stop and report exact blocker/evidence with both contexts.",
-      "acceptance": "Show root-cause evidence and timeline with exact commands/output from both l-esp and s-gamma VPS contexts, including the baseline `ping 100.64.0.1` failure (`100% packet loss`) and post-fix 0% loss + successful SSH to 100.64.0.16 and 100.64.0.17 from both sides; show `python3 nixos/server/nebula-overlay-check.py --selftest` covering multi-WAN healthy topology, stale endpoint, dead peer, WAN discovery fail-closed and redacted output; show the real check returns empty/healthy on l-esp, s-gamma, s-sigma/s-agents and alerts fail closed on dead overlay without printing addresses/secrets; show declarative fix in owning layer, exact SOPS key/file references only (no values read/decrypted/edited), no public IP/hostname leaks, no host reboot/prod stop/SAT/protected-path edits; update docs/AGENTS/prevention. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-tax-portal-foundation",
-      "repo": "nixos",
+      "repo": "autonomous-pentesting-service",
       "priority": "P004",
       "subagents": false,
       "branch": "main",
@@ -204,7 +132,7 @@
     },
     {
       "id": "p1-preprod-firebounty-rag-bugbounty-daily",
-      "repo": "nixos",
+      "repo": "autonomous-pentesting-service",
       "priority": "P100",
       "subagents": false,
       "branch": "preprod/p1-preprod-firebounty-rag-bugbounty-daily",
