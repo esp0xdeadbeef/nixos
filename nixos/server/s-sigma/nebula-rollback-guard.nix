@@ -20,10 +20,10 @@ in
   options.local.nebulaRollbackGuard = {
     enable = lib.mkEnableOption "autonomous Nebula lighthouse rollback guard for s-sigma";
 
-    lighthouse = lib.mkOption {
-      type = lib.types.str;
-      default = "100.64.0.1";
-      description = "Nebula lighthouse overlay address probed by the guard.";
+    lighthouses = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "100.64.0.1" "100.64.0.2" "100.64.0.15" "100.64.0.20" ];
+      description = "Nebula mesh lighthouse overlay addresses probed by the guard; any reachable lighthouse means the mesh is healthy.";
     };
 
     interface = lib.mkOption {
@@ -73,6 +73,12 @@ in
       default = "1min";
       description = "How often the guard runs.";
     };
+
+    bootEntryGlob = lib.mkOption {
+      type = lib.types.str;
+      default = "nixos-generation-1446-*.efi";
+      description = "Lanzaboote UKI filename pattern under /boot/EFI/Linux for the rollback generation.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -105,13 +111,14 @@ in
       };
       script = ''
         exec ${guard}/bin/s-sigma-nebula-rollback-guard \
-          --lighthouse ${cfg.lighthouse} \
+          ${lib.concatMapStringsSep " " (address: "--lighthouse ${address}") cfg.lighthouses} \
           --interface ${cfg.interface} \
           --ping-timeout ${toString cfg.pingTimeout} \
           --failures ${toString cfg.failures} \
           --min-uptime ${toString cfg.minUptime} \
           --target ${cfg.target} \
           --target-link ${cfg.targetLink} \
+          --boot-entry-glob ${lib.escapeShellArg cfg.bootEntryGlob} \
           --state-dir ${cfg.stateDir}
       '';
     };

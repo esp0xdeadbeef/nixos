@@ -35,6 +35,7 @@ in
   imports = [
     inputs.disko.nixosModules.disko
     profiles.nixos.network.nebula-cluster
+    profiles.nixos.network.nebula-mesh
     profiles.nixos.users.deadbeef-ssh
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
@@ -60,7 +61,17 @@ in
 
   # The preprod etcd member shares this host with the prod and testing
   # members, so each has its own overlay service, credentials and ports.
-  sops.secrets = {
+  sops.secrets = lib.genAttrs [
+    "nebula-ca-crt"
+    "nebula-host-crt"
+    "nebula-host-key"
+    "nebula-lighthouse-public-ip"
+    "nebula-cobalt-lighthouse-public-ip"
+  ]
+    (_: {
+      sopsFile = nebulaSopsFile;
+    })
+  // {
     "s-delta-k3s-token" = {
       sopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
       key = "k3s-cluster-token";
@@ -72,6 +83,13 @@ in
   };
 
   local.ingress.enable = true;
+
+  # s-delta is a fixed-public-IPv4 lighthouse/relay on nebula.mesh, so the
+  # mesh survives a stale or changing neon home-WAN endpoint.
+  local.network.nebula-mesh = {
+    isLighthouse = true;
+    listenPort = 4255;
+  };
 
   # This public edge is a member of all three trust-zone overlays: it is the
   # lighthouse/relay for each and the always-on third etcd voter. The same

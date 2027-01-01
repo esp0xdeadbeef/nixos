@@ -102,6 +102,13 @@ in
   local.ingress.shadow = true;
   local.edgeDeployTarget.enable = true;
 
+  # s-gamma is a fixed-public-IPv4 lighthouse/relay on nebula.mesh, so the
+  # mesh survives a stale or changing neon home-WAN endpoint.
+  local.network.nebula-mesh = {
+    isLighthouse = true;
+    listenPort = 4255;
+  };
+
   sops.secrets = lib.genAttrs [
     "nebula-ca-crt"
     "nebula-host-crt"
