@@ -15,20 +15,6 @@
       ]
     },
     {
-      "id": "p2-build-distribution-activation",
-      "repo": "nixos",
-      "priority": "P202",
-      "subagents": false,
-      "branch": "testing",
-      "requester": "operator",
-      "origin": "requeue",
-      "task": "Finish activation of the already-configured fleet binary cache and prebuild authority: verify the cache server, signing-key secret wiring and single prebuild authority, then enable the client cache profile on hosts one at a time with a rollback path. Keep activation operator-approved; do not deploy from this issue unless explicitly authorized.",
-      "acceptance": "Show the existing cache/builder configuration and the activation checklist; verify the cache endpoint and signature trust with a dry-run fetch of a known path; show nix flake check and per-host eval evidence; record the exact operator activation commands and rollback generation. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected infrastructure/host/service (or a targeted NixOS eval/unit/service check for the exact affected host/unit) with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p2-s-nodus-reactivation",
       "repo": "nixos",
       "priority": "P203",
