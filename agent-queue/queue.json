@@ -1,7 +1,7 @@
 {
   "tasks": [
     {
-      "id": "p0-s-agents-portforward-to-s-gamma",
+      "id": "p0-s-sigma-port22-remote-forward-to-s-gamma",
       "repo": "nixos",
       "priority": "P000",
       "subagents": false,
