@@ -140,6 +140,16 @@ def main() -> int:
         dict(base, priority="P000", push="yes"),
         dict(base, priority="P000", verify_hosts=""),
         dict(base, priority="P000", verify_units=[1]),
+        dict(base, priority="P000", repo="*"),
+        dict(base, priority="P000", repo="**"),
+        dict(base, priority="P000", repo="a*b*c"),
+        dict(base, priority="P000", repo="net work-*"),
+        dict(base, priority="P000", repo="net/*"),
+        dict(base, priority="P000", repo=""),
+        dict(base, priority="P000", acceptance_commands="make test"),
+        dict(base, priority="P000", acceptance_commands=[""]),
+        dict(base, priority="P000", acceptance_commands=["ok", 1]),
+        dict(base, priority="P000", acceptance_commands={"cmd": "x"}),
     ):
         assert checker_rc(bad) != 0, f"checker accepted invalid task: {bad}"
     assert checker_rc(dict(
@@ -149,7 +159,15 @@ def main() -> int:
         timeout_seconds=30,
         verify_hosts=["s-agents"],
         verify_units=["agent-queue"],
-    )) == 0
+        repo="network-*",
+        acceptance_commands=["python3 -m py_compile agent-queue.py", "true"],
+    )) == 0, "valid wildcard repo + acceptance_commands rejected"
+    assert checker_rc(dict(base, priority="P000", acceptance_commands=[])) == 0
+    assert checker_rc(dict(base, priority="P200", branch="testing", repo="network-*")) == 0
+    assert checker_rc(dict(base, priority="P100", branch="preprod/x", repo="net*-core")) == 0
+    for valid_repo in ("nixos", "network-*", "s-*-new", "a.b_c-*"):
+        assert worker.validate_repo_spec(valid_repo) in ("exact", "glob"), valid_repo
+        assert checker.valid_repo_spec(valid_repo), valid_repo
 
     # Queue lane validation: P200-P999 only in testing-queue.json; P000-P199
     # must not be placed in the testing queue (otherwise the worker looks in
@@ -221,9 +239,19 @@ def main() -> int:
         for band in ("P000-P099", "P100-P199", "P200-P999"):
             assert band in text, (rel, band)
 
+    for marker in (
+        "acceptance_commands",
+        "run-all-tests.sh",
+        "repo-index.json",
+        "repo-selection.json",
+        "selected_repos",
+        "repo_commits",
+    ):
+        assert marker in readme, f"README missing {marker}"
     print(
         "priority-band hermetic tests passed: bands/order/policy boundaries, "
-        "queue migration, README examples and docs"
+        "queue migration, README examples and docs, wildcard repo specs and "
+        "acceptance_commands validation"
     )
     return 0
 

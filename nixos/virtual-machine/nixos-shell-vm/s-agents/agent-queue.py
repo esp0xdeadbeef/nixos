@@ -16,8 +16,11 @@ workers, and for each item:
    `parse-selfcheck.json`; the pre-commit hook rejects syntax-broken Python so
    this hatch is not a normal shortcut;
 4. runs the post-check over the integrated diff at the current ladder level;
-5. runs the pre-prod validation agent before the policy-checked push (most
-   P000-P099 items are always validated, also on the adaptive ladder);
+5. runs the pre-prod validation agent before every policy-checked push (all
+   priority bands, regardless of postcheck.needs_validation, also on the
+   adaptive ladder), after the task's exact `acceptance_commands` and any
+   `bash run-all-tests.sh` (when present) pass; any nonzero result fails
+   closed (no push, no queue consumption);
 6. retries the whole translate/segment/post-check/validation attempt on
    failure at the same/lower level first, escalates only after repeated
    failures, and reaches `max` last, where the max planner re-segments the
@@ -45,6 +48,7 @@ import atexit
 import concurrent.futures
 import errno
 import fcntl
+import fnmatch
 import hashlib
 import json
 import math
@@ -225,6 +229,8 @@ P0_MANDATORY_DOCS = (
     "agent-queue/README.md",
 )
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+GLOB_PART_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+GITHUB_API_URL = os.environ.get("AGENT_QUEUE_GITHUB_API_URL", "https://api.github.com")
 URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 QUERY_RE = re.compile(r"\?[^\s'\"<>]+")
 HOST_PATH_RE = re.compile(
@@ -612,16 +618,21 @@ def read_testing_queue(
 
 
 def task_is_valid(task: dict) -> bool:
-    return bool(
+    if not (
         task.get("id")
         and isinstance(task["id"], str)
         and TASK_ID_RE.match(task["id"])
         and task.get("repo")
         and isinstance(task["repo"], str)
-        and REPO_RE.match(task["repo"])
         and task.get("task")
         and isinstance(task["task"], str)
-    )
+    ):
+        return False
+    try:
+        validate_repo_spec(task["repo"])
+    except GoalRejected:
+        return False
+    return True
 
 
 def priority_band(number: int) -> str:
@@ -1125,6 +1136,14 @@ def build_goal_document(task: dict) -> str:
         "observed results in the commit body and validation evidence; failing tests leave the "
         "task queued.\n"
     )
+    acceptance_block = ""
+    acceptance_commands = task_acceptance_commands(task)
+    if acceptance_commands:
+        acceptance_block = (
+            "\n## Acceptance commands (executed verbatim by the worker in this worktree)\n"
+            + "\n".join(f"- `{cmd}`" for cmd in acceptance_commands)
+            + "\n"
+        )
     return (
         "# Immutable P0 goal\n\n"
         f"task_id: {task['id']}\n"
@@ -1132,8 +1151,9 @@ def build_goal_document(task: dict) -> str:
         f"priority: {priority}\n"
         f"base_branch: {branch}\n\n"
         f"## Task (immutable)\n{task_text}\n\n"
-        f"## Acceptance (immutable)\n{acceptance}\n\n"
-        "## Execution rules (immutable)\n"
+        f"## Acceptance (immutable)\n{acceptance}\n"
+        + acceptance_block
+        + "\n## Execution rules (immutable)\n"
         + push_rule
         + check_rule
         + test_rule
@@ -1661,20 +1681,42 @@ def run_preprod_validation(
     checks_json = json.dumps(checks or {}, sort_keys=True)
     if len(checks_json) > 4000:
         checks_json = checks_json[:4000] + "\n[checks truncated]"
+    acceptance_commands = task_acceptance_commands(task)
+    changed = [
+        str(rel)
+        for rel in ((checks or {}).get("changed_files") or [])
+        if isinstance(rel, str)
+    ]
+    changed_list = "\n".join(f"- {rel}" for rel in changed) or "- (none)"
+    acceptance_block = "\n".join(
+        f"- {cmd}" for cmd in acceptance_commands
+    ) or "- (none declared)"
     prompt = (
         "You are the pre-prod validation agent for a completed agent-queue item. "
         f"Current thinking level is `{thinking}`; start with `off` and escalate only when needed. "
-        "Use bash/read/grep/find/ls only: run the acceptance checks and tests needed before "
-        "the change is pushed/deployed to prod testing. The worker already ran the "
-        "deterministic checks below; verify their commands/results and run any remaining "
-        "acceptance checks. Do not edit files, do not commit, do not push, and leave the "
-        "working tree clean. ok=true requires non-empty evidence and explicit commands "
-        "with the observed result. Return ONLY JSON: "
+        "You are the last gate before the push: do not trust the diff or the worker's "
+        "deterministic checks alone. Use bash/read/grep/find/ls only (read-only). "
+        "Actually EXECUTE repo checks from the validation repo directory: every task "
+        "acceptance command below (exact commands, run in the validation repo directory), "
+        "`bash run-all-tests.sh` when that file exists, and the relevant nix/test checks "
+        "for the changed files. Then inspect the produced outputs and the integrated diff "
+        "(including `git show --stat`/`git diff` output) and confirm every task/acceptance "
+        "requirement is implemented and applied, not only described. Reject (ok=false) "
+        "docs-only results when code or tests are required, and reject patches that were "
+        "described but not applied. Do not edit files, do not commit, do not push, and leave "
+        "the working tree clean. ok=true requires non-empty evidence with the observed "
+        "output and explicit commands. Return ONLY JSON: "
         '{"ok": true|false, "evidence": "...", "commands": ["..."]}\n\n'
         f"Validation hint from max post-check: {hint or '(none)'}\n"
         f"Post-check JSON: {json.dumps(postcheck)}\n\n"
-        "## Deterministic checks\n" + checks_json + "\n\n"
-        "## Parent goal (immutable)\n" + goal_text
+        "## Task acceptance commands (execute verbatim in the repo worktree)\n"
+        + acceptance_block
+        + "\n\n## Changed files\n"
+        + changed_list
+        + "\n\n## Deterministic checks\n"
+        + checks_json
+        + "\n\n## Parent goal (immutable)\n"
+        + goal_text
     )
     output = run_pi_once(
         "validate",
@@ -2217,6 +2259,97 @@ def run_deterministic_checks(
     return result
 
 
+def task_acceptance_commands(task: dict) -> list[str]:
+    """Task `acceptance_commands`: exact shell commands run in each repo worktree."""
+    raw = task.get("acceptance_commands")
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(
+        isinstance(item, str) and item.strip() for item in raw
+    ):
+        raise GoalRejected(
+            "optional acceptance_commands must be a list of non-empty strings"
+        )
+    return list(raw)
+
+
+def run_acceptance_checks(
+    task: dict,
+    repo_dir: Path,
+    checks: dict,
+    job_dir: Path,
+    timeout: float,
+    cfg: GitConfig,
+) -> dict:
+    """Run the task's exact acceptance_commands and run-all-tests.sh (repo
+    root or any changed-file directory). Any nonzero result fails closed."""
+    commands = task_acceptance_commands(task)
+    changed = [
+        str(rel)
+        for rel in (checks.get("changed_files") or [])
+        if isinstance(rel, str)
+    ]
+    script_dirs: list[Path] = []
+    if (repo_dir / "run-all-tests.sh").is_file():
+        script_dirs.append(repo_dir)
+    for rel in changed:
+        parent = (repo_dir / rel).parent
+        if (parent / "run-all-tests.sh").is_file() and parent not in script_dirs:
+            script_dirs.append(parent)
+    records: list[dict] = []
+    for command in commands:
+        proc = run_check_command(
+            ["/bin/sh", "-c", command],
+            cwd=repo_dir,
+            timeout=min(timeout, CHECK_COMMAND_TIMEOUT_SECONDS),
+        )
+        records.append(
+            check_record(f"acceptance_command:{command}", [command], proc, cfg)
+        )
+    for script_dir in script_dirs:
+        label = script_dir.relative_to(repo_dir)
+        cmd = ["bash", "run-all-tests.sh"]
+        proc = run_check_command(
+            cmd,
+            cwd=script_dir,
+            timeout=min(timeout, CHECK_COMMAND_TIMEOUT_SECONDS),
+        )
+        name = "run-all-tests.sh" + (
+            f":{label}" if str(label) not in ("", ".") else ""
+        )
+        records.append(check_record(name, cmd, proc, cfg))
+    result = {
+        "ok": all(item.get("ok") for item in records),
+        "checks": records,
+        "commands": commands,
+        "run_all_tests": [
+            str(path.relative_to(repo_dir)) or "." for path in script_dirs
+        ],
+    }
+    # Shortcut: acceptance tests that leave untracked/modified files behind
+    # are reported as failed; the worker requires a clean worktree so it does
+    # not commit test byproducts silently (drop the test artifacts instead).
+    status_cmd = ["git", "status", "--porcelain"]
+    status_proc = run_check_command(status_cmd, cwd=repo_dir, timeout=60)
+    dirty = status_proc.stdout.strip() if status_proc.returncode == 0 else ""
+    if status_proc.returncode == 0 and dirty:
+        records.append(
+            {
+                "name": "acceptance-worktree-clean",
+                "ok": False,
+                "command": status_cmd,
+                "returncode": 1,
+                "output": sanitize_check_output(dirty, cfg),
+            }
+        )
+        result["ok"] = False
+    (job_dir / "acceptance-checks.json").write_text(
+        json.dumps(result, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return result
+
+
 def repair_deterministic_checks(
     task: dict,
     goal_text: str,
@@ -2234,10 +2367,22 @@ def repair_deterministic_checks(
     thinking: str,
 ) -> tuple[str, dict]:
     changed = set(checks.get("changed_files") or [])
+    failed_acceptance = [
+        item
+        for item in (checks.get("acceptance") or {}).get("checks", [])
+        if isinstance(item, dict) and not item.get("ok")
+    ]
     failed_text = format_failed_checks(checks)
+    if failed_acceptance:
+        failed_text = (
+            failed_text
+            + "\n\n## Failing acceptance tests\n"
+            + format_failed_checks({"checks": failed_acceptance})
+        )
     prompt = (
         "You are the deterministic self-check repair agent for the agent queue. "
-        f"Current thinking level is `{thinking}`. A hard post-change check failed. "
+        f"Current thinking level is `{thinking}`. A hard post-change check or acceptance "
+        "test failed. "
         "Fix ONLY the cause of the failing check in the already changed files, "
         "using the exact command/output evidence below. Do not push, do not touch "
         "unrelated files, do not touch protected prod-network paths/secrets or the "
@@ -2638,6 +2783,7 @@ def validate_task_optional_fields(task: dict) -> None:
     push = task.get("push")
     if push is not None and not isinstance(push, bool):
         raise GoalRejected("optional push must be a boolean")
+    task_acceptance_commands(task)
     timeout_seconds = task.get("timeout_seconds")
     if timeout_seconds is not None:
         if isinstance(timeout_seconds, bool):
@@ -3468,6 +3614,8 @@ def ensure_clean_repo(
     branch: str,
     cfg: GitConfig,
     askpass: Path,
+    *,
+    fallback_branch: str | None = None,
 ) -> None:
     if dest.exists():
         shutil.rmtree(dest)
@@ -3489,11 +3637,13 @@ def ensure_clean_repo(
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
     # Task branches (preprod/task branch for P100-P199, testing for
-    # P200-P999) may not exist yet: create them locally from main.
-    if branch != BRANCH:
+    # P200-P999) may not exist yet: create them locally from the fallback
+    # branch (main, or the queue branch holding the queue).
+    base_branch = fallback_branch or BRANCH
+    if branch != base_branch:
         for psk_file in psk_attempts(cfg):
             p = run_git(
-                ["clone", "--depth", "1", "--branch", BRANCH, placeholder, str(dest)],
+                ["clone", "--depth", "1", "--branch", base_branch, placeholder, str(dest)],
                 cwd=dest.parent,
                 cfg=cfg,
                 askpass=askpass,
@@ -3594,7 +3744,491 @@ def poll_queue(state: dict) -> list[dict] | None:
         return None
 
 
-def run_task(
+class WildcardFailure(RuntimeError):
+    """A wildcard-repo expansion failed; the queue entry stays queued."""
+
+
+def validate_repo_spec(repo: object) -> str:
+    if not isinstance(repo, str) or not repo.strip() or repo != repo.strip():
+        raise GoalRejected("task repo must be a non-empty repository name or glob pattern")
+    if REPO_RE.match(repo):
+        return "exact"
+    # A bare `*` or any `*` not inside a `prefix*suffix` name is rejected;
+    # prefix*suffix allows an empty suffix (`network-*`), never an empty prefix.
+    parts = repo.split("*")
+    if (
+        len(parts) != 2
+        or not GLOB_PART_RE.match(parts[0])
+        or (parts[1] and not GLOB_PART_RE.match(parts[1]))
+    ):
+        raise GoalRejected(
+            f"repo pattern {repo!r} is not a valid glob (use name or prefix*suffix)"
+        )
+    return "glob"
+
+
+def is_wildcard_repo(repo: object) -> bool:
+    return validate_repo_spec(repo) == "glob"
+
+
+def glob_repo_names(pattern: str, names: list[str]) -> list[str]:
+    return sorted(name for name in names if fnmatch.fnmatchcase(name, pattern))
+
+
+def github_owner_repos(cfg: GitConfig, owner: str) -> list[dict]:
+    """List every repo of the GitHub owner with the existing gh token."""
+    url = (
+        f"{GITHUB_API_URL}/users/{urlparse.quote(owner, safe='')}/repos"
+        "?per_page=100&type=owner"
+    )
+    repos: list[dict] = []
+    pages = 0
+    while url:
+        pages += 1
+        if pages > 50:
+            raise InternalGitError("GitHub repository listing exceeded 50 pages")
+        request = urlrequest.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {cfg.psk}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "s-agents-agent-queue",
+            },
+        )
+        try:
+            with urlrequest.urlopen(request, timeout=ENDPOINT_TIMEOUT_SECONDS) as response:
+                body = response.read()
+                link = response.headers.get("Link", "")
+        except urlerror.HTTPError as exc:
+            raise InternalGitError(
+                f"GitHub repository listing returned HTTP {exc.code}"
+            ) from None
+        except (urlerror.URLError, TimeoutError, OSError) as exc:
+            raise InternalGitError("GitHub repository listing unreachable") from None
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise InternalGitError("GitHub repository listing is not valid JSON") from None
+        if not isinstance(data, list):
+            raise InternalGitError("GitHub repository listing is not a list")
+        repos.extend(item for item in data if isinstance(item, dict))
+        url = ""
+        for part in link.split(","):
+            match = re.search(r'<([^>]+)>;\s*rel="next"', part)
+            if match:
+                url = match.group(1)
+                break
+    return repos
+
+
+def discover_glob_repos(pattern: str, cfg: GitConfig, owner: str) -> tuple[list[str], list[dict]]:
+    """Return (public matching repo names, metadata-only index). Private repos
+    are excluded BEFORE any metadata indexing and are never cloned or touched."""
+    listed = github_owner_repos(cfg, owner)
+    public: list[dict] = []
+    excluded_private: list[str] = []
+    unrelated: list[str] = []
+    for item in listed:
+        name = item.get("name")
+        if not isinstance(name, str) or not REPO_RE.match(name):
+            continue
+        if not fnmatch.fnmatchcase(name, pattern):
+            unrelated.append(name)
+            continue
+        if item.get("private") is not False:
+            excluded_private.append(name)
+            continue
+        public.append(item)
+    public_names = sorted(str(item["name"]) for item in public)
+    index = {
+        "pattern": pattern,
+        "owner": owner,
+        "repos": [index_repo_metadata(pattern, item) for item in public],
+        "excluded_private": sorted(excluded_private),
+        "unrelated": sorted(unrelated),
+    }
+    return public_names, index
+
+
+MIRROR_TOP_FILES = 40
+MIRROR_SOURCE_FILES = ("README.md", "AGENTS.md")
+
+
+def index_repo_metadata(pattern: str, item: dict) -> dict:
+    name = str(item.get("name"))
+    default_branch = item.get("default_branch")
+    return {
+        "pattern": pattern,
+        "name": name,
+        "default_branch": default_branch if isinstance(default_branch, str) else "main",
+        "description": str(item.get("description") or "")[:500],
+        "topics": [str(t) for t in (item.get("topics") or []) if isinstance(t, str)][:20],
+        "language": str(item.get("language") or ""),
+        "archived": bool(item.get("archived", False)),
+        "fork": bool(item.get("fork", False)),
+        "updated_at": str(item.get("updated_at") or ""),
+        "pushed_at": str(item.get("pushed_at") or ""),
+        "files": {},
+        "top_level_files": [],
+    }
+
+
+def mirror_index_sources(mirror_root: Path, name: str, entry: dict) -> None:
+    """Index README/AGENTS and top-level file names from the local mirror."""
+    repo_dir = mirror_root / name
+    if not (repo_dir / ".git").exists():
+        return
+    try:
+        names = sorted(
+            child.name
+            for child in repo_dir.iterdir()
+            if not child.name.startswith(".")
+        )
+    except OSError:
+        return
+    entry["top_level_files"] = names[:MIRROR_TOP_FILES]
+    for rel in MIRROR_SOURCE_FILES:
+        try:
+            text = (repo_dir / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        entry["files"][rel] = text[:8000]
+
+
+def select_repos_with_llm(
+    pattern: str,
+    index: dict,
+    task: dict,
+    job_dir: Path,
+    task_env: dict[str, str],
+    timeout: float,
+    *,
+    thinking: str,
+) -> dict:
+    """Read-only LLM repo-index phase. Returns repo-selection.json content.
+    Fails closed on empty/unknown/private/duplicate selections."""
+    public_names = sorted(str(entry["name"]) for entry in index.get("repos", []))
+    private_names = set(index.get("excluded_private") or [])
+    prompt = (
+        "You are the READ-ONLY repo-index selection agent for the agent queue. "
+        f"Current thinking level is `{thinking}`. Do not modify, clone or commit anything. "
+        f"The task repository spec is the glob pattern `{pattern}`. Below is the "
+        "metadata index of public repositories matching it (with local mirror "
+        "README/AGENTS/top-level files). Select ONLY the public candidates that are "
+        "relevant to the task and acceptance; unrelated repositories must be excluded. "
+        "Return ONLY JSON: "
+        '{"selected_repos": ["repo-name", ...], "reason": "..."}\n\n'
+        "## Repo index\n"
+        + json.dumps(index, indent=2, sort_keys=True)[:60000]
+        + "\n\n## Task\n"
+        + str(task.get("task") or "")
+        + "\n\n## Acceptance\n"
+        + str(task.get("acceptance") or "")
+    )
+    output = run_pi_once(
+        "repo-index",
+        prompt,
+        job_dir,
+        job_dir,
+        thinking=thinking,
+        timeout=min(timeout, ONE_SHOT_TIMEOUT_SECONDS),
+        tools="read,grep,find,ls",
+        task_env=task_env,
+    )
+    obj = extract_json_object(output)
+    if not isinstance(obj, dict):
+        raise WildcardFailure("repo-index returned invalid JSON")
+    raw = obj.get("selected_repos")
+    if not isinstance(raw, list):
+        raise WildcardFailure("repo-selection rejected: missing selected_repos list")
+    selected: list[str] = []
+    for name in raw:
+        if not isinstance(name, str) or not name:
+            raise WildcardFailure("repo-selection rejected: non-string repo name")
+        if name in private_names:
+            raise WildcardFailure(
+                f"repo-selection rejected: private repo {name!r} selected"
+            )
+        if name not in public_names:
+            raise WildcardFailure(
+                f"repo-selection rejected: unknown repo {name!r}"
+            )
+        if name in selected:
+            raise WildcardFailure(f"repo-selection rejected: duplicate repo {name!r}")
+        selected.append(name)
+    if not selected:
+        raise WildcardFailure("repo-selection rejected: empty selection")
+    selection = {
+        "ok": True,
+        "pattern": pattern,
+        "selected_repos": selected,
+        "reason": sanitize_reason(str(obj.get("reason") or "")),
+        "candidates": public_names,
+        "at": now(),
+    }
+    (job_dir / "repo-selection.json").write_text(
+        json.dumps(selection, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return selection
+
+
+def wildcard_repo_branch(task: dict, branch: str, repo_name: str) -> str:
+    """Each selected repo gets its own branch/tip: the task branch itself for
+    testing; a per-repo branch for P100-P199 preprod branches; main for
+    P000-P099 direct-main pushes; explicit non-default branches are shared only
+    by repos that carry the queue, never by unrelated selections."""
+    if is_testing_branch(branch):
+        return branch
+    if is_protected_main_branch(branch):
+        return branch
+    return f"{branch}-{repo_name}"
+
+
+def run_wildcard_task(
+    task: dict,
+    state: dict,
+    *,
+    job_dir: Path | None = None,
+    from_queue: bool = True,
+    trigger_source: Path | None = None,
+    trigger_archive: Path | None = None,
+    goals_dir: Path | None = None,
+) -> None:
+    task_id = task["id"]
+    pattern = str(task["repo"])
+    base_job_dir = job_dir or (STATE_DIR / "jobs" / f"{task_id}-{int(time.time())}")
+    base_job_dir.mkdir(parents=True, exist_ok=True)
+    log_path = base_job_dir / "worker.log"
+    repo_dir = base_job_dir / "repo"
+    session_dir = STATE_DIR / "sessions"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    with STATE_LOCK:
+        state["tasks"][task_id] = {
+            "status": "running",
+            "started_at": now(),
+            "repo": pattern,
+            "job_dir": str(base_job_dir),
+        }
+    save_state(state)
+    with log_path.open("a", encoding="utf-8") as log:
+        log.write(f"[{now()}] starting wildcard task {task_id} repo {pattern}\n")
+        log.flush()
+        try:
+            priority, branch = validate_task_push_policy(task)
+            validate_task_optional_fields(task)
+            validate_goal_task(task)
+            priority_number = int(priority[1:])
+            metadata = task_metadata(task)
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {"priority": priority, "branch": branch, **metadata}
+                )
+                notify_task_band_event(task, state)
+            queue_path = TESTING_QUEUE_PATH if priority_number >= 200 else QUEUE_PATH
+            queue_branch = TESTING_BRANCH if priority_number >= 200 else BRANCH
+            cfg = load_git_config()
+            askpass = write_askpass(base_job_dir)
+            owner, _ = split_repo(REPO)
+            queue_repo_name = REPO.partition("/")[2] or "nixos"
+            queue_repo_dir = base_job_dir / "queue-repo"
+            if from_queue:
+                # P100 preprod-only queues may live on the task branch without a
+                # main branch: clone the branch that holds the queue.
+                ensure_clean_repo(
+                    queue_repo_name,
+                    queue_repo_dir,
+                    queue_branch,
+                    cfg,
+                    askpass,
+                    fallback_branch=(
+                        queue_branch
+                        if priority_number >= 100 and queue_branch != BRANCH
+                        else BRANCH
+                    ),
+                )
+                queue_file = queue_repo_dir / queue_path
+                if not queue_file.is_file():
+                    raise RuntimeError(
+                        f"queue file {queue_path} missing from target repo"
+                    )
+                if not queue_file_has_task(queue_file, task_id):
+                    raise RuntimeError(
+                        f"queue task {task_id} was already consumed"
+                    )
+            public_names, index = discover_glob_repos(pattern, cfg, owner)
+            mirror_root = Path(
+                os.environ.get("AGENT_QUEUE_MIRROR_ROOT", str(HOME / "github"))
+            )
+            for entry in index["repos"]:
+                mirror_index_sources(mirror_root, str(entry["name"]), entry)
+            (base_job_dir / "repo-index.json").write_text(
+                json.dumps(index, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            log.write(
+                f"[{now()}] repo-index: pattern={pattern} public_matching="
+                f"{','.join(public_names) or '-'} private_excluded="
+                f"{','.join(index['excluded_private']) or '-'}\n"
+            )
+            log.flush()
+            if not public_names:
+                raise WildcardFailure(
+                    f"pattern {pattern!r} matched no public repositories"
+                )
+            task_env = env()
+            task_env.update(git_env(cfg, askpass, cfg.psk_file))
+            timeout = task_timeout_seconds(task)
+            selection = select_repos_with_llm(
+                pattern,
+                index,
+                task,
+                base_job_dir,
+                task_env,
+                timeout,
+                thinking=THINKING_LADDER[0],
+            )
+            selected = list(selection["selected_repos"])
+            with STATE_LOCK:
+                state["tasks"][task_id]["selected_repos"] = selected
+                state["tasks"][task_id]["repo_selection"] = str(
+                    base_job_dir / "repo-selection.json"
+                )
+            log.write(
+                f"[{now()}] repo-selection: selected={','.join(selected)}\n"
+            )
+            log.flush()
+            results: dict[str, dict] = {}
+            repo_commits: dict[str, str] = {}
+            all_ok = True
+            for repo_name in selected:
+                repo_job_dir = base_job_dir / "repos" / repo_name
+                repo_job_dir.mkdir(parents=True, exist_ok=True)
+                repo_branch = wildcard_repo_branch(task, branch, repo_name)
+                child = dict(task)
+                child["id"] = f"{task_id}--{repo_name}"
+                child["repo"] = repo_name
+                child["branch"] = repo_branch
+                with STATE_LOCK:
+                    state["tasks"][child["id"]] = {
+                        "status": "running",
+                        "parent_task": task_id,
+                        "repo": repo_name,
+                        "job_dir": str(repo_job_dir),
+                    }
+                run_task_in_repo(
+                    child,
+                    state,
+                    job_dir=repo_job_dir,
+                    from_queue=False,
+                )
+                with STATE_LOCK:
+                    child_entry = dict(
+                        state["tasks"].get(f"{task_id}--{repo_name}", {})
+                    )
+                child_ok = child_entry.get("status") == "done"
+                results[repo_name] = {
+                    "ok": child_ok,
+                    "branch": repo_branch,
+                    "commit": child_entry.get("commit"),
+                    "status": child_entry.get("status"),
+                    "error": child_entry.get("error"),
+                    "job_dir": str(repo_job_dir),
+                }
+                if child_ok and isinstance(child_entry.get("commit"), str):
+                    repo_commits[repo_name] = child_entry["commit"]
+                else:
+                    all_ok = False
+                    log.write(
+                        f"[{now()}] repo {repo_name} failed on branch {repo_branch}: "
+                        f"{sanitize_reason(str(child_entry.get('error') or 'unknown error'))}\n"
+                    )
+                    log.flush()
+            with STATE_LOCK:
+                state["tasks"][task_id]["repo_commits"] = repo_commits
+                state["tasks"][task_id]["repo_results"] = results
+            if not all_ok:
+                failing = [name for name in selected if not results[name]["ok"]]
+                raise WildcardFailure(
+                    "wildcard repo(s) failed: " + ", ".join(failing)
+                )
+            with GIT_REMOTE_LOCK:
+                ensure_clean_repo(
+                    queue_repo_name,
+                    queue_repo_dir,
+                    queue_branch,
+                    cfg,
+                    askpass,
+                    fallback_branch=(
+                        queue_branch
+                        if priority_number >= 100 and queue_branch != BRANCH
+                        else BRANCH
+                    ),
+                )
+                consumed = consume_queue_entry(
+                    task_id,
+                    queue_repo_dir,
+                    queue_branch,
+                    cfg,
+                    askpass,
+                    required=from_queue,
+                    queue_path=queue_path,
+                )
+                if consumed is not None:
+                    log.write(f"[{now()}] consumed task {task_id}\n")
+                    log.flush()
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {
+                        "status": "done",
+                        "finished_at": now(),
+                        "exit_code": 0,
+                        "commit": repo_commits.get(selected[0]),
+                        "rpc_verified": True,
+                        "selected_repos": selected,
+                        "repo_commits": repo_commits,
+                        "queue_retained": False,
+                    }
+                )
+            log.write(
+                f"[{now()}] task done repos={','.join(selected)} "
+                f"commits={json.dumps(repo_commits, sort_keys=True)}\n"
+            )
+            log.flush()
+        except (PushPolicyError, GoalRejected) as exc:
+            reason = sanitize_reason(str(exc))
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {
+                        "status": "failed",
+                        "finished_at": now(),
+                        "error": reason,
+                        "queue_retained": bool(from_queue),
+                    }
+                )
+            log.write(f"[{now()}] rejected: {reason}\n")
+        except Exception as exc:
+            reason = sanitize_reason(str(exc)) or type(exc).__name__
+            with STATE_LOCK:
+                state["tasks"][task_id].update(
+                    {
+                        "status": "failed",
+                        "finished_at": now(),
+                        "error": reason[:1000],
+                        "queue_retained": bool(from_queue),
+                    }
+                )
+            log.write(f"[{now()}] task failed: {reason}\n")
+        finally:
+            if trigger_source is not None:
+                cleanup_consumed_trigger(
+                    goals_dir or GOALS_DIR,
+                    trigger_source,
+                    trigger_archive,
+                )
+            save_state(state)
+
+
+def run_task_in_repo(
     task: dict,
     state: dict,
     *,
@@ -3825,6 +4459,30 @@ def run_task(
                             askpass,
                             log,
                         )
+                        checks["acceptance"] = run_acceptance_checks(
+                            task,
+                            repo_dir,
+                            checks,
+                            attempt_job_dir,
+                            timeout,
+                            cfg,
+                        )
+                        checks["ok"] = checks["ok"] and checks["acceptance"]["ok"]
+                        (attempt_job_dir / "checks.json").write_text(
+                            json.dumps(checks, indent=2, sort_keys=True) + "\n",
+                            encoding="utf-8",
+                        )
+                        if not checks["acceptance"]["ok"]:
+                            log.write(
+                                f"[{now()}] acceptance checks failed: "
+                                + ", ".join(
+                                    str(item.get("name"))
+                                    for item in checks["acceptance"]["checks"]
+                                    if not item.get("ok")
+                                )
+                                + "\n"
+                            )
+                            log.flush()
                         if not checks["ok"]:
                             solution, _repair_info = repair_deterministic_checks(
                                 task,
@@ -3851,6 +4509,22 @@ def run_task(
                                 cfg,
                                 askpass,
                                 log,
+                            )
+                            checks["acceptance"] = run_acceptance_checks(
+                                task,
+                                repo_dir,
+                                checks,
+                                attempt_job_dir,
+                                timeout,
+                                cfg,
+                            )
+                            checks["ok"] = (
+                                checks["ok"] and checks["acceptance"]["ok"]
+                            )
+                            (attempt_job_dir / "checks.json").write_text(
+                                json.dumps(checks, indent=2, sort_keys=True)
+                                + "\n",
+                                encoding="utf-8",
                             )
                             if not checks["ok"]:
                                 raise DeterministicCheckError(
@@ -3884,25 +4558,27 @@ def run_task(
                         )
                         with STATE_LOCK:
                             state["tasks"][task_id]["postcheck"] = postcheck
-                        if priority_number < 100 or postcheck.get("needs_validation"):
-                            log.write(
-                                f"[{now()}] pre-prod validation with model={MODEL} "
-                                f"thinking={attempt_level}\n"
-                            )
-                            log.flush()
-                            validation = run_preprod_validation(
-                                task,
-                                goal_text,
-                                postcheck,
-                                repo_dir,
-                                attempt_job_dir,
-                                timeout,
-                                task_env,
-                                thinking=attempt_level,
-                                checks=checks,
-                            )
-                            with STATE_LOCK:
-                                state["tasks"][task_id]["validation"] = validation
+                        # Pre-prod validation runs before EVERY push, for
+                        # every priority band and regardless of
+                        # postcheck.needs_validation.
+                        log.write(
+                            f"[{now()}] pre-prod validation with model={MODEL} "
+                            f"thinking={attempt_level}\n"
+                        )
+                        log.flush()
+                        validation = run_preprod_validation(
+                            task,
+                            goal_text,
+                            postcheck,
+                            repo_dir,
+                            attempt_job_dir,
+                            timeout,
+                            task_env,
+                            thinking=attempt_level,
+                            checks=checks,
+                        )
+                        with STATE_LOCK:
+                            state["tasks"][task_id]["validation"] = validation
                     last_error = None
                     break
                 except DeterministicCheckError as exc:
@@ -4097,6 +4773,50 @@ def run_task(
                 )
             save_state(state)
 
+
+def run_task(
+    task: dict,
+    state: dict,
+    *,
+    job_dir: Path | None = None,
+    from_queue: bool = True,
+    trigger_source: Path | None = None,
+    trigger_archive: Path | None = None,
+    goals_dir: Path | None = None,
+) -> None:
+    """Run one queue/trigger task; wildcard repo patterns expand to selected repos."""
+    try:
+        if is_wildcard_repo(task.get("repo")):
+            run_wildcard_task(
+                task,
+                state,
+                job_dir=job_dir,
+                from_queue=from_queue,
+                trigger_source=trigger_source,
+                trigger_archive=trigger_archive,
+                goals_dir=goals_dir,
+            )
+            return
+    except GoalRejected as exc:
+        task_id = str(task.get("id") or "invalid")
+        state.setdefault("tasks", {})[task_id] = {
+            "status": "failed",
+            "finished_at": now(),
+            "error": f"goal rejected: {sanitize_reason(str(exc))}",
+            "queue_retained": bool(from_queue),
+        }
+        save_state(state)
+        return
+    run_task_in_repo(
+        task,
+        state,
+        job_dir=job_dir,
+        from_queue=from_queue,
+        trigger_source=trigger_source,
+        trigger_archive=trigger_archive,
+        goals_dir=goals_dir,
+    )
+
 def selftest() -> int:
     import http.server
     import threading
@@ -4106,7 +4826,7 @@ def selftest() -> int:
     global GIT_URL_FILE, GIT_PSK_FILE, GIT_PREVIOUS_PSK_FILE
     global GH_TOKEN_FILE
     global ENDPOINT_TIMEOUT_SECONDS, GOALS_DIR, PI, TIMEOUT_SECONDS, THINKING_LADDER
-    global GIT_COMMAND_TIMEOUT_SECONDS
+    global GIT_COMMAND_TIMEOUT_SECONDS, GITHUB_API_URL
 
     saved = {
         "STATE_DIR": STATE_DIR,
@@ -4126,6 +4846,7 @@ def selftest() -> int:
         "GH_TOKEN_FILE": GH_TOKEN_FILE,
         "ENDPOINT_TIMEOUT_SECONDS": ENDPOINT_TIMEOUT_SECONDS,
         "GIT_COMMAND_TIMEOUT_SECONDS": GIT_COMMAND_TIMEOUT_SECONDS,
+        "GITHUB_API_URL": GITHUB_API_URL,
         "GOALS_DIR": GOALS_DIR,
         "PI": PI,
         "TIMEOUT_SECONDS": TIMEOUT_SECONDS,
@@ -4155,6 +4876,9 @@ def selftest() -> int:
         "FAKE_NOTIFY_EXIT",
         "AGENT_QUEUE_NOTIFY_CMD",
         "AGENT_QUEUE_EVENT_LOG",
+        "FAKE_PI_REPO_SELECT",
+        "FAKE_PI_REPO_SELECT_FILE",
+        "AGENT_QUEUE_MIRROR_ROOT",
     ]
     saved_git_env = {key: os.environ.get(key) for key in git_env_keys}
     # Model/thinking/hygiene policy: every queue phase runs deepseek-flash and
@@ -4180,6 +4904,12 @@ def selftest() -> int:
     # validation, parse self-check, deterministic repair) used deepseek-flash.
     phase_record = work / "phases.jsonl"
     os.environ["FAKE_PI_PHASE_RECORD"] = str(phase_record)
+    os.environ["FAKE_PI_REPO_SELECT"] = ""
+    repo_select_file = work / "repo-select.json"
+    os.environ["FAKE_PI_REPO_SELECT_FILE"] = str(repo_select_file)
+    mirror_root = work / "mirrors"
+    mirror_root.mkdir(parents=True, exist_ok=True)
+    os.environ["AGENT_QUEUE_MIRROR_ROOT"] = str(mirror_root)
     server = None
     thread_errors: list[str] = []
     original_thread_hook = threading.excepthook
@@ -4454,6 +5184,18 @@ if "--print" in sys.argv:
     for arg in sys.argv:
         if arg.startswith("@") and Path(arg[1:]).is_file():
             prompt_text = Path(arg[1:]).read_text(encoding="utf-8")
+    if phase == "repo-index":
+        append_record(os.environ.get("FAKE_PI_PHASE_RECORD"), {"phase": phase, "argv": sys.argv, "prompt_has_index": "## Repo index" in prompt_text, "prompt_has_task": "## Task" in prompt_text, "cwd": os.getcwd(), "writes_repo": any(os.environ.get("AGENT_QUEUE_MIRROR_ROOT", "") and os.environ["AGENT_QUEUE_MIRROR_ROOT"] in a for a in sys.argv)})
+        sel_file = os.environ.get("FAKE_PI_REPO_SELECT_FILE")
+        if sel_file and Path(sel_file).is_file():
+            try:
+                sel_data = json.loads(Path(sel_file).read_text(encoding="utf-8"))
+            except ValueError:
+                sel_data = None
+            print(json.dumps(sel_data if isinstance(sel_data, dict) else {"selected_repos": None}))
+        else:
+            print(json.dumps({"selected_repos": [r for r in os.environ.get("FAKE_PI_REPO_SELECT", "").split(",") if r], "reason": "selftest"}))
+        sys.exit(0)
     append_record(phase_record, {
         "phase": phase,
         "argv": sys.argv,
@@ -4706,16 +5448,35 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 == 0
             )
 
+        def bare_subjects(bare_path: Path, ref: str = "main") -> list[str]:
+            return subprocess.run(
+                ["git", "--git-dir", str(bare_path), "log", "--format=%s", ref],
+                env=bare_env,
+                text=True,
+                capture_output=True,
+                check=True,
+            ).stdout.splitlines()
+
+        def bare_queue_ids(bare_path: Path) -> list[str]:
+            return [
+                t["id"]
+                for t in json.loads(read_bare_text(bare_path, "agent-queue/queue.json"))["tasks"]
+            ]
+
         def make_goal_repo(
             name: str,
             tasks: list[dict],
             docs: dict[str, str] | None = None,
+            extra_files: dict[str, str] | None = None,
+            repo_name: str = "nixos",
+            tasks_ref: str = "main",
+            base_branch: str = "main",
         ) -> tuple[Path, Path]:
             root = work / f"goal-remotes-{name}"
-            bare_path = root / "owner" / "nixos.git"
+            bare_path = root / "owner" / f"{repo_name}.git"
             bare_path.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(
-                ["git", "init", "--bare", "-q", "-b", "main", str(bare_path)],
+                ["git", "init", "--bare", "-q", "-b", base_branch, str(bare_path)],
                 env=bare_env,
                 check=True,
             )
@@ -4734,6 +5495,10 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 doc_path = seed_dir / rel
                 doc_path.parent.mkdir(parents=True, exist_ok=True)
                 doc_path.write_text(text, encoding="utf-8")
+            for rel, text in (extra_files or {}).items():
+                extra_path = seed_dir / rel
+                extra_path.parent.mkdir(parents=True, exist_ok=True)
+                extra_path.write_text(text, encoding="utf-8")
             subprocess.run(["git", "-C", str(seed_dir), "add", "-A"], env=bare_env, check=True)
             subprocess.run(
                 ["git", "-C", str(seed_dir), "commit", "-q", "-m", "seed"],
@@ -4741,15 +5506,32 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 check=True,
             )
             subprocess.run(
-                ["git", "-C", str(seed_dir), "branch", "-M", "main"],
+                ["git", "-C", str(seed_dir), "branch", "-M", base_branch],
                 env=bare_env,
                 check=True,
             )
+            if tasks_ref != base_branch:
+                subprocess.run(
+                    ["git", "-C", str(seed_dir), "checkout", "-q", "-b", tasks_ref],
+                    env=bare_env,
+                    check=True,
+                )
             subprocess.run(
-                ["git", "-C", str(seed_dir), "push", "-q", "-u", "origin", "main"],
+                ["git", "-C", str(seed_dir), "push", "-q", "-u", "origin", tasks_ref],
                 env=bare_env,
                 check=True,
             )
+            if tasks_ref != base_branch:
+                subprocess.run(
+                    ["git", "-C", str(seed_dir), "checkout", "-q", base_branch],
+                    env=bare_env,
+                    check=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(seed_dir), "push", "-q", "origin", base_branch],
+                    env=bare_env,
+                    check=True,
+                )
             subprocess.run(
                 ["git", "-C", str(bare_path), "symbolic-ref", "HEAD", "refs/heads/main"],
                 env=bare_env,
@@ -4813,15 +5595,26 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             extra_tasks: list[dict] | None = None,
             docs: dict[str, str] | None = None,
             extra_repo: str | None = None,
+            extra_files: dict[str, str] | None = None,
+            keep_entry: bool = True,
+            repo_name: str = "nixos",
+            tasks_ref: str = "main",
         ):
             task = dict(goal_task_base)
             task["id"] = f"goal-{name}"
             if task_patch:
                 task.update(task_patch)
-            tasks = [task, keep_task]
+            tasks = [task, keep_task] if keep_entry else [task]
             if extra_tasks is not None:
                 tasks = [task, *extra_tasks]
-            bare_path, _root = make_goal_repo(name, tasks, docs=docs)
+            bare_path, _root = make_goal_repo(
+                name,
+                tasks,
+                docs=docs,
+                extra_files=extra_files,
+                repo_name=repo_name,
+                tasks_ref=tasks_ref,
+            )
             if extra_repo:
                 seed_extra_repo(_root, extra_repo)
             if setup is not None:
@@ -5765,6 +6558,370 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         ).stdout.splitlines()
         assert not any(subj.startswith("solution:") for subj in remote_subjects_ve)
 
+        # P100 always runs the pre-prod validation agent before its push, even
+        # when postcheck.needs_validation is false, and records executed
+        # check evidence (acceptance_commands + run-all-tests.sh + validator).
+        saved_ladder_pv = THINKING_LADDER
+        THINKING_LADDER = ["off"]
+        os.environ["FAKE_PI_NEEDS_VALIDATION"] = "0"
+        try:
+            bare_pv, task_pv, state_pv, record_pv, job_pv = run_case(
+                "p100-always-validate",
+                "success",
+                task_patch={
+                    "id": "goal-p100-always-validate",
+                    "priority": "P100",
+                    "acceptance_commands": ["python3 -B -c \"import pathlib; assert pathlib.Path('solution-s1.txt').is_file()\""],
+                },
+                extra_files={"run-all-tests.sh": "#!/bin/bash\nset -e\necho run-all-tests ran\n"},
+            )
+        finally:
+            os.environ["FAKE_PI_NEEDS_VALIDATION"] = "0"
+            THINKING_LADDER = saved_ladder_pv
+        entry_pv = state_pv["tasks"][task_pv["id"]]
+        assert entry_pv["status"] == "done", f"P100 always-validate task failed: {entry_pv.get('error')} log={ (job_pv / 'worker.log').read_text(encoding='utf-8')[-1500:] }"
+        assert entry_pv["postcheck"]["needs_validation"] is False
+        assert entry_pv["validation"]["ok"] is True and entry_pv["validation"]["commands"]
+        checks_pv = json.loads((job_pv / "checks.json").read_text(encoding="utf-8"))
+        acc_pv = checks_pv["acceptance"]
+        assert acc_pv["ok"] is True, acc_pv
+        names_pv = [item["name"] for item in acc_pv["checks"]]
+        assert "run-all-tests.sh" in names_pv, names_pv
+        assert any(n.startswith("acceptance_command:") for n in names_pv), names_pv
+        assert all(item["returncode"] == 0 for item in acc_pv["checks"]), acc_pv
+        prompt_pv = (job_pv / "validate-prompt.md").read_text(encoding="utf-8")
+        assert "## Task acceptance commands" in prompt_pv
+        assert "python3 -B -c" in prompt_pv
+        assert "bash run-all-tests.sh" in prompt_pv
+        assert "docs-only" in prompt_pv and "not applied" in prompt_pv
+        pv_phase = [
+            e
+            for e in [
+                json.loads(line)
+                for line in phase_record.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            if e.get("phase") == "validate" and e.get("cwd") == str(job_pv / "repo")
+        ]
+        assert pv_phase, "P100 validation agent was not invoked"
+        assert bare_ref_contains(bare_pv, entry_pv["commit"], f"preprod/{task_pv['id']}")
+        assert bare_queue_ids(bare_pv) == [keep_task["id"]], (
+            "P100 validation-passed task queue entry was not consumed"
+        )
+
+        # Failing acceptance_commands fail closed: no push, queue retained.
+        saved_ladder_fa = THINKING_LADDER
+        THINKING_LADDER = ["off"]
+        try:
+            bare_fa, task_fa, state_fa, record_fa, job_fa = run_case(
+                "acceptance-command-fail",
+                "success",
+                task_patch={
+                    "acceptance_commands": [
+                        "python3 -B -c \"import sys; print('acceptance boom'); sys.exit(3)\""
+                    ]
+                },
+            )
+        finally:
+            THINKING_LADDER = saved_ladder_fa
+        entry_fa = state_fa["tasks"][task_fa["id"]]
+        assert entry_fa["status"] == "failed", entry_fa
+        assert "deterministic" in entry_fa.get("error", "") or "acceptance" in entry_fa.get("error", ""), entry_fa.get("error")
+        assert not any(s.startswith("solution:") for s in bare_subjects(bare_fa)), (
+            "failing acceptance_commands still pushed"
+        )
+        assert bare_queue_ids(bare_fa) == [task_fa["id"], keep_task["id"]], (
+            "failing acceptance_commands consumed the queue entry"
+        )
+        acc_fa = json.loads((job_fa / "checks.json").read_text(encoding="utf-8"))["acceptance"]
+        assert acc_fa["ok"] is False
+        assert any("acceptance boom" in item["output"] for item in acc_fa["checks"]), acc_fa
+        assert not (job_fa / "validation.json").exists(), (
+            "validation ran despite failing acceptance_commands"
+        )
+
+        # Failing bash run-all-tests.sh when present also blocks push/consume.
+        saved_ladder_fr = THINKING_LADDER
+        THINKING_LADDER = ["off"]
+        try:
+            bare_fr2, task_fr2, state_fr2, record_fr2, job_fr2 = run_case(
+                "run-all-tests-fail",
+                "success",
+                extra_files={"run-all-tests.sh": "#!/bin/bash\necho run-all-tests boom >&2\nexit 4\n"},
+            )
+        finally:
+            THINKING_LADDER = saved_ladder_fr
+        entry_fr2 = state_fr2["tasks"][task_fr2["id"]]
+        assert entry_fr2["status"] == "failed", entry_fr2
+        assert "deterministic" in entry_fr2.get("error", "") or "acceptance" in entry_fr2.get("error", ""), entry_fr2.get("error")
+        assert not any(s.startswith("solution:") for s in bare_subjects(bare_fr2)), (
+            "failing run-all-tests.sh still pushed"
+        )
+        assert bare_queue_ids(bare_fr2) == [task_fr2["id"], keep_task["id"]], (
+            "failing run-all-tests.sh consumed the queue entry"
+        )
+        acc_fr2 = json.loads((job_fr2 / "checks.json").read_text(encoding="utf-8"))["acceptance"]
+        ra_fr2 = [item for item in acc_fr2["checks"] if item["name"] == "run-all-tests.sh"]
+        assert ra_fr2 and ra_fr2[0]["returncode"] == 4 and "run-all-tests boom" in ra_fr2[0]["output"]
+
+        # Repo glob specs: exact names and prefix*suffix names allowed; bare `*`
+        # and any other invalid glob are rejected fail-closed.
+        assert validate_repo_spec("nixos") == "exact"
+        assert validate_repo_spec("network-*") == "glob"
+        assert is_wildcard_repo("network-*") is True and is_wildcard_repo("nixos") is False
+        for bad_repo in ("*", "**", "a*b*c", "net work-*", "net/*", "net* /x", "", " nixos", "net* "):
+            try:
+                validate_repo_spec(bad_repo)
+                raise AssertionError(f"invalid repo glob accepted: {bad_repo!r}")
+            except GoalRejected:
+                pass
+
+        # Mock GitHub owner listing on loopback for wildcard repo discovery.
+        gh_state: dict = {
+            "repos": [
+                {"name": "network-core", "private": False, "default_branch": "main", "description": "core router", "topics": ["network"]},
+                {"name": "network-ui", "private": False, "default_branch": "main", "description": "web ui"},
+                {"name": "network-secret", "private": True, "default_branch": "main", "description": "private"},
+                {"name": "nixos", "private": False, "default_branch": "main", "description": "unrelated"},
+                {"name": "other-tool", "private": False, "default_branch": "main", "description": "unrelated"},
+            ],
+            "auth": [],
+        }
+
+        class GhHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                auth = self.headers.get("Authorization", "")
+                gh_state["auth"].append(auth)
+                path = self.path.split("?", 1)[0]
+                if path == "/users/owner/repos":
+                    body = json.dumps(gh_state["repos"]).encode()
+                    code = 200
+                else:
+                    body = b"not found"
+                    code = 404
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args: object) -> None:
+                return
+
+        gh_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GhHandler)
+        gh_thread = threading.Thread(target=gh_server.serve_forever, daemon=True)
+        gh_thread.start()
+        saved_github_url = GITHUB_API_URL
+        GITHUB_API_URL = f"http://127.0.0.1:{gh_server.server_address[1]}"
+        saved_ladder_wc = THINKING_LADDER
+        THINKING_LADDER = ["off"]
+        try:
+            # Discovery excludes private/unrelated before indexing; the repo-index
+            # LLM selects several public repos that each get their own branch.
+            for mirror_name, text in (
+                ("network-core", "# network-core\n" + "README-CORE-SENTINEL\n"),
+                ("network-ui", "# network-ui\nREADME-UI-SENTINEL\n"),
+                ("network-secret", "PRIVATE-SENTINEL\n"),
+            ):
+                mdir = mirror_root / mirror_name
+                if mdir.exists():
+                    shutil.rmtree(mdir)
+                mdir.mkdir(parents=True)
+                subprocess.run(["git", "init", "-q", str(mdir)], env=bare_env, check=True)
+                (mdir / "README.md").write_text(text, encoding="utf-8")
+                (mdir / "AGENTS.md").write_text(f"AGENTS-{mirror_name}\n", encoding="utf-8")
+                (mdir / "top-level.txt").write_text("top\n", encoding="utf-8")
+            repo_select_file.write_text(
+                json.dumps({"selected_repos": ["network-core", "network-ui"], "reason": "network task"}),
+                encoding="utf-8",
+            )
+            wc_task = dict(goal_task_base)
+            wc_task.update({
+                "id": "wc-multi",
+                "repo": "network-*",
+                "priority": "P100",
+                "branch": "preprod/wc-multi",
+                "acceptance_commands": ["test -f solution-s1.txt"],
+            })
+            wc_keep = dict(keep_task, id="wc-keep")
+            bare_queue, root_queue = make_goal_repo(
+                "wc-queue",
+                [wc_task, wc_keep],
+                docs=selftest_docs,
+                repo_name="nixos",
+                tasks_ref="main",
+                base_branch="main",
+            )
+            for repo_name in ("network-core", "network-ui"):
+                new_bare, _r = make_goal_repo(
+                    f"wc-seed-{repo_name}", [], docs=selftest_docs, repo_name=repo_name
+                )
+                new_bare = new_bare.rename(root_queue / "owner" / f"{repo_name}.git")
+                subprocess.run(
+                    ["git", "--git-dir", str(new_bare), "symbolic-ref", "HEAD", "refs/heads/main"],
+                    env=bare_env, check=True,
+                )
+            GIT_URL_FILE.write_text(root_queue.as_uri() + "\n", encoding="utf-8")
+            os.environ["FAKE_PI_MODE"] = "success"
+            wc_record = work / "record-wc-multi.jsonl"
+            os.environ["FAKE_PI_RECORD"] = str(wc_record)
+            wc_state: dict = {"tasks": {}}
+            wc_job = work / "job-wc-multi"
+            run_task(wc_task, wc_state, job_dir=wc_job, from_queue=True)
+            wc_entry = wc_state["tasks"][wc_task["id"]]
+            assert wc_entry["status"] == "done", f"wildcard task failed: {wc_entry.get('error')} {wc_entry.get('repo_results')}"
+            assert wc_entry["selected_repos"] == ["network-core", "network-ui"], wc_entry
+            assert set(wc_entry["repo_commits"]) == {"network-core", "network-ui"}, wc_entry
+            index_wc = json.loads((wc_job / "repo-index.json").read_text(encoding="utf-8"))
+            indexed_names = sorted(item["name"] for item in index_wc["repos"])
+            assert indexed_names == ["network-core", "network-ui"], indexed_names
+            assert index_wc["excluded_private"] == ["network-secret"]
+            assert index_wc["repos"] and all(
+                item["name"] != "network-secret" and "private" not in json.dumps(item.get("description", "")).lower()
+                for item in index_wc["repos"]
+            ), "private repo metadata entered indexed repos"
+            assert "private" not in json.dumps(index_wc["repos"]), "private repo leaked into indexed repos"
+            assert "PRIVATE-SENTINEL" not in json.dumps(index_wc), "private mirror content leaked into index"
+            assert "nixos" not in json.dumps(index_wc["repos"]) and "other-tool" not in json.dumps(index_wc["repos"])
+            core_index = [i for i in index_wc["repos"] if i["name"] == "network-core"][0]
+            assert core_index["files"]["README.md"].startswith("# network-core")
+            assert "README-CORE-SENTINEL" in core_index["files"]["README.md"]
+            assert "AGENTS-network-core" in core_index["files"]["AGENTS.md"]
+            assert "top-level.txt" in core_index["top_level_files"]
+            assert core_index["description"] == "core router"
+            sel_wc = json.loads((wc_job / "repo-selection.json").read_text(encoding="utf-8"))
+            assert sel_wc["selected_repos"] == ["network-core", "network-ui"]
+            assert gh_state["auth"] and all(
+                auth.startswith("Bearer ") and len(auth) > 7 for auth in gh_state["auth"]
+            ), f"gh token not used for discovery: {[a[:12] for a in gh_state["auth"]]}"
+            assert not (root_queue / "owner" / "network-secret.git").exists(), "private repo was touched/cloned"
+            assert not (work / "job-wc-multi" / "repos" / "network-secret").exists()
+            for repo_name in ("network-core", "network-ui"):
+                r_bare = root_queue / "owner" / f"{repo_name}.git"
+                branch_name = f"preprod/wc-multi-{repo_name}"
+                commit = wc_entry["repo_commits"][repo_name]
+                assert bare_ref_contains(r_bare, commit, branch_name), (
+                    f"{repo_name} commit not pushed to its own branch"
+                )
+                assert read_bare_ref_text(r_bare, branch_name, "solution-s1.txt") == "work\n"
+                subj = bare_subjects(r_bare, branch_name)
+                assert any(s.startswith("solution:") for s in subj), subj
+                assert not any(s.startswith("solution:") for s in bare_subjects(r_bare, "main")), (
+                    f"{repo_name} solution pushed to main"
+                )
+                assert bare_ref_contains(r_bare, commit, "main") is False
+            # queue entry consumed exactly once on its queue branch after all succeeded
+            _wc_q = subprocess.run(["git", "--git-dir", str(root_queue / "owner" / "nixos.git"), "show", "main:agent-queue/queue.json"], env=bare_env, text=True, capture_output=True)
+            assert _wc_q.returncode == 0, (
+                "wc main queue unreadable: " + _wc_q.stderr[:300]
+                + " refs=" + subprocess.run(["git", "--git-dir", str(root_queue / "owner" / "nixos.git"), "for-each-ref"], env=bare_env, text=True, capture_output=True).stdout[:500]
+            )
+            assert wc_task["id"] not in _wc_q.stdout, (
+                "queue entry not consumed after all repos succeeded"
+            )
+            assert "wc-keep" in _wc_q.stdout
+            wc_worker_log = (wc_job / "worker.log").read_text(encoding="utf-8")
+            assert "repo-index: pattern=network-*" in wc_worker_log
+            assert "repo-selection: selected=network-core,network-ui" in wc_worker_log
+            wc_phases = [
+                json.loads(line)
+                for line in phase_record.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            repo_index_phases = [e for e in wc_phases if e.get("phase") == "repo-index"]
+            assert repo_index_phases, "repo-index LLM phase did not run"
+            assert repo_index_phases[-1]["prompt_has_index"] and repo_index_phases[-1]["prompt_has_task"]
+            assert repo_index_phases[-1]["argv"][repo_index_phases[-1]["argv"].index("--model") + 1] == "deepseek-flash"
+            assert not repo_index_phases[-1]["writes_repo"]
+            assert wc_record.read_text(encoding="utf-8").count("\n") == 2, "each selected repo must run its own segment"
+            assert len([p for p in wc_phases if p.get("phase") == "validate"]) >= 2
+
+            # LLM selection fails closed on empty, unknown and private selections.
+            for label, selection_obj in (
+                ("empty", {"selected_repos": [], "reason": "none"}),
+                ("unknown", {"selected_repos": ["network-unknown"], "reason": "x"}),
+                ("private", {"selected_repos": ["network-secret"], "reason": "x"}),
+            ):
+                repo_select_file.write_text(json.dumps(selection_obj), encoding="utf-8")
+                sel_task = dict(wc_task)
+                sel_task["id"] = f"wc-sel-{label}"
+                sel_keep = dict(keep_task, id="wc-keep")
+                make_goal_repo(
+                    f"wc-sel-{label}",
+                    [sel_task, sel_keep],
+                    docs=selftest_docs,
+                    tasks_ref="main",
+                    base_branch="main",
+                )
+                sel_state: dict = {"tasks": {}}
+                sel_job = work / f"job-wc-sel-{label}"
+                before_records = record_count(work / "record-wc-multi.jsonl")
+                run_task(sel_task, sel_state, job_dir=sel_job, from_queue=True)
+                sel_entry = sel_state["tasks"][sel_task["id"]]
+                assert sel_entry["status"] == "failed", f"{label} selection accepted: {sel_entry}"
+                assert "repo-selection rejected" in sel_entry.get("error", ""), sel_entry
+                assert sel_entry.get("queue_retained") is True
+                assert not (sel_job / "repo-selection.json").exists()
+                assert record_count(work / "record-wc-multi.jsonl") == before_records, (
+                    f"{label} selection launched repo execution"
+                )
+                assert sel_task["id"] in read_bare_text(
+                    work / f"goal-remotes-wc-sel-{label}" / "owner" / "nixos.git",
+                    "agent-queue/queue.json",
+                )
+
+            # Partial failure: first selected repo succeeds, second fails its
+            # acceptance_commands -> queue entry retained, failing repo named.
+            repo_select_file.write_text(
+                json.dumps({"selected_repos": ["network-core", "network-ui"], "reason": "network task"}),
+                encoding="utf-8",
+            )
+            pf_task = dict(wc_task)
+            pf_task.update({
+                "id": "wc-partial-fail",
+                "acceptance_commands": [
+                    "sh -c 'case \"$(pwd)\" in *wc-partial-fail/repos/network-ui*) exit 5;; *) exit 0;; esac'"
+                ],
+            })
+            make_goal_repo(
+                "wc-partial-fail",
+                [pf_task, dict(keep_task, id="wc-keep")],
+                docs=selftest_docs,
+                tasks_ref="main",
+                base_branch="main",
+            )
+            pf_root = work / "goal-remotes-wc-partial-fail"
+            for repo_name in ("network-core", "network-ui"):
+                _pb, _pr = make_goal_repo(
+                    f"wc-partial-src-{repo_name}", [], docs=selftest_docs, repo_name=repo_name
+                )
+                shutil.move(str(_pb), str(pf_root / "owner" / f"{repo_name}.git"))
+            GIT_URL_FILE.write_text(pf_root.as_uri() + "\n", encoding="utf-8")
+            pf_state: dict = {"tasks": {}}
+            pf_job = work / "job-wc-partial-fail"
+            run_task(pf_task, pf_state, job_dir=pf_job, from_queue=True)
+            pf_entry = pf_state["tasks"][pf_task["id"]]
+            assert pf_entry["status"] == "failed", f"partial failure reported done: {pf_entry}"
+            assert "network-ui" in pf_entry.get("error", ""), pf_entry
+            assert pf_entry.get("queue_retained") is True
+            assert "network-core" in pf_entry.get("repo_commits", {}), pf_entry
+            assert "network-ui" not in pf_entry.get("repo_commits", {}), pf_entry
+            assert pf_task["id"] in read_bare_text(
+                pf_root / "owner" / "nixos.git", "agent-queue/queue.json"
+            ), "partial failure consumed the queue entry"
+            assert not any(
+                s.startswith("chore(agent-queue): consume")
+                for s in bare_subjects(pf_root / "owner" / "nixos.git", "main")
+            ), "partial failure pushed queue consumption"
+            assert "failed on branch preprod/wc-multi-network-ui" in (pf_job / "worker.log").read_text(encoding="utf-8")
+        finally:
+            GITHUB_API_URL = saved_github_url
+            THINKING_LADDER = saved_ladder_wc
+            os.environ["FAKE_PI_REPO_SELECT"] = ""
+            repo_select_file.unlink(missing_ok=True)
+            gh_server.shutdown()
+            gh_server.server_close()
+
         # Segment queue grabber executes multiple segments in parallel lanes and
         # integrates both commits into one verified push.
         saved_ladder = THINKING_LADDER
@@ -6495,7 +7652,12 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
             "queue-entry retention until post-check/validation and atomic cleanup, "
             "consume-failure cooldown state retention, malformed-queue retry, failed/blocked-trigger retry, "
             "deepseek-flash-only model policy, adaptive default ladder and PYTHONPYCACHEPREFIX hygiene, "
-            "foreign-repo mandatory doc fallback, bounded git timeout and chunked RPC fd cleanup"
+            "foreign-repo mandatory doc fallback, bounded git timeout and chunked RPC fd cleanup, "
+            "acceptance_commands and run-all-tests.sh fail-closed gates, P100 always-validated "
+            "with executed-check evidence, wildcard repo-* public discovery/index/LLM selection "
+            "with private/unrelated exclusion, isolated per-repo branches/commits and atomic "
+            "all-repos-success consumption, empty/unknown/private selection rejection and "
+            "partial-failure queue retention"
         )
         return 0
     except Exception as exc:
@@ -6520,6 +7682,11 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        saved_mirror = saved_git_env.get("AGENT_QUEUE_MIRROR_ROOT")
+        if saved_mirror is None:
+            os.environ.pop("AGENT_QUEUE_MIRROR_ROOT", None)
+        else:
+            os.environ["AGENT_QUEUE_MIRROR_ROOT"] = saved_mirror
         globals()["MODEL"] = saved_model
         threading.excepthook = original_thread_hook
         shutil.rmtree(work, ignore_errors=True)

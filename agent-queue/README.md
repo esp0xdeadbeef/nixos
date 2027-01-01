@@ -54,13 +54,24 @@ grabbed by executor agents. It never uses `deepseek-v4-pro`; all phases use
    spawns a same-thinking-level repair agent restricted to the changed files,
    committing `fix(deterministic-check): ...` and re-running the checks before
    continuing.
-6. **Post-check + pre-prod validation**: after segment integration
-   (cherry-pick, dependency waves), the post-check reviews the integrated diff
-   and deterministic check results against the parent task/acceptance at the
-   current ladder level. Every `P000`-`P099` item and every post-check that
-   needs runtime validation then runs the read-only validation agent (also on
-   the ladder) before the push; its `ok=true` requires non-empty evidence and
-   explicit commands with observed results.
+6. **Acceptance checks + post-check + pre-prod validation**: before any
+   push, from the repo worktree, the worker runs the task's optional
+   `acceptance_commands` (a list of non-empty strings, each executed verbatim
+   with `/bin/sh -c` in the repo worktree) and `bash run-all-tests.sh` when
+   that file is present (repo root or the directory of any changed file). Any
+   nonzero result fails closed: no push, no validation, queue entry retained
+   (same-level deterministic repair is attempted first, bounded by the
+   ladder). Then the post-check reviews the integrated diff and deterministic
+   check results against the parent task/acceptance at the current ladder
+   level. The read-only pre-prod validation agent then runs before **every**
+   push for every priority band, regardless of `postcheck.needs_validation`
+   (including P100 with `needs_validation=false`); its prompt instructs it to
+   actually execute the acceptance commands, `bash run-all-tests.sh` when
+   present, and relevant nix/test checks, to inspect produced outputs and the
+   diff, and to reject docs-only or unapplied-patch results when code/tests
+   are required. `ok=true` requires non-empty evidence and explicit commands
+   with the observed result; executed check evidence is stored in
+   `checks.json` (`acceptance`) and `acceptance-checks.json`.
 7. **Single verified push**: queue consumption and branch pushes are serialized
    by global gates; before pushing, the task branch is rebased onto the latest
    remote branch. The worker verifies the remote contains the solution commit
@@ -192,7 +203,24 @@ is on runtime tmpfs so a reboot lifts the pause automatically.
   `true` lets the planner best-effort split into parallel subagent segments
   (one segment is still valid).
 - Optional `timeout_seconds` overrides the worker timeout for one task.
-- `repo` is a repository name under the configured owner.
+- `repo` is a repository name under the configured owner, or a wildcard
+  pattern such as `network-*` (`prefix*suffix`; bare `*` and invalid globs are
+  rejected fail-closed by the worker and `scripts/check-agent-queue-json.py`).
+  Wildcard expansion: the worker lists the owner's repos from GitHub with the
+  existing gh token (`/run/secrets/gh-token`), excludes private repos BEFORE
+  indexing (they are never cloned, committed, or listed as candidates) and
+  unrelated repos, writes metadata plus local mirror `README.md`/`AGENTS.md`
+  and top-level file names into `repo-index.json`, runs a read-only LLM
+  `repo-index` phase that selects only relevant public candidates into
+  `repo-selection.json` (fails closed on empty, unknown, duplicate, or
+  private selections), then executes each selected repo in its own isolated
+  worktree/branch and pushes that repo's own branch. The queue entry is
+  consumed once only after ALL selected repos pass validation and push; on
+  any failure the entry stays queued and the failing repo is reported in
+  `worker.log` and `state.json` (`repo_results`/`error`). `state.json` records
+  `selected_repos` and per-repo commits in `repo_commits`.
+- Optional `acceptance_commands`: list of non-empty strings executed verbatim
+  in each repo worktree before post-check/validation; nonzero fails closed.
 - `priority` is canonical `PXXX` in `P000`-`P999`; see the table above.
   Short or malformed priority values are rejected fail-closed.
 - Optional `branch`: `P000`-`P099` defaults to `main`; `P100`-`P199` defaults to

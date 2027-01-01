@@ -48,6 +48,19 @@ FORBIDDEN_MODELS = ("deepseek-v4-pro", "deepseek-pro")
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / QUEUE_CONFIG
 PRIORITY_RE = re.compile(r"^[Pp]\d{3}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+GLOB_PART_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def valid_repo_spec(value: str) -> bool:
+    """Exact repo name or prefix*suffix glob (e.g. network-*); bare `*`/invalid globs rejected."""
+    if REPO_RE.match(value):
+        return True
+    parts = value.split("*")
+    return (
+        len(parts) == 2
+        and bool(GLOB_PART_RE.match(parts[0]))
+        and (not parts[1] or bool(GLOB_PART_RE.match(parts[1])))
+    )
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 MAX_RECOMMENDED_CHARS = 3000
 REQUIRED = ("id", "repo", "priority", "task", "acceptance")
@@ -105,8 +118,19 @@ def validate(path: str, raw: str) -> int:
                 errors.append(f"{label}: duplicate id")
             seen.add(task_id)
         repo = task.get("repo")
-        if isinstance(repo, str) and not REPO_RE.match(repo):
-            errors.append(f"{label}: repo must match {REPO_RE.pattern}")
+        if isinstance(repo, str) and not valid_repo_spec(repo):
+            errors.append(
+                f"{label}: repo must be an exact name matching {REPO_RE.pattern} "
+                "or a valid prefix*suffix glob such as network-* (bare * rejected)"
+            )
+        acceptance_commands = task.get("acceptance_commands")
+        if acceptance_commands is not None:
+            if not isinstance(acceptance_commands, list) or not all(
+                isinstance(item, str) and item.strip() for item in acceptance_commands
+            ):
+                errors.append(
+                    f"{label}: optional 'acceptance_commands' must be a list of non-empty strings"
+                )
         priority = task.get("priority")
         if isinstance(priority, str) and not PRIORITY_RE.match(priority.strip()):
             errors.append(
