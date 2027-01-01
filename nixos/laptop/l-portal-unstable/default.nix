@@ -21,6 +21,9 @@ let
   hostName = builtins.baseNameOf (builtins.dirOf __curPos.file);
   identityName = "l-portal";
   sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
+  builderCacheKeyFor = host: lib.removeSuffix "\n" (
+    lib.fileContents (relativeRepo.sourceModule "ssh-keys/deadbeef/builder-cache/${host}.pub")
+  );
 in
 {
   imports = [
@@ -29,6 +32,7 @@ in
     profiles.nixos.network.cobalt-wifi-client
     profiles.nixos.network.nebula-mesh
     profiles.nixos.boot.usb-removable
+    profiles.nixos.workstation.packet-capture
     profiles.nixos.desktop.i3
     profiles.nixos.editors.neovim
     profiles.nixos.hardware.clock-sync
@@ -40,7 +44,6 @@ in
     profiles.nixos.users.deadbeef-sops
     profiles.nixos.users.sudo-nopasswd
     profiles.nixos.nix.remote-builder-client
-    profiles.nixos.nix.remote-builder-server
 
     inputs.disko.nixosModules.disko
     inputs.sops-nix.nixosModules.sops
@@ -75,6 +78,8 @@ in
   };
 
   time.timeZone = "Europe/Amsterdam";
+
+  local.workstation.packetCapture.enable = true;
 
   nixpkgs = {
     overlays = [
@@ -220,46 +225,17 @@ in
   # native rebuilds remain available through the `l-portal-unstable` attribute.
   local.nix.autoUpgrade.crossBuild = true;
 
-  local.nix.remoteBuilderServer = {
-    enable = true;
-    # l-portal is the fleet's native aarch64 builder (ThinkPad X13s, Snapdragon
-    # 8cx Gen 3). No binfmt: it serves aarch64 directly. It is the weakest host
-    # (8 cores, 14 GiB, passively cooled), so it is capped to ~2 build cores.
-    clients = {
-      l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
-      l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
-      s-gamma.keys = sshKeys.trustedKeysFor "remote-builder/s-gamma";
-      s-sigma.keys = sshKeys.trustedKeysFor "remote-builder/s-sigma";
-      # s-nodus (BPI-R4 Pro 4E): 4-core aarch64 board with 4 GiB of RAM.  Its
-      # large closures cannot be built on the board, so it offloads here -- and
-      # l-portal is the native aarch64 builder, so this is the one s-nodus most
-      # wants to reach.  Small config derivations still build locally
-      # (nix.settings.max-jobs = 2) so the board can bootstrap when no builder
-      # is reachable.
-      s-nodus.keys = sshKeys.trustedKeysFor "remote-builder/s-nodus";
-      s-tau.keys = sshKeys.trustedKeysFor "remote-builder/s-tau";
-    };
-  };
-
+  # l-portal-unstable shares the ThinkPad X13s and the same mandatory-remote
+  # policy: it is not an aarch64 builder; all builds go to the x86_64 remote
+  # builders as cross closures (system=x86_64-linux).
   local.nix.remoteBuilderClient = {
-    self = "l-portal-builder";
     class = "laptop";
-
-    # Trust the builders' binary-cache signing key, so a `nix copy` of a build
-    # realised on s-tau/s-sigma is accepted with `require-sigs` still on:
-    #
-    #   error: cannot add path ... because it lacks a signature by a trusted key
-    #
-    # Without this, `nixos-rebuild --target-host deadbeef@100.64.0.14` from a
-    # builder fails at the copy step even though the build itself succeeded.
-    trustedBuilderKeys = [ (import (relativeRepo.sourceModule "library/binary-cache-identities.nix")).caches.fleet.publicKey ];
+    trustedBuilderKeys = [ (builderCacheKeyFor "s-sigma") ];
+    trustedSubstituterCaches = [ "numtide" ];
   };
 
-  # Limit the daemon to ~2 build cores: at most 2 concurrent single-core jobs
-  # for local and offloaded builds alike, leaving the rest of the SoC free for
-  # the portal's own duties.
   nix.settings = {
-    max-jobs = 2;
+    max-jobs = 0;
     cores = 1;
   };
   networking.networkmanager.enable = true;
@@ -351,9 +327,13 @@ in
 
   users.mutableUsers = false;
 
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysFor "s-agents";
+
   users.users.deadbeef = {
     openssh.authorizedKeys.keys =
-      sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-alt" "l-esp-root" ];
+      sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "l-esp-alt" "l-esp-root" "s-agents" ];
 
     extraGroups = [
       "wheel"

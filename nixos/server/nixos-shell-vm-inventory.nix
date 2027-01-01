@@ -1,4 +1,4 @@
-{ startOnBootInstances ? [ "s-test" ]
+{ startOnBootInstances ? [ ]
 , excludeInstances ? [ ]
 , autoRolloutInstances ? [ ]
 , autoRolloutSchedule ? "*-*-* 00,04,08,12,16,20:00:00"
@@ -23,6 +23,14 @@ let
 
   guestAgentHealth =
     inputs.nixos-shell-vm-manager.packages.${pkgs.stdenv.hostPlatform.system}."qga-systemd-health";
+
+  vmFleetCheck = pkgs.writeShellApplication {
+    name = "nixos-shell-vm-fleet-check";
+    runtimeInputs = [ pkgs.python3 ];
+    text = ''
+      exec python3 ${./vm-fleet-check.py} "$@"
+    '';
+  };
 
   qgaSocketFor = vmName: "/run/nixos-shell-vm-manager/${vmName}/qga.sock";
 
@@ -98,6 +106,25 @@ let
       printf '%s=%s\n' "$unit" "$state"
     done
 
+    if [[ "$status" -ne 0 ]]; then
+      exit "$status"
+    fi
+
+    # Prod guard: a router whose rendered firewall lost its public-ingress
+    # DNAT/SNAT/exact-forward rules must fail health and roll back instead of
+    # being promoted (the 2027-01-01 neon production ingress outage).
+    nft=/run/current-system/sw/bin/nft
+    systemd_run=/run/current-system/sw/bin/systemd-run
+    if ! core_rules=$("$systemd_run" --machine=core --pipe --wait --collect "$nft" list ruleset 2>/dev/null); then
+      printf 'core-public-ingress=unreadable\n'
+      exit 1
+    fi
+    for needle in 'dnat to' 'snat to' 'ct status dnat'; do
+      if [[ "$core_rules" != *"$needle"* ]]; then
+        printf 'core-public-ingress-rule=%s=missing\n' "$needle"
+        status=1
+      fi
+    done
     if [[ "$status" -ne 0 ]]; then
       exit "$status"
     fi
@@ -234,7 +261,19 @@ let
     }
     {
       name = "s-k3s-tau-prod";
-      description = "Dedicated production k3s worker VM (nixos-shell)";
+      description = "Dedicated production k3s control-plane server VM (nixos-shell)";
+      storageSize = "40G";
+      stopGraceSeconds = 30;
+    }
+    {
+      name = "s-k3s-sigma-testing";
+      description = "Dedicated testing k3s server VM (nixos-shell)";
+      storageSize = "40G";
+      stopGraceSeconds = 30;
+    }
+    {
+      name = "s-k3s-tau-testing";
+      description = "Dedicated testing k3s control-plane server VM (nixos-shell)";
       storageSize = "40G";
       stopGraceSeconds = 30;
     }
@@ -250,7 +289,27 @@ let
     }
     {
       name = "s-agents";
-      description = "Agent workbench VM (nixos-shell)";
+      description = "P0 autonomous worker and break-glass box (nixos-shell)";
+    }
+    {
+      name = config.local.testingLane.lowPriorityVmName;
+      description = "Dedicated low-priority non-P0/P1 testing VM (on-demand, never auto-starts)";
+      storageSize = "20G";
+      stopGraceSeconds = 30;
+      testingLane = true;
+      activation = {
+        startOnBoot = false;
+        restartOnGuestShutdown = false;
+        rolloutCandidateOnGuestShutdown = false;
+        useCandidateOnExplicitStart = false;
+      };
+      runnerServiceConfig = {
+        Nice = 19;
+        CPUWeight = 10;
+        IOWeight = 10;
+        MemoryHigh = "4G";
+        OOMScoreAdjust = 1000;
+      };
     }
     {
       name = "s-mail-classifier";
@@ -370,25 +429,25 @@ let
         "usb-host,vendorid=0x0846,productid=0x9072,bus=xhci.0"
       ];
     }
-    {
-      name = "s-ap-alfa";
-      description = "cobalt ALFA 2.4GHz AP (rt2800usb) on the cobalt trunk";
-      persistentDisk = false;
-      stopGraceSeconds = 30;
-      qemuArguments = [
-        "-usb"
-        "-device"
-        "qemu-xhci,id=xhci"
-        "-device"
-        "usb-host,vendorid=0x148f,productid=0x3070,bus=xhci.0"
-      ];
-    }
   ];
 
-  allVmNames = map (vm: vm.name) vms;
-  keptVms = builtins.filter (vm: !(builtins.elem vm.name excludeInstances)) vms;
+  configuredVms = builtins.filter
+    (vm: !(vm.testingLane or false) || config.local.testingLane.enable)
+    vms;
+  allVmNames = map (vm: vm.name) configuredVms;
+  keptVms = builtins.filter (vm: !(builtins.elem vm.name excludeInstances)) configuredVms;
   unknownStartOnBootInstances = lib.subtractLists allVmNames startOnBootInstances;
   unknownExcludeInstances = lib.subtractLists allVmNames excludeInstances;
+  nonProdInstanceNames = lib.unique (
+    config.local.testingLane.nonProdInstances
+    ++ [ config.local.testingLane.lowPriorityVmName ]
+  );
+  startOnBootAllowed = name:
+    builtins.elem name startOnBootInstances
+    && (
+      !(builtins.elem name nonProdInstanceNames)
+      || builtins.elem name config.local.testingLane.alwaysOnTestExemptInstances
+    );
 
   mkInstance = vm: {
     inherit (vm) name;
@@ -396,7 +455,7 @@ let
       inherit (vm) description;
       image = self.nixosConfigurations.${vm.name}.config.system.build.nixos-shell;
       activation = {
-        startOnBoot = builtins.elem vm.name startOnBootInstances;
+        startOnBoot = startOnBootAllowed vm.name;
       }
       // (vm.activation or { });
       healthCheck = vm.healthCheck or {
@@ -413,6 +472,7 @@ let
       runner = {
         stopGraceSeconds = vm.stopGraceSeconds or 60;
         qemuArguments = qgaArgumentsFor vm.name ++ (vm.qemuArguments or [ ]);
+        serviceConfig = vm.runnerServiceConfig or { };
       }
       // lib.optionalAttrs (vm ? runnerRelativePath)
         {
@@ -428,6 +488,10 @@ let
   };
 in
 {
+  imports = [
+    (relativeRepo.module "profiles/nixos/testing-lane.nix")
+  ];
+
   assertions = [
     {
       assertion = unknownStartOnBootInstances == [ ];
@@ -437,7 +501,27 @@ in
       assertion = unknownExcludeInstances == [ ];
       message = "Unknown nixos-shell excluded instances: ${lib.concatStringsSep ", " unknownExcludeInstances}";
     }
+    {
+      assertion = lib.all
+        (name:
+          !(builtins.elem name startOnBootInstances)
+          || !(builtins.elem name nonProdInstanceNames)
+          || builtins.elem name config.local.testingLane.alwaysOnTestExemptInstances)
+        startOnBootInstances;
+      message = "Non-prod/test VM instances must not be in startOnBootInstances (start them on demand with testing-lane): ${lib.concatStringsSep ", " startOnBootInstances}";
+    }
   ];
+
+  environment.systemPackages = [ vmFleetCheck ];
+
+  # Expected image per managed VM from this host generation, so the fleet check
+  # can detect a running guest that was left on an older image.
+  environment.etc."nixos-shell-vm-manager/expected-images.json".text =
+    builtins.toJSON (
+      lib.mapAttrs
+        (_: instance: toString instance.image)
+        (lib.filterAttrs (_: instance: instance.enable) config.services.nixosShellVmManager.instances)
+    );
 
   systemd.services.vhost-tap-attach = {
     description = "Enslave vhost-net tap devices of router VMs to their bridges";

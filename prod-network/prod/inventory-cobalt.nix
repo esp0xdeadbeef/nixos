@@ -1,4 +1,4 @@
-{ hostName ? "s-router-cobalt" }:
+{ hostName ? "s-nodus" }:
 let
   prodHost = hostName;
   dnsRuntime = import ./dns-runtime-addresses-cobalt.nix;
@@ -80,14 +80,31 @@ let
     };
   };
 
+  # AN ACCESS RESOLVER THAT RECURSES TO THE CORE SOURCES FROM ITS IDENTITY.
+  #
+  # This used to pin `outgoingInterfaces` to the tenant-facing addresses, so the
+  # access resolver's upstream queries went to the core from e.g. 10.2.30.1. The
+  # core answers (measured on the cobalt HAT 2026-12-02, host-side capture), and
+  # the reply is then sent out the WAN because no hop routes back to the
+  # requester's fabric address -- every public name SERVFAILs while local names
+  # resolve:
+  #
+  #   10.1.0.40 -> 10.1.1.8:53   reaches the core; the core answers
+  #   10.1.1.8  -> 10.1.0.40:53  reply leaves by cor-wan-eca (the WAN)
+  #
+  # FS-540 D1: the resolver's runtime identity is its
+  # node-stable service identity, and that identity keeps the modelled internal
+  # return path. `addressAuthority = "model-allocated-service-prefix"` gives the
+  # resolver its loopback address; the fabric routes those /32s on every hop. So
+  # this helper leaves the source to the model, which pins the identity for a
+  # named-core upstream. Local-authority resolvers (unlock) keep their explicit
+  # list.
   accessDns =
-    { addresses
+    { addresses ? [ ]
     , localRecords ? [ ]
     ,
     }:
     {
-      outgoingInterfaces = addresses;
-      roles.recursion.outgoingInterfaces = addresses;
       inherit localRecords;
     };
 
@@ -207,6 +224,7 @@ let
   coreUpstreamLink = "p2p-core-upstream-selector";
   coreVpnOnyxUpstreamLink = "p2p-core-vpn-onyx-upstream-selector";
   coreVpnOpalUpstreamLink = "p2p-core-vpn-opal-upstream-selector";
+  coreGarnetUpstreamLink = "p2p-core-vpn-garnet-cobalt-upstream-selector";
   upstreamPolicyClientsLink = "p2p-policy-upstream-selector--access-access-clients--uplink-wan";
   upstreamPolicyIotSrvLink = "p2p-policy-upstream-selector--access-access-iot-srv--uplink-wan";
   policyDownstreamClientsLink = "p2p-downstream-selector-policy--access-access-clients";
@@ -221,9 +239,7 @@ let
   upstreamPolicyIotLink = "p2p-policy-upstream-selector--access-access-iot--uplink-wan";
   policyDownstreamIotLink = "p2p-downstream-selector-policy--access-access-iot";
   downstreamAccessIotLink = "p2p-access-iot-downstream-selector";
-  # FS-370: access-clients-vpn is a multi-uplink access (onyx, opal), so the
-  # forwarding model emits one policy<->upstream-selector lane per permitted
-  # uplink. The inventory binds one port per lane.
+  # FS-370: access-clients-vpn is a multi-uplink access (onyx, opal); one lane per uplink.
   upstreamPolicyClientsVpnOnyxLink = "p2p-policy-upstream-selector--access-access-clients-vpn--uplink-onyx";
   upstreamPolicyClientsVpnOpalLink = "p2p-policy-upstream-selector--access-access-clients-vpn--uplink-opal";
   policyDownstreamClientsVpnLink = "p2p-downstream-selector-policy--access-access-clients-vpn";
@@ -245,13 +261,21 @@ let
 
       wan = uplinkPort {
         uplink = "wan";
-        bridge = "br-wan";
+        bridge = "br-cobalt-wan";
         interfaceName = "wan";
       };
     })
     // {
       services = {
         dns = {
+          # FS-540: the provider's resolver address is a
+          # runtime fact. The DNS renderer materializes this file into unbound's
+          # forwarding zones at boot (`dns-provider-forwarders.service`), so the
+          # model names WHERE the upstream is published, never the address.
+          # Static provider-DNS mode: the host SOPS secret or the FAT fixture
+          # supplies this file/value (no WAN ipv4.usePeerDns selection), and
+          # the core must use that configured value exactly.
+          dnsFile = "/run/secrets/isp-dns";
           allowFrom = [
             dnsRuntime.requesters.access-clients.clientIpv4
             dnsRuntime.requesters.access-clients.clientIpv6
@@ -288,6 +312,20 @@ let
       adapterName = "cb-us-cvo2";
       bridge = "rt-core-vpn-opal-upstream-selector";
       interfaceName = "core-vpn-opal";
+    };
+
+    core-vpn-garnet-cobalt = p2pPort {
+      link = coreGarnetUpstreamLink;
+      adapterName = "cb-us-cne";
+      bridge = "rt-core-vpn-garnet-cobalt-upstream-selector";
+      interfaceName = "core-vpn-garnet-cobalt";
+    };
+
+    policy-clients-garnet = p2pPort {
+      link = "p2p-policy-upstream-selector--access-access-clients--uplink-garnet";
+      adapterName = "cb-us-p12";
+      bridge = "rt-upstream-policy-clients-garnet";
+      interfaceName = "policy-clients-garnet";
     };
 
     policy-clients = p2pPort {
@@ -338,9 +376,21 @@ let
       bridge = "rt-upstream-policy-mgmt";
       interfaceName = "policy-mgmt";
     };
+
+
+
   };
 
   policy = mkNode "policy" {
+    # The overlay lane: clients reach the cross-site garnet overlay through
+    # their own policy/upstream-selector port, separate from their WAN lane.
+    "p2p-policy-upstream-selector--access-access-clients--uplink-garnet" = p2pPort {
+      link = "p2p-policy-upstream-selector--access-access-clients--uplink-garnet";
+      adapterName = "cb-p-us12";
+      bridge = "rt-upstream-policy-clients-garnet";
+      interfaceName = "upstream-clients-garnet";
+    };
+
     upstream-svc = p2pPort {
       link = upstreamPolicySvcLink;
       adapterName = "cb-p-us1";
@@ -389,6 +439,9 @@ let
       bridge = "rt-upstream-policy-mgmt";
       interfaceName = "upstream-mgmt";
     };
+
+
+
 
     downstream-svc = p2pPort {
       link = policyDownstreamSvcLink;
@@ -572,7 +625,13 @@ let
 
       tenant-cobalt-clients = tenantPort {
         logicalInterface = "tenant-cobalt-clients";
-        bridge = "clients";
+        # The host terminates cobalt-clients on `vlan30` (cobalt-bridges.nix),
+        # which is also the AP clients bridge. Keeping the tenant port on a
+        # separate renderer transit bridge `clients` split VLAN 30 into two
+        # unconnected L2 domains: wifi clients on vlan30 had no gateway, and
+        # ap-plane-anchors' move of the veth was undone by networkd's rendered
+        # 40-<veth>.network (Bridge=clients). Use the host's bridge directly.
+        bridge = "vlan30";
         interfaceName = "clients";
         addr4 = "10.2.30.1/24";
         addr6 = "fd42:dead:beef:230::1/64";
@@ -695,7 +754,7 @@ let
             tenant = "cobalt-dmz";
             interface = "tenant-cobalt-dmz";
             subnet = "10.2.60.0/24";
-            poolStart = "10.2.20.20";
+            poolStart = "10.2.60.20";
             poolEnd = "10.2.60.200";
             router = "10.2.60.1";
             leaseStatePath = "/var/lib/kea/dmz.leases";
@@ -990,6 +1049,26 @@ let
       interfaceName = "iot-srv";
     };
   };
+
+  coreGarnet = mkNode "core-vpn-garnet-cobalt" {
+    upstream-selector = p2pPort {
+      link = coreGarnetUpstreamLink;
+      adapterName = "cb-cne-us";
+      bridge = "rt-core-vpn-garnet-cobalt-upstream-selector";
+      interfaceName = "upstream-selector";
+    };
+
+    # FS-255: the overlay terminator's egress-facing host surface is the
+    # carriage attachment named by transport.overlays.garnet.underlayAccess.
+    # It is a port on the cobalt-iot-srv access LAN, exactly as onyx/opal model
+    # theirs; it carries the tunnel's underlay reachability and no exit
+    # authority.
+    tenant-cobalt-iot-srv = tenantPort {
+      logicalInterface = "tenant-cobalt-iot-srv";
+      bridge = "iot-srv";
+      interfaceName = "iot-srv";
+    };
+  };
 in
 {
   schemaVersion = 1;
@@ -1065,7 +1144,7 @@ in
             mode = "vlan";
             vlan = 300;
             parent = "eth1";
-            bridge = "br-wan";
+            bridge = "br-cobalt-wan";
             ipv4 = {
               enable = true;
               dhcp = true;
@@ -1113,7 +1192,12 @@ in
           };
 
           trunk = {
-            parent = "eth0";
+            # Container target: the LAN trunk is the MT7988 DSA trunk port
+            # itself (mxl_lan0), not the eth0 virtio NIC that only exists
+            # inside the QEMU envelope. The renderer builds br-lan-trunk and
+            # the transit VLANs on this parent, so the host must NOT also
+            # enslave it into br-cobalt-lan (see s-nodus cobalt-bridges.nix).
+            parent = "mxl_lan0";
             bridge = "br-lan-trunk";
             mode = "trunk";
           };
@@ -1126,8 +1210,11 @@ in
             parentUplink = "trunk";
           };
 
-          clients = {
-            name = "clients";
+          # Same bridge as cobalt-bridges.nix / wifi-ap.nix: the renderer's
+          # transit VLAN 30 child must land on `vlan30`, not a second bridge
+          # `clients` that no AP plane sees.
+          vlan30 = {
+            name = "vlan30";
             vlan = 30;
             parentUplink = "trunk";
           };
@@ -1173,6 +1260,7 @@ in
           rt-core-upstream-selector = { };
           rt-core-vpn-onyx-upstream-selector = { };
           rt-core-vpn-opal-upstream-selector = { };
+          rt-core-vpn-garnet-cobalt-upstream-selector = { };
           rt-downstream-access-svc = { };
           rt-downstream-access-clients = { };
           rt-downstream-access-dmz = { };
@@ -1183,6 +1271,7 @@ in
           rt-policy-downstream-iot-srv = { };
           rt-upstream-policy-svc = { };
           rt-upstream-policy-clients = { };
+          rt-upstream-policy-clients-garnet = { };
           rt-upstream-policy-iot-srv = { };
           rt-downstream-access-iot = { };
           rt-policy-downstream-iot = { };
@@ -1195,6 +1284,9 @@ in
           rt-downstream-access-mgmt = { };
           rt-policy-downstream-mgmt = { };
           rt-upstream-policy-mgmt = { };
+          rt-upstream-policy-mgmt-garnet = { };
+          rt-upstream-policy-svc-garnet = { };
+          rt-upstream-policy-dmz-garnet = { };
         };
       };
     };
@@ -1238,6 +1330,7 @@ in
       ${nodeName "access-mgmt"} = accessMgmt;
       ${nodeName "core-vpn-onyx"} = vpnOnyx;
       ${nodeName "core-vpn-opal"} = vpnOpal;
+      ${nodeName "core-vpn-garnet-cobalt"} = coreGarnet;
     };
   };
 
@@ -1322,10 +1415,38 @@ in
                   ra.enable = false;
                   healthCheck = {
                     enable = true;
+                    # FS-470: "an enabled probe likewise
+                    # requires services.healthCheck.interval". This contract
+                    # enabled the probe without one, so the renderer rejected the
+                    # whole overlay and the cobalt HAT stopped building:
+                    #   provider contract rejected: SMS-041: health check requires
+                    #   services.healthCheck.interval when enabled
+                    # 30s is the value the renderer's own contract tests use.
+                    interval = "30s";
                   };
                 };
               };
-              runtimeNodes = { };
+              # FS-460: this overlay carries a full
+              # providerContract, so the inventory MUST realize its terminator and
+              # its carriage interface. `runtimeNodes = { }` published provider
+              # material with no runtime interface, and the CPM refused the whole
+              # site:
+              #
+              #   FS-460: overlay 'onyx' carries provider
+              #   material at cpm.data...overlays.onyx but not at
+              #   inventory.controlPlane.sites...overlays.onyx
+              #
+              # The interface is the contract's own `interfaces.vpn`, on the node
+              # the intent names as `terminateOn`.
+              runtimeNodes = {
+                core-vpn-onyx = {
+                  service = {
+                    name = "onyx-runtime";
+                    interface = "overlay-onyx";
+                  };
+                };
+              };
+
             };
 
             opal = {
@@ -1404,12 +1525,122 @@ in
                   ra.enable = false;
                   healthCheck = {
                     enable = true;
+                    # FS-470: "an enabled probe likewise
+                    # requires services.healthCheck.interval". This contract
+                    # enabled the probe without one, so the renderer rejected the
+                    # whole overlay and the cobalt HAT stopped building:
+                    #   provider contract rejected: SMS-041: health check requires
+                    #   services.healthCheck.interval when enabled
+                    # 30s is the value the renderer's own contract tests use.
+                    interval = "30s";
                   };
                 };
               };
-              runtimeNodes = { };
+              # FS-460: same requirement as `onyx` above.
+              # The overlay carries a providerContract, so the inventory must
+              # realize its terminator and carriage interface; an empty
+              # `runtimeNodes` is the empty projection the CPM rejects.
+              runtimeNodes = {
+                core-vpn-opal = {
+                  service = {
+                    name = "opal-runtime";
+                    interface = "overlay-opal";
+                  };
+                };
+              };
+            };
+
+            garnet = {
+              provider = "nebula";
+              nebula = {
+                role = "core-client";
+                lighthouse = {
+                  node = "core-vpn-garnet-neon";
+                  # The lighthouse's own overlay (mesh) address, so this
+                  # client site builds its static-host-map without needing the
+                  # lighthouse node locally (FS-460).
+                  addr4 = "10.80.0.1/24";
+                  addr6 = "fd42:dead:beef:80::1/64";
+                  endpoint = "198.51.100.102";
+                  endpointSourceFile = "/run/secrets/garnet-lighthouse-endpoint4";
+                  port = 4243;
+                };
+              };
+              nodes = {
+                core-vpn-garnet-cobalt = {
+                  addr4 = "10.80.0.2/24";
+                  addr6 = "fd42:dead:beef:80::2/64";
+                  # Target-only facts (FS-460): the
+                  # container/interface this overlay node runs in, and its
+                  # nebula group membership.
+                  service = {
+                    name = "core-vpn-garnet-cobalt";
+                    interface = "nebula-garnet";
+                    # Underlay is the WAN (pppoe, 1492); a conservative
+                    # nebula tun MTU that survives the tunnel (SMS-041: explicit).
+                    mtu = 1280;
+                    # Bare IPv4 the daemon listens on (target/underlay fact,
+                    # SMS-110: explicit; here the WAN-facing core interface).
+                    listenHost = "0.0.0.0";
+                  };
+                  groups = [ "garnet" ];
+                };
+              };
             };
           };
+        };
+      };
+    };
+  };
+
+  # Test-only SAT fixture facts. The network compiler/model ignores this
+  # block; prod-network/testing/cobalt-sat-fixture.nix consumes it to build the
+  # emulated Wi-Fi AP/client path and the fake ISP world around the REAL
+  # rendered cobalt router. Keeping these facts here (rather than in the
+  # fixture) means the SAT inventory names the same tenant subnets, bridges,
+  # and provider endpoints the model renders.
+  testFixtures = {
+    cobaltSat = {
+      wifi = {
+        trunkBridge = "br-lan-trunk";
+        clientsBridge = "vlan30";
+        planeAnchors = {
+          vlan30 = "access-clients:vlan30";
+          ap-clients-vpn = "access-clients-vpn:clients-vpn";
+          ap-mgmt = "access-mgmt:mgmt";
+          ap-unlock = "access-unlock:unlock";
+        };
+        clientBridge = "vlan30";
+        vpnClientBridge = "clients-vpn";
+        unlockPlaneBridge = "ap-unlock";
+        clientTenant = "cobalt-clients";
+        clientVpnTenant = "cobalt-clients-vpn";
+        clientGateway4 = "10.2.30.1";
+        clientGateway6 = "fd42:dead:beef:230::1";
+        clientSubnet4 = "10.2.30.0/24";
+        clientSubnet6 = "fd42:dead:beef:230::/64";
+        vpnGateway4 = "10.2.31.1";
+        vpnGateway6 = "fd42:dead:beef:231::1";
+        vpnSubnet4 = "10.2.31.0/24";
+        vpnSubnet6 = "fd42:dead:beef:231::/64";
+      };
+      world = {
+        ispBridge = "isp0";
+        publicAddress4 = "203.0.113.80";
+        publicAddress6 = "2001:db8:c0ba::80";
+        publicSubnet4 = "203.0.113.0/24";
+        publicSubnet6 = "2001:db8:c0ba::/64";
+        resolver = "203.0.113.80";
+        httpsName = "ifconfig.me";
+        wgEndpoints = {
+          onyx = "203.0.113.80:1637";
+          opal = "203.0.113.81:1637";
+          onyxOverlay4 = "10.1.1.2";
+          onyxOverlay6 = "fd42:dead:feed:c1e::2";
+          opalOverlay4 = "10.1.1.13";
+          opalOverlay6 = "fd42:dead:feed:c1f::2";
+          opalAddress4 = "203.0.113.81";
+          opalAddress6 = "2001:db8:c0ba::81";
         };
       };
     };

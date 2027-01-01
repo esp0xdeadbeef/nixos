@@ -4,7 +4,8 @@ This repo keeps SSH identity trust and rolling key material in one place:
 
 - `ssh-keys/manifest.json` is the trust manifest. Each identity has an
   `active` generation, an optional `pending` replacement, and an optional
-  `previous` grace generation.
+  `previous` grace generation. Hosts whose user key must authenticate to
+  GitHub over SSH set `githubAccount` (the account login).
 - `ssh-keys/deadbeef/<identity>/<key-id>.pub` holds the checked-in public keys.
 - `library/ssh-keys.nix` is the only reader. Consumers ask for
   `trustedKeysFor` / `trustedKeysForAll`; there is no date-based glob and no
@@ -17,7 +18,7 @@ rejected by `scripts/check-ssh-keys.sh` (run in the pre-commit hook).
 ## SSH rollover
 
 Each host owns its private key; only the `.pub` is committed. The stable role
-path (for example `~/.ssh/id_ed25519`) always points at the active key, either
+path (e.g. `~/.ssh/id_ed25519`) always points at the active key, either
 as a regular file that promote migrates into `~/.ssh/keys/<role>/<id>`, or as a
 symlink to it. Versioned private keys and their `.pub` live under
 `~/.ssh/keys/<role>/<id>`.
@@ -61,20 +62,23 @@ Safety rules enforced by the script:
   `prod-network/testing/secrets/{runtime.yaml,vlan*.json.age,devices/*.sops.yaml}`
   files (the `s-router-neon-new` / `s-router-cobalt-new` boot secrets). If the
   rotated identity backs an age anchor that is also used by rules outside
-  those paths (for example the protected `prod-network/prod/` or
+  those paths (e.g. the protected `prod-network/prod/` or
   `prod-network/current/secrets/` rules), the script prints a warning; update
   those files explicitly with the required permission before relying on
   revocation.
 
-Identities without `sshTarget`/`keyPath` metadata (for example `s-agents` or
+Identities without `sshTarget`/`keyPath` metadata (e.g. `s-agents` or
 `l-esp-alt`) need `--ssh-target` and `--key-path` on `stage`/`verify`/`promote`.
 
-`s-agents` is also the SSH identity of the `s-agents` user and its GitHub
-account. After rotating `s-agents`, add the new public key to GitHub
-(`gh ssh-key add ~/.ssh/id_ed25519.pub --title 's-agents rekey ...'`) before
-relying on pushes from `s-agents`; the old `previous` key remains valid on
-GitHub during the grace period. Do not revert the host symlink to the old key
-to work around a missing upload.
+For identities with `githubAccount`, `stage` adds the pending public key to
+that GitHub account with `gh ssh-key add` and `prune` removes the previous
+public key with `gh ssh-key delete` (matched by key material, not title). This
+replaces the old manual upload step for hosts that push over SSH. Run the
+script from a host where `gh auth login` is authenticated as that account with
+the `admin:public_key` scope; the stored `gh auth login` session is preferred
+over an exported `GH_TOKEN`, which is often a repo-scoped token without key
+management permission. The old `previous` key remains valid on GitHub during
+the grace period and is removed only by `prune`.
 
 SSH host keys (`/persist/etc/ssh/ssh_host_ed25519_key`) and `known_hosts` are a
 separate rotation problem and are not handled by this manifest.
@@ -82,7 +86,7 @@ separate rotation problem and are not handled by this manifest.
 ## WiFi seed and PSKs
 
 `secrets/s-router-cobalt-wifi.yaml` is the shared secret read by the APs
-(`s-nodus`, `s-ap-nighthawk`, `s-ap-alfa`, `s-router-cobalt-prod`) and clients
+(`s-nodus`, `s-ap-nighthawk`, `s-router-cobalt-prod`) and clients
 (`l-portal`, `l-portal-unstable`, `l-esp`, `l-envil`). It holds two generations:
 
 ```yaml
@@ -132,3 +136,76 @@ Rollover without a LAN cable:
 
 Keep old values out of commit messages and logs, and rotate the SOPS data key
 when a PSK is believed exposed.
+
+## Internal Git service PSK
+
+`secrets/agent-git.yaml` holds the P0 agent worker's internal Git endpoint and
+PSK with an old/new grace generation:
+
+```yaml
+endpoint: ...          # service URL; populated from SOPS, never hardcoded
+psk: ...               # active PSK/token
+previous_psk: ...      # previous generation during grace (may be empty)
+```
+
+The file's `.sops.yaml` rule is restricted to the `s-agents` age recipients.
+Operators set `endpoint` with `sops edit secrets/agent-git.yaml`. While it is
+unset the worker falls back to GitHub using `gh-token`, so P0 tasks keep
+running; endpoint errors are retried and never self-pause the queue.
+
+```bash
+scripts/rekey agent-git status
+scripts/rekey agent-git check
+scripts/rekey agent-git rotate --dry-run
+scripts/rekey agent-git rotate
+scripts/rekey agent-git rotate --rotate-data-key
+```
+
+`rotate` moves the active `psk` to `previous_psk` (old/new grace), generates a
+new active `psk`, re-encrypts the secret, and runs `sops updatekeys -y
+secrets/agent-git.yaml`. The worker tries the active PSK and falls back to
+`previous_psk` on authentication failure during the grace period. Rotate again
+to drop the older generation once the service and clients have moved over.
+Keep old values out of commit messages and logs.
+
+## Email account secret rotation and WiFi re-enrollment notification
+
+`scripts/rekey email` rotates `MAIL_ACCOUNT_PASSWORD` in the existing SOPS
+mail account env files without printing plaintext:
+
+```bash
+scripts/rekey email status
+scripts/rekey email check
+scripts/rekey email rotate --dry-run
+scripts/rekey email rotate                 # all secrets/mail-account-*.yaml
+scripts/rekey email rotate --account 001   # one account file
+```
+
+The rotation is atomic across the selected files: all new ciphertexts are
+encrypted before any file is replaced, so a failure leaves the SOPS files
+unchanged and sends no notification. `status`, `check` and `--dry-run` never
+mutate secrets and never send mail. After a successful rotation, exactly one
+notification is sent through the existing `secret-alert-mail` SOPS SMTP path
+to the recipient resolved from `secrets/rotation-notify.yaml`
+(`rotation/notify/email`), containing the current WiFi SSIDs/passwords from
+`secrets/s-router-cobalt-wifi.yaml` SEED generation and a portal enrollment
+link built from `rotation/notify/portal-domain`. No recipient, portal domain,
+SSID, PSK or password is printed to stdout/stderr or written to audit records;
+the audit records only carry recipient roles and outcomes.
+
+Operator-only secret step: set the real notification address and portal domain
+through SOPS, never in a file or argument:
+
+```bash
+sops edit secrets/rotation-notify.yaml
+# set rotation/notify/email to the operator's personal address
+# set rotation/notify/portal-domain to the portal hostname (no scheme/path)
+```
+
+The portal (`profiles.nixos.web.portal`) serves the authenticated alias mapping
+(`access-client`/plane -> SSID, PSK and enrollment instructions) using one-time
+scoped invite links and server-side sessions from the contact-intake model.
+Create an invite with `wifi-portal invite --role family --site cobalt` on the
+enabled portal host. The portal reads the SOPS WiFi secret and portal domain at
+runtime; PSKs/SSIDs are never stored in the Nix store, unauthenticated pages,
+logs, audit records or tests.

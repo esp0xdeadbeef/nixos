@@ -1,10 +1,15 @@
-{ inputs
+{ config
+, inputs
 , lib
 , relativeRepo
 , pkgs
 , profiles
 , ...
 }:
+
+# P0 autonomous worker and fleet break-glass box. Role, declarative access,
+# SOPS identity, recovery and the future rename checklist are documented in
+# docs/p0xx-breakglass.md.
 let
   cacheIdentities = import (relativeRepo.sourceModule "library/binary-cache-identities.nix");
 in
@@ -13,6 +18,13 @@ in
     (relativeRepo.module "library/10-vms/nixos-shell-vm/host-config")
     ./router-bot.nix
     ./agent-chat.nix
+    ./agent-queue.nix
+    ./cleanup-verifier.nix
+    ./hourly-agent-check.nix
+    ./repo-watch.nix
+    ./secret-alert.nix
+    profiles.nixos.mail.lane
+    profiles.nixos.mail.status-report
     profiles.nixos.nix.binary-cache
     profiles.nixos.llm-clients.agents
     profiles.nixos.llm-clients.claude-deepseek
@@ -58,6 +70,33 @@ in
       mode = "0600";
       path = "/run/secrets/hetzner-token";
     };
+
+    agent-git-endpoint = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/agent-git-endpoint";
+      sopsFile = relativeRepo.sourcePath "secrets/agent-git.yaml";
+      key = "endpoint";
+    };
+
+    agent-git-psk = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/agent-git-psk";
+      sopsFile = relativeRepo.sourcePath "secrets/agent-git.yaml";
+      key = "psk";
+    };
+
+    agent-git-previous-psk = {
+      owner = "deadbeef";
+      group = "users";
+      mode = "0400";
+      path = "/run/secrets/agent-git-previous-psk";
+      sopsFile = relativeRepo.sourcePath "secrets/agent-git.yaml";
+      key = "previous_psk";
+    };
   };
 
   #services.getty.autologinUser =  "deadbeef";
@@ -79,6 +118,78 @@ in
   # This host is zsh-only; fish is not installed or enabled. Stated explicitly
   # so a future profile import cannot quietly bring it back.
   programs.fish.enable = false;
+
+  # Issue-mail analysis, 24h queued-issue aging and declarative infra checks.
+  # All mailbox domains/addresses come from the SOPS env files declared in
+  # secret-alert.nix; no concrete address is stored in Nix.
+  local.mail.lane = {
+    enable = true;
+    infraChecks = [ ];
+  };
+
+  local.hourlyAgentCheck.enable = true;
+
+  local.mail.statusReport = {
+    enable = true;
+    checks = [
+      {
+        id = "p0-queue-paused";
+        kind = "file_absent";
+        path = "/run/agent-queue/PAUSE";
+      }
+      {
+        id = "failed-systemd-units";
+        kind = "command_output_empty";
+        command = [ "systemctl" "--failed" "--no-legend" "--plain" ];
+        timeout = 30;
+      }
+      {
+        id = "nebula-overlay";
+        kind = "command_output_empty";
+        # l-esp roams over a dynamic underlay (random high UDP port), so only
+        # its reachability is checked here; stale lighthouse endpoint detection
+        # runs on the static WAN hosts (s-sigma, s-tau).
+        command = [
+          "/run/current-system/sw/bin/nebula-overlay-check"
+        ];
+        timeout = 40;
+      }
+      {
+        id = "agent-queue-service";
+        kind = "command_exit_zero";
+        command = [ "systemctl" "is-active" "agent-queue" ];
+        timeout = 10;
+      }
+      {
+        id = "queue-endpoint";
+        kind = "command_exit_zero";
+        command = [
+          "${pkgs.python3}/bin/python3"
+          "${./agent-queue.py}"
+          "--check-endpoint"
+          "--timeout"
+          "5"
+        ];
+        timeout = 20;
+      }
+      {
+        id = "cleanup-verifier-last";
+        kind = "jsonl_last_field";
+        path = "/persist/agent-queue/p0-cleanup-verifier.jsonl";
+        field = "status";
+        expected = "pass";
+        missing_ok = true;
+      }
+      {
+        id = "repo-watch-errors";
+        kind = "json_field_equals";
+        path = "/persist/agent-queue/repo-sync-state.json";
+        field = "errors";
+        expected = 0;
+        missing_ok = true;
+      }
+    ];
+  };
 
   local.llmClients.agents.packageNames = [
     "claude-code"
@@ -146,6 +257,7 @@ in
     gdb
     gh
     gnumake
+    google-chrome
     gron
     htop
     iproute2
@@ -202,13 +314,15 @@ in
     ];
 
     extraSpecialArgs = {
-      inherit inputs;
+      inherit inputs relativeRepo;
+      systemHostName = config.networking.hostName;
     };
 
     users.deadbeef = {
       imports = [
         profiles.home-manager.claude-code
         profiles.home-manager.deepseek
+        profiles.home-manager.pi
         profiles.home-manager.sops-install
       ];
 

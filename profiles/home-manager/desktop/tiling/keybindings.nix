@@ -160,7 +160,7 @@ in
     ${audioKeybindings "exec"}
     ${brightnessKeybindings "exec"}
 
-    bindsym $mod+Return exec ${pkgs.alacritty}/bin/alacritty
+    bindsym $mod+Return exec ${pkgs.foot}/bin/foot
     bindsym $mod+q kill
     bindsym $mod+d exec ${pkgs.rofi}/bin/rofi -modi drun\,run -show drun
     bindsym $mod+Shift+d exec ${pkgs.rofi}/bin/rofi -show window
@@ -220,8 +220,12 @@ in
     bindsym $mod+Shift+c reload
     bindsym $mod+Shift+r reload
     bindsym $mod+Shift+e exec ${pkgs.sway}/bin/swaynag -t warning -m 'You pressed the exit shortcut. Do you really want to exit sway? This will end your Wayland session.' -B 'Yes, exit sway' '${pkgs.sway}/bin/swaymsg exit'
+    bindsym $mod+m mode "exit: [l]ogout, [r]eboot, [s]hutdown"
+    bindsym $mod+i exec ${thunar}/bin/thunar
+    bindsym $mod+c exec ${browserCommand}
     bindsym $mod+Escape exec ${pkgs.swaylock}/bin/swaylock -f -c 202020
     bindsym Print exec ${editScreenshot}/bin/sway-edit-screenshot
+    bindsym $mod+Print exec ${editScreenshot}/bin/sway-edit-screenshot
     bindsym $mod+Shift+Print exec ${editScreenshot}/bin/sway-edit-screenshot
     bindsym $mod+comma move workspace to output left
     bindsym $mod+period move workspace to output right
@@ -240,6 +244,13 @@ in
       bindsym Return mode "default"
       bindsym Escape mode "default"
       bindsym $mod+r mode "default"
+    }
+    mode "exit: [l]ogout, [r]eboot, [s]hutdown" {
+      bindsym l exec ${pkgs.sway}/bin/swaymsg exit
+      bindsym r exec systemctl reboot
+      bindsym s exec systemctl shutdown
+      bindsym Escape mode "default"
+      bindsym Return mode "default"
     }
     bindsym $mod+t mode "resize"
   '';

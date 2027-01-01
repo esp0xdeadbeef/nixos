@@ -78,6 +78,7 @@ in
     # interactive user through it; s-nodus does not import
     # profiles.nixos.base.default, which would normally pull this in).
     (relativeRepo.module "modules/nixos/local-users.nix")
+    (relativeRepo.module "modules/nixos/container-cross-build.nix")
 
     # Join the nebula overlay (100.64.0.18) so s-nodus can reach -- and
     # offload builds to -- the fleet's remote builders, and read secrets via
@@ -96,21 +97,20 @@ in
     # BL2 + FIP from inputs.nixos-hardware-bpi-r4-pro's bananapi/bpi-r4-pro (fip.nix) and
     # systemd-boot on the ESP (efi.nix).
 
-    # Run the aarch64 cobalt router VM here (see ./vm-host.nix for why this is
-    # a single-instance config rather than the shared fleet inventory).
-    inputs.nixos-shell-vm-manager.nixosModules.default
-    ./vm-host.nix
-
     # Cobalt Tang (NBDE) as a host container instead of a nixos-shell VM.  The
     # VM only ever wrapped this container and cost a whole QEMU process
     # (250 MiB resident + 413 MiB swapped, 2 vCPU) for a ~25 MiB daemon on a
-    # 4-core / 3.8 GiB board that also hosts s-router-cobalt-new.  Its key
+    # 4-core / 3.8 GiB board that also hosts the cobalt router.  Its key
     # database lives on /persist (not SOPS) so rotation is a file operation.
     ./tang.nix
 
-    # Trial boot entry: runs the candidate cobalt router in place of production
-    # and reboots back to the default entry when the window ends.
-    ./cobalt-router-new.nix
+    # Production cobalt router as host containers, rendered from the
+    # production model through the pinned -prod network-* inputs.
+    ./cobalt-router.nix
+
+    # Alert-only check that the rendered core WAN veth is attached to the
+    # provider bridge.
+    ./wan-anchor.nix
 
     # The board's USB-serial console adapter (04d9:b534) needs an explicit
     # driver bind; without it no /dev/ttyUSB* is created.
@@ -241,9 +241,9 @@ in
       sopsFile = relativeRepo.sourcePath "secrets/s-nodus.yaml";
     });
 
-  # s-nodus is a server-class client: it may offload to the whole builder
-  # fleet (s-sigma/s-tau, both serving aarch64-linux), unlike a laptop, which
-  # never uses another laptop as a builder.
+  # s-nodus is a server-class client: it offloads cross builds to the x86_64
+  # builder fleet (s-sigma/s-tau and the x86_64 laptops); there are no
+  # aarch64-linux builders.
   local.nix.remoteBuilderClient.class = "server";
 
   # Persistent SSH host identity, shared with sops (`persist-root-ssh` uses
@@ -270,21 +270,22 @@ in
   # decrypted and nebula-mesh has no config to start with.
   profiles.impermanence.minimal.enable = true;
 
-  # Serial console + SSH (password-login profile enables sshd with
-  # PermitRootLogin = "no"). sshd/gssapi/key-auth all off, so this is key-only
-  # for deadbeef, using the explicit operator key list below.
+  # Serial console + SSH (password-login profile enables sshd).
+  # sshd/gssapi/key-auth all off, so this is key-only for deadbeef, using the
+  # explicit operator key list below. Root login is key-only and limited to
+  # s-agents.
   services.getty.autologinUser = "root";
   users.users.root.initialPassword = "changeme"; # change on first login
 
-  # No root keys and no PermitRootLogin override: root SSH stays disabled
-  # (password-login profile) by design -- deadbeef is in wheel with NOPASSWD
-  # sudo below, so root access is unnecessary.
-  # Only the operator laptops (l-esp, l-portal) may log in to s-nodus.
-  # s-agents, s-sigma and s-tau must not be able to add themselves for SATs;
-  # the operator is present for SAT runs. Keep this list explicit so a shared
-  # profile cannot silently re-grant another host.
+  services.openssh.settings.PermitRootLogin = "prohibit-password";
+  users.users.root.openssh.authorizedKeys.keys =
+    sshKeys.trustedKeysFor "s-agents";
+
+  # Operator laptops plus the declared autonomous s-agents worker may log in.
+  # Other agent hosts must not add themselves; keep this list explicit so a
+  # shared profile cannot silently re-grant another host.
   users.users.deadbeef.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-sigma" "s-agents" ];
 
   # deadbeef in wheel so the sudo-nopasswd profile (NOPASSWD for group wheel)
   # grants passwordless sudo -- same arrangement as l-envil.
@@ -317,8 +318,7 @@ in
 
   # Mostly-remote builds, with a small local allowance.
   #
-  # The board has 4 Cortex-A73 cores and 4 GiB of RAM, and the QEMU-inclusive
-  # closures it needs (nixos-shell-vm-manager pulls in qemu -> spice/gtk) are
+  # The board has 4 Cortex-A73 cores and 4 GiB of RAM, and large closures are
   # far beyond what it can build locally -- an attempt gets SIGKILLed by the OOM
   # killer.  Those must go to the ssh-ng builders from
   # profiles.nixos.nix.remote-builder-client.

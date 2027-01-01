@@ -27,6 +27,10 @@ let
             domains=$(tr -s ' \n' '\n' < ${lib.escapeShellArg secretPath} | grep -v '^$' || true)
             dir=/var/lib/rancher/k3s/server/manifests
             mkdir -p "$dir"
+            if [ -z "$domains" ]; then
+              rm -f "$dir/home-ingress.yaml" "$dir/acme-zones.yaml"
+              exit 0
+            fi
 
             # --- pages -----------------------------------------------------------
             cat > "$dir/home-pages.yaml" <<'YAML'

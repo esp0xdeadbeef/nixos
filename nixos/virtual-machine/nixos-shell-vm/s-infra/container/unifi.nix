@@ -20,8 +20,8 @@
   #############################################
   # UniFi Network (legacy container - stopped)
   #############################################
-  # Kept alongside the supported UniFi OS Server container so the old data
-  # directory (/persist/var/lib/unifi) and image remain available for rollback.
+  # Kept alongside UniFi OS Server so the old data directory
+  # (/persist/var/lib/unifi) and image remain available for rollback.
   # Do not auto-start: it binds the legacy ports that the new server owns.
 
   virtualisation.oci-containers.containers.unifi-legacy = {

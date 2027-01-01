@@ -160,7 +160,7 @@ in
             };
             systems = lib.mkOption {
               type = lib.types.listOf lib.types.str;
-              description = "System types this builder can build (include `aarch64-linux` when the builder enables binfmt emulation).";
+              description = "System types this builder can build (x86_64 builders advertise only x86_64-linux; aarch64 targets are cross-built with x86_64 derivations).";
             };
             maxJobs = lib.mkOption {
               type = lib.types.int;
@@ -197,20 +197,21 @@ in
     # entire default block, and the builder is left with `systems = [ ]` --
     # which silently disables offloading instead of failing.
     local.nix.remoteBuilderClient.builders = {
-      # The shared remote-builder fleet. s-sigma and s-tau are x86_64 and
-      # emulate aarch64 via binfmt, so they serve every client system in the
-      # herd. l-envil only serves x86_64: it is a laptop with fewer cores and
-      # keeps its aarch64 emulation off.
+      # The shared remote-builder fleet. s-sigma and s-tau are x86_64 and serve
+      # x86_64-linux only: aarch64 targets are built as the cross-x86_64
+      # closures, whose derivations are x86_64-linux too. No aarch64-linux
+      # builder is advertised or permitted; an accidental native aarch64 graph
+      # is rejected rather than emulated under qemu-aarch64.
       s-sigma-builder = {
         address = "100.64.0.16";
         class = "server";
-        systems = [ "x86_64-linux" "aarch64-linux" ];
+        systems = [ "x86_64-linux" ];
         supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
       };
       s-tau-builder = {
         address = "100.64.0.17";
         class = "server";
-        systems = [ "x86_64-linux" "aarch64-linux" ];
+        systems = [ "x86_64-linux" ];
         supportedFeatures = [ "nixos-test" "benchmark" "big-parallel" "kvm" ];
       };
       l-envil-builder = {
@@ -230,16 +231,6 @@ in
         # i7-12850HX: 16 cores / 24 threads, interactive laptop. Capped so
         # locals and offloaded builds cannot fully throttle the machine.
         maxJobs = 4;
-      };
-      l-portal-builder = {
-        address = "100.64.0.14";
-        class = "laptop";
-        # The only native aarch64 builder (ThinkPad X13s). It does not emulate,
-        # so it serves aarch64 only. Weakest host: 8 cores / 14 GiB, capped to
-        # 2 jobs; speedFactor 1 so clients prefer the emulating servers.
-        systems = [ "aarch64-linux" ];
-        maxJobs = 2;
-        speedFactor = 1;
       };
     };
     nix = {

@@ -2,11 +2,13 @@
 , lib
 , mailboxSets ? null
 , pkgs
+, relativeRepo
 , ...
 }:
 let
   cfg = config.profiles.mail.classifier;
   serviceName = "mail-classifier";
+  retryTimerName = "${serviceName}-retry";
   user = serviceName;
   group = serviceName;
 
@@ -16,6 +18,7 @@ let
     executable = true;
     text = ''
       #!${lib.getExe pkgs.python3}
+      ${builtins.readFile ./rules.py}
       ${builtins.readFile ./classifier.py}
     '';
   };
@@ -24,9 +27,25 @@ let
     {
       nativeBuildInputs = [ pkgs.python3 ];
       source = ./classifier.py;
+      rulesSource = ./rules.py;
+      trustedSenderTests = ./test_trusted_senders.py;
+      ruleTests = ./test_rules.py;
+      recoveryTests = ./test_recovery.py;
     }
     ''
       ${lib.getExe classifier} --self-test >/dev/null
+      python3 "$rulesSource" >/dev/null
+      MAIL_CLASSIFIER_SOURCE="$source" python3 "$trustedSenderTests" >/dev/null
+      mkdir -p rule-tests
+      cp "$source" rule-tests/classifier.py
+      cp "$rulesSource" rule-tests/rules.py
+      cp "$trustedSenderTests" rule-tests/test_trusted_senders.py
+      cp "$ruleTests" rule-tests/test_rules.py
+      cp "$recoveryTests" rule-tests/test_recovery.py
+      MAIL_CLASSIFIER_SOURCE="$PWD/rule-tests/classifier.py" \
+        python3 rule-tests/test_rules.py >/dev/null
+      MAIL_CLASSIFIER_SOURCE="$PWD/rule-tests/classifier.py" \
+        python3 rule-tests/test_recovery.py >/dev/null
 
       python3 - "$source" <<'PY'
       import ast
@@ -92,6 +111,7 @@ let
       touch "$out"
     '';
 
+  trustedSendersEnvFile = config.sops.secrets.${cfg.trustedSenders.secretName}.path;
   configFile = pkgs.writeText "${serviceName}.json" (builtins.toJSON {
     inherit (cfg)
       destinations
@@ -102,11 +122,24 @@ let
       maximumBodyCharacters
       maxMessagesPerMailbox
       minimumConfidence
+      poisonMaxAttempts
+      quarantineMailbox
       replyMailbox
       sharedNamespacePrefix
+      trashFirst
+      trashMailbox
       ;
+    stateFile = "${stateDir}/poison-state.json";
+    trustedSendersEnvFile = trustedSendersEnvFile;
+    rulesDbPath = cfg.rulesDbPath;
+    trustedDestinations = {
+      service = cfg.trustedSenders.serviceDestination;
+      customer = cfg.trustedSenders.customerDestination;
+    };
+    authentikTimeoutSeconds = cfg.imapTimeoutSeconds;
+    maxJunkScanMessages = 1000;
     ollama = {
-      inherit (cfg.ollama) baseUrl model timeoutSeconds;
+      inherit (cfg.ollama) baseUrl model numCtx timeoutSeconds;
     };
   });
 
@@ -122,7 +155,10 @@ let
   };
   mailboxSetEnvPathList = mailboxSetEnvPathsConfig.pathList;
   mailAccountEnvPathList = mailAccountEnvPathsConfig.pathList;
-  secretPaths = mailboxSetEnvPathsConfig.paths ++ mailAccountEnvPathsConfig.paths;
+  secretPaths =
+    mailboxSetEnvPathsConfig.paths
+    ++ mailAccountEnvPathsConfig.paths
+    ++ [ trustedSendersEnvFile ];
 
   classifierSecrets = builtins.listToAttrs (
     map
@@ -140,6 +176,8 @@ let
   );
 
   allowList = lib.concatStringsSep " " cfg.mailboxSetAllowList;
+
+  stateDir = "/var/lib/${serviceName}";
 
   requireReadableSecrets = ''
     for secret_path in ${lib.concatMapStringsSep " " lib.escapeShellArg secretPaths}; do
@@ -320,6 +358,49 @@ in
       description = "Generic mailbox-set ids to process. An empty list processes every discovered hosted mailbox set.";
     };
 
+    trustedSenders = {
+      secretName = lib.mkOption {
+        type = lib.types.str;
+        default = "mail/trusted-senders/env";
+        description = "SOPS secret name containing trusted service/customer sender lists and optional prod Authentik API credentials.";
+      };
+
+      sopsFile = lib.mkOption {
+        type = lib.types.path;
+        default = relativeRepo.sourcePath "secrets/mail-trusted-senders.yaml";
+        description = "SOPS file containing the trusted sender environment.";
+      };
+
+      key = lib.mkOption {
+        type = lib.types.str;
+        default = "trusted_senders/env";
+        description = "SOPS key path inside trustedSenders.sopsFile.";
+      };
+
+      serviceDestination = lib.mkOption {
+        type = lib.types.str;
+        default = "Sorted/Services";
+        description = "Destination for mail from trusted service senders; the classifier moves it there without model analysis.";
+      };
+
+      customerDestination = lib.mkOption {
+        type = lib.types.str;
+        default = "Sorted/Customers";
+        description = "Destination for mail from trusted prod-Authentik customer senders; the classifier moves it there without model analysis.";
+      };
+    };
+
+    rulesDbPath = lib.mkOption {
+      type = lib.types.str;
+      default = "/persist/srv/portal/portal.db";
+      description = ''
+        Path to the private portal SQLite database holding the operator-owned
+        per-domain/per-sender sorting rules. The rules are never plaintext in
+        the repository; the classifier reads this database read-only on every
+        run, so edits apply on the next analyzer run without a restart.
+      '';
+    };
+
     dryRun = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -389,6 +470,43 @@ in
       description = "Subscribed mailbox containing ready-to-review replies for legitimate human mail.";
     };
 
+    quarantineMailbox = lib.mkOption {
+      type = lib.types.str;
+      default = "Quarantine";
+      description = ''
+        Recoverable mailbox for poison messages that failed their bounded
+        retry budget. Nothing is expunged: the operator reviews and restores
+        or trashes these by hand.
+      '';
+    };
+
+    poisonMaxAttempts = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 3;
+      description = ''
+        Bounded retry budget for a message the model cannot process. After
+        this many failed runs the message is moved to quarantineMailbox and
+        its persisted failure state is cleared so healthy mail keeps flowing.
+      '';
+    };
+
+    trashFirst = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Treat Trash as the arrival mailbox. New mail is dropped there by the
+        inbound boundary before classification; the classifier promotes it to
+        Inbox/Sorted destinations on the next run. Nothing is expunged, so a
+        misclassified message stays recoverable in Trash.
+      '';
+    };
+
+    trashMailbox = lib.mkOption {
+      type = lib.types.str;
+      default = "Trash";
+      description = "Relative Trash mailbox used for Trash-first arrival.";
+    };
+
     imapTimeoutSeconds = lib.mkOption {
       type = lib.types.ints.positive;
       default = 30;
@@ -434,6 +552,17 @@ in
         description = "Exact Ollama model that must already be present on the inference server.";
       };
 
+      numCtx = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 16384;
+        description = ''
+          Context window for each Ollama request. Ollama defaults to 4096,
+          which truncated a prompt at maximumBodyCharacters (16000 chars) and
+          made the response invalid JSON (HTTP 400 / JSONDecodeError), leaving
+          the message unclassifiable and the service retrying every minute.
+        '';
+      };
+
       timeoutSeconds = lib.mkOption {
         type = lib.types.ints.positive;
         default = 600;
@@ -463,6 +592,10 @@ in
           && cfg.feedbackMailbox != cfg.replyMailbox;
         message = "profiles.mail.classifier draft mailboxes must be distinct children of Drafts/.";
       }
+      {
+        assertion = cfg.quarantineMailbox != "" && !(builtins.elem cfg.quarantineMailbox (builtins.attrValues cfg.destinations));
+        message = "profiles.mail.classifier.quarantineMailbox must be a dedicated mailbox, not a sorting destination.";
+      }
     ];
 
     users.groups.${group} = { };
@@ -471,7 +604,16 @@ in
       inherit group;
     };
 
-    sops.secrets = classifierSecrets;
+    sops.secrets = classifierSecrets // {
+      ${cfg.trustedSenders.secretName} = {
+        sopsFile = cfg.trustedSenders.sopsFile;
+        key = cfg.trustedSenders.key;
+        inherit group;
+        owner = user;
+        mode = "0400";
+        restartUnits = [ "${serviceName}.service" ];
+      };
+    };
 
     systemd.services.${serviceName} = {
       description = "Classify IMAP inboxes and move messages to fixed folders";
@@ -481,11 +623,14 @@ in
       ];
       wants = [ "network-online.target" ];
       preStart = requireReadableSecrets;
+      environment.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       serviceConfig = {
         Type = "oneshot";
         User = user;
         Group = group;
         ExecStart = lib.getExe runner;
+        StateDirectory = serviceName;
+        StateDirectoryMode = "0700";
         LockPersonality = true;
         NoNewPrivileges = true;
         PrivateDevices = true;
@@ -498,6 +643,10 @@ in
         ProtectKernelModules = true;
         ProtectKernelTunables = true;
         ProtectSystem = "strict";
+        # The operator-owned sorting rules live in the private portal database
+        # outside the Nix store; the classifier only needs read access.
+        ReadOnlyPaths = [ cfg.rulesDbPath ];
+        ReadWritePaths = [ stateDir ];
         RestrictAddressFamilies = [
           "AF_INET"
           "AF_INET6"
@@ -505,21 +654,42 @@ in
         RestrictNamespaces = true;
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
-        Restart = "on-failure";
-        RestartSec = cfg.timer.failureRetrySec;
+        # A oneshot with Restart=on-failure flapped active/auto-restarting
+        # whenever the model or one poison message failed. Model/API retries
+        # are now bounded in-process, and the timer below re-arms after every
+        # run (OnUnitInactiveSec) so a failed run is retried on the next tick
+        # instead of respawning in a tight loop.
+        Restart = "no";
         SystemCallArchitectures = "native";
         UMask = "0077";
       };
+      unitConfig.OnFailure = lib.optional
+        cfg.timer.enable "${retryTimerName}.timer";
     };
 
+    # OnUnitActiveSec never re-arms for a oneshot that exits immediately; the
+    # timer must key off OnUnitInactiveSec so every run schedules the next one.
     systemd.timers.${serviceName} = lib.mkIf cfg.timer.enable {
       description = "Periodically inspect hosted IMAP inboxes";
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnBootSec = cfg.timer.onBootSec;
-        OnUnitActiveSec = cfg.timer.interval;
+        OnUnitInactiveSec = cfg.timer.interval;
         AccuracySec = "1s";
         RandomizedDelaySec = "5s";
+        Unit = "${serviceName}.service";
+      };
+    };
+
+    # A failed classifier run is retried sooner than the normal interval. The
+    # timer is one-shot and resolved by the retry run itself; it never restarts
+    # the service in a tight loop.
+    systemd.timers.${retryTimerName} = lib.mkIf cfg.timer.enable {
+      description = "Retry a failed mailbox classifier run";
+      timerConfig = {
+        OnActiveSec = cfg.timer.failureRetrySec;
+        AccuracySec = "1s";
+        Unit = "${serviceName}.service";
       };
     };
 

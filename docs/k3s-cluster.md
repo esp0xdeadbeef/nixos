@@ -1,12 +1,47 @@
-# k3s cluster: state, storage, and high availability
+# k3s clusters: state, storage, and high availability
 
-The cluster is two k3s servers, `s-k3s-tau` (guest of `s-tau`,
-`100.66.0.21`) and `s-k3s-sigma` (guest of `s-sigma`, `100.66.0.22`), with an
-external three-member etcd datastore. The third etcd member runs on `s-delta`
-(`100.66.0.20`), which also joins as a tainted, ingress-only k3s agent
-(`ingress-node=true`, taint `ingress=true:NoSchedule`). No regular workloads
-schedule there; it only runs the `traefik-ingress` DaemonSet for the public
-edge. Any one etcd member can be lost while the other two retain quorum.
+## Three isolated trust-zone clusters
+
+Each environment runs its own k3s control plane, three-member external etcd
+datastore and Nebula overlay. The parameterized registry is
+`profiles/nixos/containers/k3s-clusters.nix`; overlay data is in
+`profiles/nixos/network/nebula-clusters.nix` and consumed by
+`profiles/nixos/network/nebula-cluster.nix`. `nebula.mesh` (`100.64.0.0/24`)
+remains separate for fleet management, builds and Git-mirror traffic.
+
+| Environment | Cluster servers | Third etcd member | Overlay / tun | Lighthouse | Overlay SOPS |
+| --- | --- | --- | --- | --- | --- |
+| `prod` | `s-k3s-sigma-prod` (`100.67.0.23`), `s-k3s-tau-prod` (`100.67.0.24`) | `s-delta-prod` (`100.67.0.20:12379/12380`) | `100.67.0.0/24`, `nebula.prod` | `100.67.0.20:4246` | `secrets/s-k3s-*-prod.yaml`, `secrets/s-delta-prod-nebula.yaml`, CA `secrets/nebula-prod-ca.yaml` |
+| `preprod` | `s-k3s-sigma` (`100.66.0.22`), `s-k3s-tau` (`100.66.0.21`) | `s-delta` (`100.66.0.20:2379/2380`) | `100.66.0.0/24`, `nebula.preprod` | `100.66.0.20:4242` | `secrets/s-k3s-sigma.yaml`, `secrets/s-k3s-tau.yaml`, CA `secrets/nebula-preprod-ca.yaml` |
+| `testing` | `s-k3s-sigma-testing` (`100.68.0.21`), `s-k3s-tau-testing` (`100.68.0.22`) | `s-delta-testing` (`100.68.0.20:13379/13380`) | `100.68.0.0/24`, `nebula.testing` | `100.68.0.20:4247` | `secrets/s-k3s-*-testing.yaml`, `secrets/s-delta-testing-nebula.yaml`, CA `secrets/nebula-testing-ca.yaml` |
+
+Each cluster has its own etcd token, CA/member certificates in a per-environment
+SOPS document (`secrets/etcd-{prod,preprod,testing}-cluster.yaml`), k3s join
+token/encryption config (`secrets/k3s-prod-cluster.yaml`,
+`secrets/k3s-cluster.yaml`, `secrets/k3s-testing-cluster.yaml`) and domain
+document (`secrets/k3s-cluster-{prod,staging,testing}.yaml`; the legacy
+`staging` filename is the `preprod` environment). `preprod` keeps the
+`pending` deploy-key/registry items in `secrets/k3s-cluster.yaml`; its
+`domains/web` list is retired and empty so no domain is served by two
+clusters. k3s Flannel is pinned to that environment's overlay interface, and
+etcd/k3s snapshot scripts only know their own members.
+
+`s-delta` is the public edge and the always-on third etcd voter for all three
+clusters (distinct ports/data dirs/tokens/SOPS). It is also lighthouse in all
+three overlays. `s-gamma` is a member of the same three overlays (each with its
+own per-environment certificate document) and imports the same portable
+`profiles/nixos/network/edge-ingress.nix` role, so the public edge can move to
+`s-gamma` without rejoining a cluster. Forwarding between distinct `nebula.*`
+devices is dropped on both edge hosts; the only cross-overlay path is the edge
+host itself dialing each cluster ingress endpoint over that cluster's overlay.
+
+`secrets/s-delta-runtime.yaml` `context_edge_routes` maps each environment's
+domain set to its own cluster ingress on its own overlay (`100.67.0.23`,
+`100.66.0.21`, `100.68.0.21` with per-environment ports/upstreams);
+`security_txt_domains` and `ingress/env` carry the same domain set. The same
+table is shipped as `secrets/s-gamma-edge.yaml` for the `s-gamma` edge role.
+The old local shared ingress (`127.0.0.1:8080`) is no longer referenced by any
+route.
 
 ## Control-plane state
 
@@ -17,12 +52,13 @@ edge. Any one etcd member can be lost while the other two retain quorum.
   (`/persist-state/etcd`) live on each VM's local `/persist-state` disk
   (`state.qcow2` on the host, `/dev/vdb` in the guest) because overlayfs
   cannot run on the virtiofs share and etcd needs a local block filesystem.
-- The etcd members are `https://100.66.0.20:2379` (`s-delta`),
-  `https://100.66.0.21:2379` (`s-k3s-tau`) and `https://100.66.0.22:2379`
-  (`s-k3s-sigma`), using the mutual-TLS certificates from
-  `secrets/etcd-cluster.yaml`. Each k3s server's datastore client list contains
-  only its own local member plus `s-delta`; the other k3s VM is deliberately
-  not in that client pool so its outage cannot stall the surviving API server.
+- Each environment has its own three etcd members (see the table above) with
+  mutual-TLS certificates from `secrets/etcd-{prod,preprod,testing}-cluster.yaml`
+  and its own token. Each k3s server's datastore client list contains only its
+  own local member plus that environment's always-on `s-delta` member; the
+  other server VM is deliberately not in that client pool so its outage cannot
+  stall the surviving API server. No server reads another environment's etcd
+  document or overlay.
   The controller-manager and cloud-controller-manager leader leases use
   60s/40s deadlines and node-monitor-grace-period is 30s.
 - Secrets at rest use the `k3s/encryption_config` key in the shared
@@ -33,9 +69,12 @@ edge. Any one etcd member can be lost while the other two retain quorum.
   (`secrets/k3s-cluster-prod.yaml`, `secrets/k3s-cluster-staging.yaml`,
   `secrets/k3s-cluster-testing.yaml`) with `authentik/*` and `domains` keys.
   The SOPS files use two-space YAML indentation.
-- `k3s-etcd-snapshot.timer` on each server writes daily
-  `etcd-<host>-<timestamp>.db` snapshots with `etcdctl snapshot save`, trying
-  each member in turn and retaining 14 days.
+- `k3s-etcd-snapshot.timer` on each external-etcd server (shared and prod)
+  writes daily `etcd-<host>-<timestamp>.db` snapshots with
+  `etcdctl snapshot save`, trying each member of its own cluster in turn and
+  retaining 14 days. The member list and certificate secret names come from
+  that cluster's etcd instance configuration, never hardcoded in the k3s
+  profile.
 
 The earlier s-k3s-sigma agent-join blocker is gone: sigma is now a server
 using the same external etcd datastore and certificate set as tau. Its SOPS age
@@ -148,6 +187,16 @@ certificate.
   Verified by stopping `s-k3s-sigma` while the mail pod was on it: the pod was
   evicted and rescheduled to `s-k3s-tau`, the Longhorn volume attached there,
   and IMAP/SMTP auth through the edge recovered.
+- The production k3s cluster also imports the mail workload (`s-k3s-tau/mail.nix`)
+  on both server VMs, with the production mailbox sets and its own
+  `secrets/k3s-mail-prod.yaml` identity. Both prod server nodes carry
+  `svccontroller.k3s.cattle.io/enablelb=true` so ServiceLB provides the mail
+  Service on both nodes; the production PVC mounts `/var/dkim` plus the
+  vmail/postfix/dovecot state and the image runs rspamd for DKIM/DMARC. Outbound
+  SMTP is relayed only to the `s-gamma` overlay relay (`2525` on the cluster's
+  Nebula overlay); host firewall rules reject direct SMTP egress and any
+  fallback to `s-delta`, so an unavailable relay queues mail. The old `s-delta`
+  relay module was removed.
 
 ## Checking it
 
@@ -156,9 +205,16 @@ sudo kubectl get nodes -o wide
 sudo kubectl get storageclass
 sudo kubectl -n longhorn-system get nodes.longhorn.io,volumes.longhorn.io
 sudo systemctl list-timers | grep k3s-etcd-snapshot
+# Preprod cluster etcd health
 sudo etcdctl --endpoints=https://100.66.0.20:2379 \
-  --cacert=/run/secrets/etcd_ca_crt \
-  --cert=/run/secrets/etcd_s_k3s_tau_crt \
-  --key=/run/secrets/etcd_s_k3s_tau_key \
+  --cacert=/run/secrets/preprod_etcd_ca_crt \
+  --cert=/run/secrets/preprod_etcd_s_k3s_tau_crt \
+  --key=/run/secrets/preprod_etcd_s_k3s_tau_key \
   endpoint health -w table
+# Production cluster etcd health (run on a prod server or s-delta)
+sudo etcdctl --endpoints=https://100.67.0.23:2379,https://100.67.0.24:2379,https://100.67.0.20:12379 \
+  --cacert=/run/secrets/prod_etcd_ca_crt \
+  --cert=/run/secrets/prod_etcd_s_k3s_sigma_prod_crt \
+  --key=/run/secrets/prod_etcd_s_k3s_sigma_prod_key \
+  member list -w table
 ```

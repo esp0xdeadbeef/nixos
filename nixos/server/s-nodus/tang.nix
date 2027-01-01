@@ -23,11 +23,11 @@
 #   * The VM never held independent state worth protecting: the keypair bind
 #     mount, the unlock VLAN and the container definition all already lived on
 #     this host's /persist and in this host's store.
-#   * The network path is unchanged in meaning.  The VM attached to
-#     br-cobalt-lan and terminated VLAN 90 internally; s-nodus already
-#     terminates VLAN 90 off the trunk as `cobalt-lan.90` and bridges it into
-#     `ap-unlock` for the cobalt APs.  The container joins that same bridge, so
-#     it lands on the identical L2 segment (10.2.90.0/24) the VM was on.
+#   * The network path is unchanged in meaning.  The renderer terminates VLAN 90
+#     off the LAN trunk into the `unlock` bridge (with its always-up dummy
+#     carrier member, FS-992), shared by the cobalt AP and this container.  The
+#     container joins that rendered bridge, so it lands on the identical L2
+#     segment (10.2.90.0/24) the VM was on.
 #   * Boot ordering is preserved: `containers.*` with autoStart comes up in
 #     stage 2 independent of the WAN transceiver, which matters because a
 #     booting laptop must reach Tang to unlock its root disk even when no SFP
@@ -46,10 +46,9 @@ in
       autoStart = true;
       privateNetwork = true;
 
-      # The unlock tenant's untagged segment.  `ap-unlock` is the bridge that
-      # cobalt-lan.90 (VLAN 90 off the br-cobalt-lan trunk) already feeds for
-      # the cobalt APs, so the container is on the same L2 as the old VM's NIC.
-      hostBridge = "ap-unlock";
+      # The unlock tenant's untagged segment: the renderer-owned `unlock`
+      # bridge (VLAN 90 off the LAN trunk), also used by the cobalt AP.
+      hostBridge = "unlock";
 
       # The Tang key database.  Same in-container path the VM used, so the
       # persisted keys keep working and no client needs re-binding.
@@ -126,12 +125,11 @@ in
 
     # Reach Tang over the host's nebula address as well.
     #
-    # `hostBridge = "ap-unlock"` puts the container on the unlock VLAN's L2
-    # segment (10.2.90.0/24) so existing Clevis bindings keep working; that is
-    # intentional. But `ap-unlock` is created from `cobalt-lan.90`, a VLAN child
-    # of the `cobalt-lan` SFP trunk, so with no transceiver the chain breaks:
-    # no cobalt-lan -> no cobalt-lan.90 -> no ap-unlock -> the container cannot
-    # start and a booting client has no Tang to fetch its share from.
+    # `hostBridge = "unlock"` puts the container on the unlock VLAN's L2
+    # segment (10.2.90.0/24) so existing Clevis bindings keep working. The
+    # renderer-owned `unlock` bridge now stays carrier-up through its dummy
+    # member even with no physical link (FS-992); the nebula publish path below
+    # remains for robustness independent of bridge/container readiness.
     #
     # `nebula.mesh` is up independently of the trunk, so publishing Tang there
     # adds a path that does not depend on SFP hardware. The container keeps

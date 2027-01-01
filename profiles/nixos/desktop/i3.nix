@@ -8,6 +8,7 @@
 { pkgs, lib, relativeRepo, ... }:
 {
   imports = [
+    ./session-switch.nix
     (relativeRepo.module "profiles/nixos/packages/window-managers/X-org/packages.nix")
     (relativeRepo.module "profiles/nixos/packages/window-managers/X-org/i3-wm/packages.nix")
   ];

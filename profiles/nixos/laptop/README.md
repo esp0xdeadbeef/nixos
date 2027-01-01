@@ -61,3 +61,32 @@ sudo fwupdmgr update
 
 Do not use `Restore Factory Keys` in firmware when Secure Boot is already
 managed by `sbctl`; that replaces the enrolled local keys.
+
+## Display layout
+
+Laptops configure their outputs through `local.laptop.displayLayout.outputs`
+(left to right). Outputs that are not listed keep the compositor defaults.
+
+- X11/i3 applies the layout through the patched `xlayoutdisplay`.
+- Wayland/Sway applies it through `swaymsg` output commands and reacts to
+  Sway output events; X11 reacts to DRM udev events.
+- The helper is started from the generated i3/sway autostart, so the Xorg
+  backend runs in an i3 session and the Sway backend runs in a Sway session.
+
+List the connected connectors and stable selectors with:
+
+```bash
+display-layout selectors
+```
+
+Use the model+serial selector as the default in a host's
+`local.laptop.displayLayout` configuration: it hashes the monitor serial and is
+stable when the connector name (DP-1/DP-7/HDMI) or EDID transport changes. A
+connector name or `edid:<fnv64>` hash is only a fallback. Test Sway commands
+without applying them with `display-layout --backend sway --dry-run`.
+
+Xorg can expose the same MST monitor under a completely different connector
+name than Sway (for example `DP-2-1-6` in Xorg versus `DP-7` in Sway). The
+serial selector is resolved from the monitor EDID in both backends, so the
+position does not depend on those names. The watchers reapply the layout after
+Sway output events and DRM udev events, respectively.

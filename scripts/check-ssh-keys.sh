@@ -82,6 +82,10 @@ for identity, entry in entries.items():
         errors.append(f"{identity}: active/pending/previous contain duplicate generation ids")
     if active and pending and active == pending:
         errors.append(f"{identity}: active and pending are the same generation")
+    if "githubAccount" in entry:
+        account = entry.get("githubAccount")
+        if not isinstance(account, str) or not re.match(r"^[A-Za-z0-9_.-]+$", account):
+            errors.append(f"{identity}: githubAccount must be a GitHub login string")
 
 # Reject orphaned key files: every checked-in identity key must be declared.
 for pub in sorted(key_root.glob("*/*.pub")) + sorted(key_root.glob("*/*/*.pub")):

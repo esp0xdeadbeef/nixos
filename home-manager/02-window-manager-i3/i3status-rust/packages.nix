@@ -120,6 +120,11 @@ in
         block = "net"
         format = " $icon {$signal_strength $ssid $frequency|LAN} via $device "
 
+        # swaybar's tray does not render appindicator DBusMenu, so the
+        # nm-applet tray icon cannot open its menu; make the net block clickable.
+        [[block.click]]
+        button = "left"
+        cmd = "${pkgs.networkmanagerapplet}/bin/nm-connection-editor"
 
         [[block]]
         block = "custom"

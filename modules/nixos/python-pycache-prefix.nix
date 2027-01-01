@@ -10,4 +10,10 @@
   environment.shellInit = ''
     export PYTHONPYCACHEPREFIX="/dev/shm"
   '';
+
+  # environment.variables/shellInit reach login shells, not systemd units.
+  # Set the manager default too so service/subprocess Python (agent queue,
+  # timers, scripts) also writes bytecode to non-persisted /dev/shm instead of
+  # creating __pycache__ inside a persisted checkout.
+  systemd.settings.Manager.DefaultEnvironment = "PYTHONPYCACHEPREFIX=/dev/shm";
 }

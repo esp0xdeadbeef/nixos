@@ -308,10 +308,11 @@ let
           # with DNS_RENDERER_CONTRACT_DIVERGENCE and s-router-neon-new could
           # not be instantiated on s-sigma.
           #
-          # The PPPoE peer publishes the provider's resolver address; the site
-          # materializes it in this file at boot, exactly as cobalt does from
-          # its DHCP answer. The model names WHERE the upstream is published,
-          # never the address.
+          # Parse the PPPoE IPCP ms-dns advertisement (usePeerDns = true below)
+          # and materialize it into this configured runtime source file at boot
+          # and on reconnect. The model names WHERE the upstream is published,
+          # never the address; no static fixture/SOPS copy is injected in this
+          # dynamic provider-DNS mode (FS-030/FS-050/FS-140).
           dnsFile = "/run/secrets/isp-dns";
           allowFrom = [
             dnsRuntime.requesters.access-vlan2.clientIpv4
@@ -336,7 +337,9 @@ let
             interface = "wan";
             runtimeInterface = "ppp0";
             defaultRoute = true;
-            usePeerDns = false;
+            # Dynamic provider-DNS mode: the PPPoE IPCP ms-dns advertisement is
+            # materialized into the configured dnsFile on connect/reconnect.
+            usePeerDns = true;
             mtu = 1492;
             credentials = pppoeCredentials;
             ipv6 = {
@@ -1473,6 +1476,20 @@ in
     };
   };
 
+  contextProfiles = {
+    schema = "gamp-workload-context-profile-v1";
+    contexts = {
+      private = { namespace = "ctx-private"; vlan = 70; overlay = "garnet"; domainSecretKey = "private_domain"; storageGi = 20; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      business = { namespace = "ctx-business"; vlan = 71; overlay = "garnet"; domainSecretKey = "business_domain"; storageGi = 10; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      shared-profiles = { namespace = "ctx-shared-profiles"; vlan = 72; overlay = "garnet"; domainSecretKey = "shared_profiles_domain"; storageGi = 5; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      operator = { namespace = "ctx-operator"; vlan = 73; overlay = "garnet"; domainSecretKey = "operator_domain"; storageGi = 10; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+      client = { namespace = "ctx-client"; namespaceTemplate = "ctx-client-{id}"; vlan = 74; overlay = "garnet"; domainSecretKey = "client_domain"; storageGi = 10; psa = "restricted"; egress = "proxy"; backup = { enabled = true; encrypted = true; target = "nas"; retentionDays = 14; }; };
+    };
+    clientContexts = [ ];
+    ingress = { namespace = "ctx-ingress"; serviceAccount = "ctx-ingress-gateway"; };
+    egress = { namespace = "ctx-egress"; service = "egress-proxy"; port = 3128; allowlistSecret = "context-egress-allowlist"; };
+    backup = { namespace = "ctx-backup"; target = "nas-encrypted"; offsite = "offsite-encrypted"; noLiveCrossSiteCifs = true; };
+  };
   deployment = {
     hosts = {
       ${externalIspHost} = { };

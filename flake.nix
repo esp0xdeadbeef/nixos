@@ -10,9 +10,10 @@
       url = "github:nixos/nixpkgs/nixos-26.11";
     };
 
-    # Frozen nixpkgs trees for the per-site production router VMs.  Selected
-    # per host through `<host>/nixpkgs.nix`; neon, cobalt and legacy each have
-    # their own pin so a bump for one site cannot move another site's image.
+    # Frozen nixpkgs tree for the production router VMs.  Selected per host
+    # through `<host>/nixpkgs.nix`; pinning it here means a nightly root
+    # `nixpkgs` bump cannot move a production VM image.  The rev is an exact
+    # commit so `nix flake update` cannot advance it either.
     nixpkgs-neon-prod = {
       url = "github:nixos/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
     };
@@ -116,11 +117,11 @@
 
     # Testing-chain WireGuard renderer, bound to the *main* realization model.
     #
-    # Consumers on a per-site prod chain must NOT inherit this default: their
-    # realization model is the matching *-neon-prod / *-cobalt-prod input, and
-    # a bundle stamped by the main model fails the prod model's release check
-    # closed with `NR_RENDERER_BUNDLE_UNVALIDATED`. Use the per-site renderer
-    # pins below for those.
+    # Consumers on a -prod chain must NOT inherit this default: their
+    # `networkRealizationModelInput` is `network-realization-model-prod`, and a
+    # bundle stamped by the main model fails the prod model's release check
+    # closed with `NR_RENDERER_BUNDLE_UNVALIDATED`. Use
+    # network-renderer-wireguard-prod below for those.
     network-renderer-wireguard = {
       url = "github:esp0xdeadbeef/network-renderer-wireguard";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -145,8 +146,8 @@
     };
 
     # Per-site pinned production stacks (never advanced by `nix flake update`).
-    # Neon and cobalt prod pins are separate so a cobalt pin bump cannot move
-    # neon-prod (the 2026-12-29 shared-pin incident). Legacy keeps its own pins.
+    # Neon keeps the proven gen-1446 stack, cobalt uses the live s-nodus pins
+    # (commit 2b3fc967), and legacy keeps its own pins; no shared *-prod input.
 
     # NEON production stack.
     network-labs-neon-prod = {
@@ -282,9 +283,7 @@
     };
 
 
-
-    # COBALT production stack (matches the pins running on s-nodus).
-
+    # COBALT production stack.
     network-labs-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-labs/0fcf19b2202b4cbcc859d3ae5d21e22fe7e67be3";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
@@ -301,7 +300,6 @@
       inputs.network-renderer-wireguard.follows = "network-renderer-wireguard-cobalt-prod";
       inputs.nixos-network-compiler.follows = "nixos-network-compiler-cobalt-prod";
     };
-
 
     network-labs-cobalt-prod-renderer = {
       url = "github:esp0xdeadbeef/network-labs/0fcf19b2202b4cbcc859d3ae5d21e22fe7e67be3";
@@ -320,13 +318,11 @@
       inputs.nixos-network-compiler.follows = "nixos-network-compiler-cobalt-prod";
     };
 
-
     network-compiler-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-compiler/9d764ce8af38956d7e4e5d6e8e27c0780e7e80ac";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
-
 
     network-forwarding-model-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-forwarding-model/5707e3e55c2bc2000e1e7d82d487f08999f4eb41";
@@ -335,14 +331,12 @@
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
 
-
     network-control-plane-model-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-control-plane-model/bb076194c035e6cd38ed2e64b658851308873d46";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
       inputs.network-forwarding-model.follows = "network-forwarding-model-cobalt-prod";
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
-
 
     network-realization-schema-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-realization-schema/12dc82b80614fc1d3f7ef7f17cf8958e1291f304";
@@ -353,7 +347,6 @@
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
 
-
     network-realization-model-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-realization-model/d601823e742ddc25a2c2753de3ce7268988e65f0";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
@@ -362,13 +355,11 @@
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
 
-
     nixos-network-compiler-cobalt-prod = {
       url = "github:esp0xdeadbeef/nixos-network-compiler/ead1f95868992c5a197e002b92281cdcc02e4eae";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
-
 
     network-renderer-access-endpoint-nixos-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-renderer-access-endpoint-nixos/0d8b8b9056afa37f3b2f981669079d92c4768696";
@@ -378,7 +369,6 @@
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
 
-
     network-renderer-containerlab-linux-backend-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-renderer-containerlab-linux-backend/5151b1e73bca3d12863944b22e97e250032cdbca";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
@@ -386,7 +376,6 @@
       inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
       inputs.network-labs.follows = "network-labs-cobalt-prod";
     };
-
 
     network-renderer-openconfig-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-renderer-openconfig/181c89db12b3b14a55403e6ee969183caff399ad";
@@ -398,12 +387,10 @@
       inputs.openconfig.follows = "openconfig-public-cobalt-prod";
     };
 
-
     openconfig-public-cobalt-prod = {
       url = "github:openconfig/public/9e074506c24efeffd1af544f3783f9bd1a803e3a";
       flake = false;
     };
-
 
     network-renderer-nixos-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-renderer-nixos/70567113f56102d3c75a8b1c5360099266c3423a";
@@ -416,7 +403,6 @@
       inputs.network-labs.follows = "network-labs-cobalt-prod-renderer";
     };
 
-
     network-renderer-nebula-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-renderer-nebula/ec38af6b90a0ee6df1ac1bbfcf68e49baa19480d";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
@@ -424,7 +410,6 @@
       inputs.network-realization-model.follows = "network-realization-model-cobalt-prod";
       inputs.network-labs.follows = "network-labs-cobalt-prod-renderer";
     };
-
 
     network-renderer-wireguard-cobalt-prod = {
       url = "github:esp0xdeadbeef/network-renderer-wireguard/ec49795caf7ff4b9133d1650effc8935f8d648fa";
@@ -502,6 +487,21 @@
       inputs.network-labs.follows = "network-labs-legacy-prod";
     };
 
+    network-renderer-nebula-legacy-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-nebula/4013bc1573773377e07e69961d3078c3d9dd7e98";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
+      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
+      inputs.network-labs.follows = "network-labs-legacy-prod";
+    };
+
+    network-renderer-wireguard-legacy-prod = {
+      url = "github:esp0xdeadbeef/network-renderer-wireguard/6b583f554598d7d1567fc7776e13184eccb51ea2";
+      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
+      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
+      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
+    };
+
     network-renderer-containerlab-linux-backend-legacy-prod = {
       url = "github:esp0xdeadbeef/network-renderer-containerlab-linux-backend/cc1375ff5b7c7658818cfed59e29ea692cd4d243";
       inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
@@ -539,21 +539,6 @@
       inputs.network-compiler.follows = "network-compiler-legacy-prod";
       inputs.nixos-network-compiler.follows = "nixos-network-compiler-legacy-prod";
       inputs.network-labs.follows = "network-labs-legacy-prod";
-    };
-
-    network-renderer-nebula-legacy-prod = {
-      url = "github:esp0xdeadbeef/network-renderer-nebula/4013bc1573773377e07e69961d3078c3d9dd7e98";
-      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
-      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
-      inputs.network-labs.follows = "network-labs-legacy-prod";
-    };
-
-    network-renderer-wireguard-legacy-prod = {
-      url = "github:esp0xdeadbeef/network-renderer-wireguard/6b583f554598d7d1567fc7776e13184eccb51ea2";
-      inputs.nixpkgs.follows = "nixpkgs-legacy-prod";
-      inputs.network-control-plane-model.follows = "network-control-plane-model-legacy-prod";
-      inputs.network-realization-model.follows = "network-realization-model-legacy-prod";
     };
 
     network-renderer-containerlab-linux-backend = {
@@ -1022,31 +1007,6 @@
                 # `<host>/system.nix`, so VM modules never hardcode it.
                 vmSystem = hostSystemFor path;
 
-                # Every nixos-shell VM image this flake defines, keyed by VM
-                # name, computed HERE rather than via
-                # `self.nixosConfigurations.<vm>` from inside a hypervisor's own
-                # module tree. `specialArgs` is resolved before module
-                # evaluation, so a hypervisor module reaching into that attrset
-                # would re-enter it and fail with `attribute '<vm>' missing`
-                # while building its rootfsImage. Building the mapping from the
-                # complete attrset cannot cycle.
-                #
-                # This is generic and names no host: which VMs a hypervisor
-                # actually runs, and on which bridge, is declared by that host
-                # (s-nodus: ./vm-host.nix and ./vm-images.nix, the latter also
-                # carrying the content-pinned production image).
-                #
-                # Restricted to registry hosts (`hosts`): the -cross-<arch>
-                # build variants below are alternative evaluations of the SAME
-                # machine, not additional VMs, and must never appear in a
-                # hypervisor's instance list.
-                derivedVmImages = lib.mapAttrs
-                  (_vm: cfg: cfg.config.system.build.nixos-shell)
-                  (
-                    lib.filterAttrs
-                      (vm: cfg: lib.hasAttr vm hosts && cfg.config.system.build ? nixos-shell)
-                      self.nixosConfigurations
-                  );
               };
 
               modules = [

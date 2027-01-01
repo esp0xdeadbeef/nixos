@@ -1,24 +1,39 @@
 # NixConfig Conventions for LLMs
 
+A friendly guide to how we work in this repo. The rules are firm, but the tone
+doesn't have to be — thanks for reading them.
 
-In all cases keep the flake.nix as small as possible, and new additional things should come from the default.nix (home-manager / nixos directories of specific hosts) - flake.nix should be kept as small as possible.
+In all cases keep `flake.nix` as small as possible, and put new
+host-specific things in the host's `default.nix` (home-manager / nixos
+directories). Think of `flake.nix` as wiring only.
 
-Don't use worktrees, or simular, just straight up push to main, and commit others work if you need to push.
+Please don't use worktrees or similar — just commit and push straight to
+`main`. If you need to include someone else's pending work to make the push
+clean, that's fine too.
+
+## Never scan `/nix/store`
+
+Please avoid `find /nix/store`, recursive `grep`/`rg` over `/nix/store`, or any
+store-wide walk. It is huge, slow and rarely gives a useful answer. Resolve the
+exact path with Nix instead: `nix eval`, `nix flake metadata`, `nix build
+--print-out-paths`, `nix path-info`, `nix why-depends`, or inspect only the
+specific known store path you already resolved. Reaching for `nix <something>`
+first is the default; crawling the store is almost never the answer.
 
 ## Approach
 
-Prefer the **best + safest** solution over the simplest + fastest. This
-config is destined for production, so thoroughness beats a quick hack: if
-doing it right takes longer, take that time. In particular:
+We prefer the **best + safest** solution over the simplest + fastest. This
+config is headed for production, so a little extra care pays off: if doing it
+right takes longer, that time is worth it. In particular:
 
-- Fix the root cause; do not layer a workaround over a broken mechanism.
-- Do not leave a legacy/dual mechanism behind "for back-compat" when the
-  design is being replaced — migrate it fully, including its FS contract
-  items and tests.
-- Leave the repo in a clean state: no stale branches, no reformatting noise
-  mixed into a semantic change, no half-finished migrations.
-- A complete fix that lands later is better than a shortcut that ships today
-  and needs revisiting in prod.
+- Fix the root cause rather than layering a workaround over a broken mechanism.
+- When replacing a design, migrate it fully (including its FS contract items
+  and tests) instead of leaving a legacy or dual mechanism behind "for
+  back-compat".
+- Keep the repo tidy: no stale branches, no reformatting noise mixed into a
+  semantic change, no half-finished migrations.
+- A complete fix that lands a little later is better than a shortcut that
+  ships today and needs revisiting in prod.
 
 ## Network layer discipline (network-* repos and this repo's network work)
 
@@ -52,59 +67,87 @@ you placed a behavior in the right layer.
 - Do not parse intent shapes (nodes/uplinks/egress) in downstream layers;
   consume the upstream layer's normalized output.
 
-## Protected paths: prod and legacy-prod (absolute rule)
+## Rendered network topology is a production gate
 
-The production and legacy production network surfaces are protected. This
-covers, at minimum, `prod-network/prod/`, `prod-network/current/`, any
-`*-prod` / `*-legacy-prod` flake inputs and pins, and the
-`s-router-prod` / `s-router-legacy-prod` / `s-router-prod-*` /
+- Every router/VM host profile must pass its own deployment facts into the
+  platform binding: `deploymentHosts = producer.deploymentHostsFrom inventory`
+  with `vmNicsPlatformBinding { inherit hostName vmNics deploymentHosts; ... }`.
+  `s-router-neon-prod/renderers.nix` also keeps the fail-closed assertion that
+  rejects missing `deployment.hosts.<host>.uplinks`.
+- The canonical realization structural view reads `deploymentHosts`, `uplinks`
+  and `transitBridges` only from the validated platform binding (FS-310/FS-982),
+  not from raw CPM/inventory passthrough. Keep that ownership boundary: fix the
+  host profile/binding, do not backport legacy passthrough into the renderer or
+  model.
+- Whenever a `*-prod` pin (especially `network-realization-model-prod` or
+  `network-renderer-nixos-prod`) or platform-binding wiring changes, compare
+  the previous known-good production image's `rendered-host.json` with the new
+  image before switching, promoting, or rebooting. The new image must render:
+  - non-empty `uplinks` and `transitBridges` (neon prod: `trunk` +
+    `upstream-core`, and 11 transit bridges);
+  - physical networkd units `20-eth0.network`, `20-eth1.network`,
+    `30-br-lan-trunk.network`, `30-br-wan6.network`.
+- An image whose rendered host topology is empty is a site-wide DoS even if its
+  containers, Kea and the local `lan2` health veth pass. Never promote or boot
+  it; keep the previous generation bootable for rollback.
+- Evaluate/build pinned checkouts with `--no-write-lock-file
+  --no-update-lock-file`; an unpinned lock rewrite changes bundle identities
+  and defeats before/after comparison.
+
+## Protected paths: prod and legacy-prod
+
+The production and legacy production network surfaces are protected, so please
+handle them with care. This covers, at minimum, `prod-network/prod/`,
+`prod-network/current/`, any `*-prod` / `*-legacy-prod` flake inputs and pins,
+and the `s-router-prod` / `s-router-legacy-prod` / `s-router-prod-*` /
 `s-router-legacy-prod-*` host configs and their secrets.
 
-- Do not read, edit, delete, move, `git checkout`, `git restore`, `git stash`,
-  or otherwise mutate these paths without **explicit, current, per-session
-  permission** from the user that names the exact files. A general task, an
-  earlier approval, or another file's approval is not permission for these.
-- There are two separate permissions, and both are required:
+- Please do not read, edit, delete, move, `git checkout`, `git restore`,
+  `git stash`, or otherwise mutate these paths without **explicit, current,
+  per-session permission** from the user that names the exact files. A general
+  task, an earlier approval, or another file's approval doesn't cover these.
+- There are two separate permissions, and both are needed:
   1. permission to **edit** the protected files, and
   2. permission to **push** the resulting commits.
-- Without the edit permission, treat these paths as read-only-untouchable and
-  leave them exactly as found. Do not "restore", "fix", or "clean up" them
+- Without edit permission, treat these paths as read-only and leave them
+  exactly as you found them. Please don't "restore", "fix", or "clean them up"
   as a side effect of another task.
-- When in doubt, stop and ask. An unauthorized touch of these paths is never
-  a lesser error than an incomplete task.
+- When in doubt, stop and ask. Touching these paths without permission is a
+  bigger problem than leaving a task incomplete.
 
-## SAT is operator-owned; no self-granted SSH access
+## SAT is operator-owned; please don't self-grant SSH access
 
 - SAT on a real `-new` host (`s-router-cobalt-new`, `s-router-neon-new`, etc.)
   is an **explicit user validation step**, not an autonomous agent task. Agents
-  must not run SAT, schedule SAT, or treat an emulated VM as SAT.
-- The emulated environment is **FAT** (factory acceptance test): real rendered
-  router/containers, fake ISP only, ephemeral test-only SOPS material, wired
-  and emulated Wi-Fi clients. Everything must be caught and proven in FAT
-  first; only after FAT is green may the operator be asked to perform SAT.
+  should not run SAT, schedule SAT, or treat an emulated VM as SAT.
+- The emulated environment is **HAT** (hardware acceptance test): real rendered
+  routers/containers, fake ISP only, ephemeral test-only SOPS material, wired
+  and emulated Wi-Fi clients. Please catch and prove everything in HAT first;
+  only after HAT is green should the operator be asked to perform SAT.
 - Agents and agent boxes (`s-agents`, `s-sigma`, `s-tau`, `codex-jail`,
-  containers) must **never** add themselves or any other agent host to
+  containers) should **never** add themselves or any other agent host to
   `authorized_keys`, `ssh-keys/`, host configs, `profiles.nixos.ssh.*`, or any
   production/new router host to gain access for tests or SAT.
 - On `s-nodus` and `-new` routers only the operator keys (`l-esp`, `l-portal`)
-  are allowed. Never expand that list without explicit, current, per-session
-  user permission. If access is missing, stop and ask the operator.
+  are allowed. Please don't expand that list without explicit, current,
+  per-session user permission. If access is missing, stop and ask the
+  operator.
 
 ## Git safety (applies to every repo, not just network-*)
 
-Never discard work to "get back to a baseline". The working tree is the
+Let's not discard work to "get back to a baseline" — the working tree is the
 progress. Before reverting, stashing, or resetting anything:
 
 - Run `git status --short` and `git diff` first and read them.
 - Preserve the state: `git stash push` (or `git diff > /tmp/work.patch`).
 - Only then apply the minimal revert/checkout for the specific file or hunk
-  under investigation, never `git reset --hard` / `git clean -fd` / `git
-  checkout -- .` on the whole tree.
-- `rsync --delete` must also be preceded by capturing the destination state
+  under investigation; avoid `git reset --hard` / `git clean -fd` /
+  `git checkout -- .` on the whole tree.
+- `rsync --delete` should also be preceded by capturing the destination state
   or scoping the sync to the exact files changed.
 
 If the diagnosis is uncertain, capture the diff and show it before touching
-anything; do not guess-and-nuke.
+anything — no guess-and-nuke.
 
 ### Branch upstream
 
@@ -221,22 +264,22 @@ Conventional commits: `type(scope): description`
   SSH ed25519 keys via `ssh-to-age`, see `secrets/generate-sops-keys.sh`).
   There are no PGP recipients; the identity for this machine lives in
   `~/.config/sops/age/keys.txt`.
-- **Never** read secret values into context. Ask the user to read them, or use
-  pipes and redirection so they do not appear in model-visible output, process
-  arguments, or command history.
+- Please **never** read secret values into context. Ask the user to read them,
+  or use pipes and redirection so they don't appear in model-visible output,
+  process arguments, or command history.
 - When writing SOPS secrets through a pipeline, verify success without revealing
   the values. For example, check exit statuses and compare byte counts or hashes
   (`wc`, `sha256sum`) while keeping secret-bearing output out of context.
 
 ## Pre-push Privacy Checks
 
-- **Never** commit or publish an unredacted public IPv4 address or an IPv6
-  address from the current public subnet.
+- Please **never** commit or publish an unredacted public IPv4 address or an
+  IPv6 address from the current public subnet.
 - RFC1918 IPv4 addresses and IPv6 ULA addresses are private infrastructure and
   are allowed; do not treat them as public-address findings.
 - Before every push, discover the current public addresses without printing them
-  (`curl -4 -fsS https://ifconfig.me` and
-  `curl -6 -fsS https://ifconfig.me`). Check the exact IPv4 address and derive
+  (`curl -4 -fsS https://ifconfig.me` with `https://ifconfig.co` as fallback,
+  and the same for IPv6). Check the exact IPv4 address and derive
   the IPv6 network using the known delegated prefix, or conservatively `/64`
   when the delegated prefix is unknown. Normalize candidate IPv6 addresses and
   test subnet membership; a textual prefix grep alone is insufficient.
@@ -278,6 +321,64 @@ Conventional commits: `type(scope): description`
   privacy sources is impossible on this host, the push may proceed on the
   scoped denylist, and the hook must name the sources it could not read.
 
+## Infra service-failure alerts (fast path — no need to scan/reverse the repo)
+
+For "if an infrastructure service fails, send mail to the operator/PROD_DOMAIN
+recipient", there's no need to search or evaluate the whole tree — just use the
+existing wired path:
+
+- Infra checks + alert loop: `profiles/nixos/mail/lane.nix`
+  (`local.mail.lane.infraChecks`, `mail-lane-infra.*`) and
+  `profiles/nixos/mail/mail-lane.py` (`infra-check`,
+  `run_declarative_check`, `send_lane_alert`).
+- Per-machine status updates: `profiles/nixos/mail/status-report.nix`
+  (`local.mail.statusReport`), wired on `s-sigma`, `s-tau` (including the local
+  `nixos-shell-vm-fleet-check`) and `s-agents`. Each host runs its checks
+  locally and mails from its own SOPS mailbox account
+  (`secrets/mail-account-<hostname>.yaml`) to the issue inbox resolved at
+  runtime (`--issue-mailbox-only`); no central SSH probe or hardcoded address.
+- Recipient/domain: already encrypted in `secrets/mailbox-011.yaml` key
+  `mailbox/env` (`MAILBOX_DOMAIN`, `MAILBOX_CATCHALL`,
+  `MAILBOX_STATUS_REPORT_LOCALPART`), materialized as
+  `/run/secrets/mail-lane-mailbox-env` or `/run/secrets/mail-status-mailbox-env`;
+  `secret-alert-mail.py` resolves the operator/infra/issue recipients from it.
+  Do not duplicate the address/domain in a new secret or hardcode it in
+  repo/docs/tests/logs.
+- Never print decrypted secret values into context, logs, tests, docs or argv.
+  Inspect key names only when needed. If a new key/file is truly required, use
+  `sops edit`, keep it under an existing `.sops.yaml` rule that includes the
+  `s-agents` recipients (`s-agents.*.yaml`, `mailbox-*`, `mail-account-*`), and
+  run `sops updatekeys -y <file>`.
+- P000 queue tasks go in `agent-queue/queue.json` (`priority: "P000"`,
+  `branch: "main"`, direct-main allowed); validate with
+  `python3 scripts/check-agent-queue-json.py agent-queue/queue.json`. Lane docs
+  live in `docs/agent-watchers.md`.
+- Targeted checks only: `python3 profiles/nixos/mail/mail-lane.py --selftest`,
+  `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest`,
+  and the queue validator. No whole-repo eval/build/grep or deploy.
+
+## Changes to s-agents itself (self-deployment)
+
+When a change affects `s-agents` itself (its NixOS config, services,
+agent-queue/verifier scripts, watchers, or anything running on it), pushing to
+`main` is not the end of the change. Update the deployment source for wherever
+`s-agents` is actually running at that moment and admit/roll out the new
+revision there, so a later host rebuild, VM restart, or rollout cannot bring
+back the old behavior:
+
+- Currently `s-agents` runs as a nixos-shell VM on `s-sigma`: update the
+  `s-sigma` nixos checkout to the intended `main` revision, activate/build the
+  host generation (or `vm-update s-agents <checkout>`), then roll out with
+  `sudo vm-rollout s-agents` and verify `sudo vm-status s-agents`.
+- Do not assume the host is always `s-sigma`: if `s-agents` later runs
+  elsewhere (for example in k3s), update that deployment source and rollout
+  path instead, using the current deployment docs for that host.
+- Update the deployment source before rolling out; a one-off `vm-update` from a
+  temporary rsynced directory does not keep a future host-generation rollout
+  on the fix.
+- Follow the queue drain/authorization and boot/decryption/fallback gate in
+  `docs/p0xx-breakglass.md`.
+
 ## Checking
 
 - Prefer `rg` (ripgrep) over `grep` for code search — `grep` is slow on this
@@ -285,31 +386,31 @@ Conventional commits: `type(scope): description`
 - Format touched Nix files with `nix fmt` (runs nixpkgs-fmt on all .nix files, or on explicit file args).
 - Run `nix flake check --all-systems` after meaningful Nix changes.
 
-### Failing tests are never "pre-existing, not mine"
+### Failing tests are our responsibility too
 
-When a test suite in any repo reports failures, they are yours to resolve. Do
-not triage them away as pre-existing, pinned, environmental, or out of scope.
+When a test suite in any repo reports failures, they're ours to resolve. Please
+don't triage them away as pre-existing, pinned, environmental, or out of scope.
 
 - Establish the delta anyway (stash your change, re-run, compare) so you know
-exactly which failures your change introduced — but that is for attribution,
-not for dismissal. The baseline failures still get fixed.
-- Fix each failure **from within the context of the specific FS item / owning layer
-document it is testing**. The test encodes a contract; find the owning
-FS item and make the owning code satisfy it.
+  exactly which failures your change introduced — but that's for attribution,
+  not for dismissal. The baseline failures still get fixed.
+- Fix each failure **from within the context of the specific FS item / owning
+  layer document it is testing**. The test encodes a contract; find the owning
+  FS item and make the owning code satisfy it.
 - If the documentation the test asserts is stale, no longer relevant, or
-contradicts the current URS/FS, **update the documentation** (and the test)
-to the current contract — do not bend the code to an obsolete spec, and do not
-delete or weaken the test to make the suite green.
-- A test that passes only because it stopped asserting is not fixed.
+  contradicts the current URS/FS, **update the documentation** (and the test)
+  to the current contract — please don't bend the code to an obsolete spec, and
+  don't delete or weaken the test to make the suite green.
+- A test that passes only because it stopped asserting isn't fixed.
 
-Do not run `nixos-rebuild switch` or other apply/deploy commands
-unless the user explicitly asks for that.
+Please don't run `nixos-rebuild switch` or other apply/deploy commands unless
+the user explicitly asks for that.
 
 ## Tool documentation
 
 When you need to know a tool's configuration syntax, option names, or data
-formats (kea, radvd, hostapd, …), read the docs/examples the package ships —
-don't guess. Pull the package into a shell and read its `share/doc` tree:
+formats (kea, radvd, hostapd, …), the package docs/examples are authoritative —
+no need to guess. Pull the package into a shell and read its `share/doc` tree:
 
 ```bash
 nix shell nixpkgs#kea -c bash -c 'which kea-dhcp4'
@@ -332,10 +433,10 @@ When verifying config output before deploying:
 
 ## Debugging the network-* layers
 
-When a rendered/canonical output is wrong, do NOT edit a downstream layer and
-re-check the final NixOS output. Evaluate one layer at a time and confirm which
-layer first produces the wrong value (first-wrong-layer). The intent is the same
-input at every layer; each layer adds its own contract.
+When a rendered/canonical output is wrong, please don't edit a downstream
+layer and re-check the final NixOS output. Evaluate one layer at a time and
+confirm which layer first produces the wrong value (first-wrong-layer). The
+intent is the same input at every layer; each layer adds its own contract.
 
 **The lock shadows `--override-input`.** `nix eval` on this flake resolves
 `network-*` inputs through `flake.lock` (and any `follows`), so a dirty

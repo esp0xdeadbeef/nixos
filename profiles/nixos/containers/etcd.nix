@@ -1,8 +1,10 @@
-# Three-member etcd cluster shared by the k3s control plane.
+# External etcd members, parameterized per cluster.
 #
-# One member lives on s-delta (the always-on public in/egress host, etcd only —
-# no kubelet or workloads), and one on each k3s server VM. Losing one k3s VM
-# leaves 2/3 quorum; losing s-delta already removes public ingress.
+# A cluster is a set of named members with their own addresses, client/peer
+# ports, initial-cluster token, data directory and SOPS document/secret names.
+# One host may run more than one member (for example the always-on edge host
+# carries the third member of more than one failure domain), so each instance
+# selects its own service name and data directory.
 { config
 , lib
 , pkgs
@@ -12,101 +14,253 @@
 let
   cfg = config.local.etcd;
 
-  safeName = lib.replaceStrings [ "-" ] [ "_" ] cfg.name;
+  instanceModule = { name, config, ... }:
+    let
+      safeName = lib.replaceStrings [ "-" ] [ "_" ] config.memberName;
+    in
+    {
+      options = {
+        enable = lib.mkEnableOption "this member of an external etcd cluster";
 
-  secret = name: {
-    sopsFile = relativeRepo.sourcePath "secrets/etcd-cluster.yaml";
-    owner = "root";
-    group = "etcd";
-    mode = "0440";
-    restartUnits = [ "etcd.service" ]
-      ++ lib.optional (config.services ? k3s && config.services.k3s.enable) "k3s.service";
-  };
+        serviceName = lib.mkOption {
+          type = lib.types.str;
+          default = "etcd";
+          description = "systemd service name; use a distinct name when a host runs multiple members.";
+        };
 
-  caPath = config.sops.secrets.etcd_ca_crt.path;
-  certPath = config.sops.secrets."etcd_${safeName}_crt".path;
-  keyPath = config.sops.secrets."etcd_${safeName}_key".path;
-in
-{
-  options.local.etcd = {
-    enable = lib.mkEnableOption "a member of the cluster's external etcd datastore";
+        memberName = lib.mkOption {
+          type = lib.types.str;
+          default = name;
+          description = "etcd member name; must match the name in initialCluster.";
+        };
 
-    name = lib.mkOption {
-      type = lib.types.str;
-      description = "Member name; must match the name in initialCluster.";
-    };
+        ip = lib.mkOption {
+          type = lib.types.str;
+          description = "Mesh IPv4 address this member binds and advertises.";
+        };
 
-    ip = lib.mkOption {
-      type = lib.types.str;
-      description = "Mesh IPv4 address this member binds and advertises.";
-    };
+        clientPort = lib.mkOption {
+          type = lib.types.port;
+          default = 2379;
+          description = "etcd client API port.";
+        };
 
-    dataDir = lib.mkOption {
-      type = lib.types.str;
-      default = "/persist/etcd";
-      description = "Persistent etcd data directory.";
-    };
-  };
+        peerPort = lib.mkOption {
+          type = lib.types.port;
+          default = 2380;
+          description = "etcd peer port.";
+        };
 
-  config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = cfg.name != "" && cfg.ip != "";
-        message = "local.etcd: name and ip must be set.";
-      }
-    ];
+        dataDir = lib.mkOption {
+          type = lib.types.str;
+          description = "Persistent etcd data directory.";
+        };
 
-    sops.secrets = {
-      etcd_ca_crt = secret "ca";
-      "etcd_${safeName}_crt" = secret "crt";
-      "etcd_${safeName}_key" = secret "key";
-    };
+        initialClusterToken = lib.mkOption {
+          type = lib.types.str;
+          description = "Initial cluster token; distinct per trust zone.";
+        };
 
-    systemd.tmpfiles.rules = [
-      "d ${cfg.dataDir} 0700 etcd etcd -"
-      "d ${dirOf cfg.dataDir}/etcd-snapshots 0700 root root -"
-    ];
+        sopsFile = lib.mkOption {
+          type = lib.types.path;
+          description = "SOPS document holding this cluster's CA and member certificates.";
+        };
 
-    services.etcd = {
-      enable = true;
-      inherit (cfg) name dataDir;
+        secretPrefix = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          description = "Prefix for the CA/member secret names in sopsFile.";
+        };
 
-      listenClientUrls = [ "https://${cfg.ip}:2379" ];
-      advertiseClientUrls = [ "https://${cfg.ip}:2379" ];
-      listenPeerUrls = [ "https://${cfg.ip}:2380" ];
-      initialAdvertisePeerUrls = [ "https://${cfg.ip}:2380" ];
-      initialCluster = [
-        "s-delta=https://100.66.0.20:2380"
-        "s-k3s-tau=https://100.66.0.21:2380"
-        "s-k3s-sigma=https://100.66.0.22:2380"
-      ];
-      initialClusterState = "new";
-      initialClusterToken = "autopersist-etcd";
+        caSecretName = lib.mkOption {
+          type = lib.types.str;
+          default = "${config.secretPrefix}etcd_ca_crt";
+          description = "sops.secrets attribute holding this cluster's CA certificate.";
+        };
 
-      clientCertAuth = true;
-      trustedCaFile = caPath;
-      certFile = certPath;
-      keyFile = keyPath;
-      peerCertFile = certPath;
-      peerKeyFile = keyPath;
-      peerTrustedCaFile = caPath;
-      peerClientCertAuth = true;
+        certSecretName = lib.mkOption {
+          type = lib.types.str;
+          default = "${config.secretPrefix}etcd_${safeName}_crt";
+          description = "sops.secrets attribute holding this member's client/peer certificate.";
+        };
 
-      openFirewall = true;
-    };
+        keySecretName = lib.mkOption {
+          type = lib.types.str;
+          default = "${config.secretPrefix}etcd_${safeName}_key";
+          description = "sops.secrets attribute holding this member's client/peer key.";
+        };
 
-    # Bind only on the nebula address, so the public NIC never exposes etcd.
-    # Wait for nebula to bring that address up before etcd binds.
-    systemd.services.etcd = {
-      after = [ "nebula-cluster.service" "sops-install-secrets.service" ];
-      wants = [ "nebula-cluster.service" "sops-install-secrets.service" ];
-      preStart = ''
-        install -d -m 0700 -o etcd -g etcd ${lib.escapeShellArg cfg.dataDir}
-      '';
-      serviceConfig = {
-        MemoryHigh = "192M";
-        MemoryMax = "256M";
+        members = lib.mkOption {
+          type = lib.types.listOf (lib.types.submodule {
+            options = {
+              name = lib.mkOption { type = lib.types.str; };
+              ip = lib.mkOption { type = lib.types.str; };
+              clientPort = lib.mkOption { type = lib.types.port; default = 2379; };
+              peerPort = lib.mkOption { type = lib.types.port; default = 2380; };
+            };
+          });
+          default = [ ];
+          description = "All members of this etcd cluster.";
+        };
+
+        nebulaService = lib.mkOption {
+          type = lib.types.str;
+          default = "nebula-cluster.service";
+          description = "Nebula overlay service that must be up before etcd binds.";
+        };
       };
     };
+
+  enabled = lib.filterAttrs (_: inst: inst.enable) cfg;
+
+  perInstance = lib.mapAttrsToList
+    (name: inst:
+      let
+        caSecretName = inst.caSecretName;
+        certSecretName = inst.certSecretName;
+        keySecretName = inst.keySecretName;
+        serviceName = inst.serviceName;
+        caPath = config.sops.secrets.${caSecretName}.path;
+        certPath = config.sops.secrets.${certSecretName}.path;
+        keyPath = config.sops.secrets.${keySecretName}.path;
+        initialCluster = map
+          (member: "${member.name}=https://${member.ip}:${toString member.peerPort}")
+          inst.members;
+        etcdFlags = [
+          "--name=${inst.memberName}"
+          "--data-dir=${inst.dataDir}"
+          "--listen-client-urls=https://${inst.ip}:${toString inst.clientPort}"
+          "--advertise-client-urls=https://${inst.ip}:${toString inst.clientPort}"
+          "--listen-peer-urls=https://${inst.ip}:${toString inst.peerPort}"
+          "--initial-advertise-peer-urls=https://${inst.ip}:${toString inst.peerPort}"
+          "--initial-cluster=${lib.concatStringsSep "," initialCluster}"
+          "--initial-cluster-state=new"
+          "--initial-cluster-token=${inst.initialClusterToken}"
+          "--client-cert-auth=true"
+          "--trusted-ca-file=${caPath}"
+          "--cert-file=${certPath}"
+          "--key-file=${keyPath}"
+          "--peer-cert-file=${certPath}"
+          "--peer-key-file=${keyPath}"
+          "--peer-trusted-ca-file=${caPath}"
+          "--peer-client-cert-auth=true"
+        ];
+      in
+      {
+        inherit name inst serviceName caSecretName certSecretName keySecretName caPath certPath keyPath initialCluster etcdFlags;
+      })
+    enabled;
+in
+{
+  options.local.etcd = lib.mkOption {
+    type = lib.types.attrsOf (lib.types.submodule instanceModule);
+    default = { };
+    description = "Per-instance external etcd member definitions.";
+  };
+
+  config = lib.mkIf (enabled != { }) {
+    assertions = lib.flatten (map
+      (entry: [
+        {
+          assertion = entry.inst.memberName != "" && entry.inst.ip != "" && entry.inst.dataDir != "" && entry.inst.members != [ ];
+          message = "local.etcd.${entry.name}: memberName, ip, dataDir and members must be set.";
+        }
+        {
+          assertion = lib.any
+            (member: member.name == entry.inst.memberName && member.ip == entry.inst.ip
+              && member.clientPort == entry.inst.clientPort && member.peerPort == entry.inst.peerPort)
+            entry.inst.members;
+          message = "local.etcd.${entry.name}: this member must be listed in members with matching ports.";
+        }
+        {
+          assertion = lib.length entry.inst.members == 3;
+          message = "local.etcd.${entry.name}: expected a three-member cluster.";
+        }
+      ])
+      perInstance);
+
+    sops.secrets = lib.listToAttrs (lib.flatten (map
+      (entry:
+        let
+          mkSecret = attr: {
+            name = attr;
+            value = {
+              sopsFile = entry.inst.sopsFile;
+              owner = "root";
+              group = "etcd";
+              mode = "0440";
+              restartUnits = [ "${entry.serviceName}.service" ]
+                ++ lib.optional (config.services ? k3s && config.services.k3s.enable) "k3s.service";
+            };
+          };
+        in
+        [
+          (mkSecret entry.caSecretName)
+          (mkSecret entry.certSecretName)
+          (mkSecret entry.keySecretName)
+        ])
+      perInstance));
+
+    users.users.etcd = {
+      isSystemUser = true;
+      group = "etcd";
+    };
+    users.groups.etcd = { };
+
+    systemd.tmpfiles.rules = map
+      (entry: "d ${entry.inst.dataDir} 0700 etcd etcd -")
+      perInstance;
+
+    networking.firewall.allowedTCPPorts = lib.unique (lib.flatten (map
+      (entry: [ entry.inst.clientPort entry.inst.peerPort ])
+      perInstance));
+
+    services.etcd = lib.mkMerge (map
+      (entry: lib.mkIf (entry.serviceName == "etcd") {
+        enable = true;
+        name = entry.inst.memberName;
+        dataDir = entry.inst.dataDir;
+        listenClientUrls = [ "https://${entry.inst.ip}:${toString entry.inst.clientPort}" ];
+        advertiseClientUrls = [ "https://${entry.inst.ip}:${toString entry.inst.clientPort}" ];
+        listenPeerUrls = [ "https://${entry.inst.ip}:${toString entry.inst.peerPort}" ];
+        initialAdvertisePeerUrls = [ "https://${entry.inst.ip}:${toString entry.inst.peerPort}" ];
+        initialCluster = entry.initialCluster;
+        initialClusterState = "new";
+        initialClusterToken = entry.inst.initialClusterToken;
+        clientCertAuth = true;
+        trustedCaFile = entry.caPath;
+        certFile = entry.certPath;
+        keyFile = entry.keyPath;
+        peerCertFile = entry.certPath;
+        peerKeyFile = entry.keyPath;
+        peerTrustedCaFile = entry.caPath;
+        peerClientCertAuth = true;
+      })
+      perInstance);
+
+    systemd.services = lib.listToAttrs (map
+      (entry: {
+        name = entry.serviceName;
+        value = {
+          description = lib.mkDefault "etcd member ${entry.inst.memberName}";
+          after = [ "network-online.target" entry.inst.nebulaService "sops-install-secrets.service" ];
+          wants = [ "network-online.target" entry.inst.nebulaService "sops-install-secrets.service" ];
+          wantedBy = [ "multi-user.target" ];
+          preStart = ''
+            install -d -m 0700 -o etcd -g etcd ${lib.escapeShellArg entry.inst.dataDir}
+          '';
+          serviceConfig = {
+            MemoryHigh = "192M";
+            MemoryMax = "256M";
+          } // lib.optionalAttrs (entry.serviceName != "etcd") {
+            Type = "notify";
+            User = "etcd";
+            Group = "etcd";
+            Restart = "on-failure";
+            ExecStart = lib.escapeShellArgs ([ "${pkgs.etcd}/bin/etcd" ] ++ entry.etcdFlags);
+          };
+        };
+      })
+      perInstance);
   };
 }

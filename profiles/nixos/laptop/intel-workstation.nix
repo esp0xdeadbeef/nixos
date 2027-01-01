@@ -13,6 +13,7 @@
     profiles.nixos.boot.secure-boot-tools
     profiles.nixos.boot.usb-removable
     profiles.nixos.desktop.i3
+    profiles.nixos.desktop.keyring
     profiles.nixos.desktop.sway
     profiles.nixos.hardware.clock-sync
     profiles.nixos.hardware.memory
@@ -34,7 +35,7 @@
     networkmanager.enable = true;
   };
 
-  security.pam.services.login.enableGnomeKeyring = true;
+  local.desktop.keyring.enable = true;
 
   sops.defaultSopsFile = relativeRepo.sourcePath "secrets/${name}-default.yaml";
 

@@ -17,13 +17,14 @@ let
 
   # Each environment deploys from its own branch of the service repository.
   # Promote a tested commit by moving the target branch forward.
+  # The preprod environment keeps the service repository's `staging` branch
+  # name; its SOPS document is secrets/k3s-cluster-staging.yaml. The testing
+  # environment runs on the separate testing trust-zone cluster, never here.
   envBranches = {
     staging = "staging";
-    testing = "main";
   };
   envOrder = [
     "staging"
-    "testing"
   ];
   envBranchAssignments = lib.concatStringsSep "\n" (
     map (env: "        [${env}]=${lib.escapeShellArg envBranches.${env}}") envOrder
@@ -39,15 +40,6 @@ let
       bootstrap_hash = { name = "staging_authentik_bootstrap_password_hash"; key = "authentik/bootstrap_password_hash"; };
       oidc_client_secret = { name = "staging_authentik_admin_app_oidc_client_secret"; key = "authentik/admin_app_oidc_client_secret"; };
       api_token = { name = "staging_authentik_admin_app_api_token"; key = "authentik/admin_app_api_token"; };
-    };
-    testing = {
-      sopsFile = "secrets/k3s-cluster-testing.yaml";
-      domains = { name = "testing_domains"; key = "domains"; };
-      secret_key = { name = "testing_authentik_secret_key"; key = "authentik/secret_key"; };
-      postgres_password = { name = "testing_authentik_postgres_password"; key = "authentik/postgres_password"; };
-      bootstrap_hash = { name = "testing_authentik_bootstrap_password_hash"; key = "authentik/bootstrap_password_hash"; };
-      oidc_client_secret = { name = "testing_authentik_admin_app_oidc_client_secret"; key = "authentik/admin_app_oidc_client_secret"; };
-      api_token = { name = "testing_authentik_admin_app_api_token"; key = "authentik/admin_app_api_token"; };
     };
   };
   envSecretFields = [
@@ -69,7 +61,6 @@ let
     envOrder;
   envSecretFiles = map (decl: config.sops.secrets.${decl.name}.path) envSecretDecls
     ++ [
-    config.sops.secrets.testing_providers_file.path
     config.sops.secrets.autopersist_provisioner_token.path
     config.sops.secrets.autopersist_registry_service_password.path
     config.sops.secrets.autopersist_registry_service_htpasswd.path
@@ -90,7 +81,6 @@ let
             "export ${up}_AUTHENTIK_OIDC_CLIENT_SECRET_FILE=${lib.escapeShellArg config.sops.secrets.${spec.oidc_client_secret.name}.path}"
             "export ${up}_AUTHENTIK_API_TOKEN_FILE=${lib.escapeShellArg config.sops.secrets.${spec.api_token.name}.path}"
           ]
-            ++ lib.optional (env == "testing") "export TESTING_PROVIDERS_FILE=${lib.escapeShellArg config.sops.secrets.testing_providers_file.path}"
           )
       )
       envSecretSpecs
@@ -215,6 +205,7 @@ let
             export GIT_TERMINAL_PROMPT=0
 
             rc=0
+            # shellcheck disable=SC2043
             for env in ${envOrderString}; do
               if ! deploy_environment "$env"; then
                 echo "autopersist: deployment failed for $env" >&2
@@ -309,18 +300,6 @@ in
       path = "/run/secrets/autopersist-registry-service-htpasswd";
       restartUnits = [ "autopersist-sync.service" ];
     };
-    testing_providers_file = {
-      sopsFile = relativeRepo.sourcePath "secrets/k3s-autopersist-providers-testing.json";
-      key = "";
-      format = "json";
-      owner = "root";
-      group = "root";
-      mode = "0400";
-      path = "/run/secrets/autopersist-providers-testing.json";
-      restartUnits = [
-        "autopersist-sync.service"
-      ];
-    };
     "web_domains" = {
       sopsFile = relativeRepo.sourcePath "secrets/k3s-cluster.yaml";
       key = "domains/web";
@@ -362,8 +341,7 @@ in
     {
       echo 'mirrors:'
       for spec in \
-        ${lib.escapeShellArg "staging-admin:${config.sops.secrets.staging_domains.path}"} \
-        ${lib.escapeShellArg "testing-admin:${config.sops.secrets.testing_domains.path}"}; do
+        ${lib.escapeShellArg "staging-admin:${config.sops.secrets.staging_domains.path}"}; do
         namespace="''${spec%%:*}"
         domain_file="''${spec#*:}"
         [ -r "$domain_file" ] || continue

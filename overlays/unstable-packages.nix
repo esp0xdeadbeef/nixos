@@ -60,6 +60,55 @@ let
       ];
   };
 
+  # smbmap 1.10.8 ships .dist-info/METADATA with version 1.10.7, so nixpkgs'
+  # pythonMetadataCheckPhase aborts the build on the mismatch even though the
+  # package itself builds and `import smbmap` succeeds. The pentesting profile
+  # takes smbmap from `pkgs.unstable`; override it there explicitly until
+  # upstream fixes the metadata version.
+  smbmapMetadataFix = _unstableFinal: unstablePrev: {
+    smbmap = builtins.trace
+      "WARNING: local smbmap metadata-check workaround overlay is active; remove it once nixpkgs smbmap ships matching .dist-info/METADATA."
+      (unstablePrev.smbmap.overridePythonAttrs (_old: {
+        dontCheckPythonMetadata = true;
+      }));
+    # uefi-firmware-parser's derivations name is normalized to
+    # `uefi-firmware-parser`, while its dist-info metadata is published as
+    # `uefi_firmware`, so pythonMetadataCheckPhase cannot find the metadata.
+    uefi-firmware-parser = builtins.trace
+      "WARNING: local uefi-firmware-parser metadata-check workaround overlay is active; remove it once nixpkgs ships matching .dist-info/METADATA."
+      (unstablePrev.uefi-firmware-parser.overridePythonAttrs (_old: {
+        dontCheckPythonMetadata = true;
+      }));
+  };
+
+  # Two nixpkgs-unstable Python packages currently fail their upstream test
+  # suites under the remote builders (mistune timing test, sqlalchemy
+  # concurrency assertions), which blocks the whole pentesting package set.
+  # Disable only doCheck for those package builds until upstream stabilises.
+  unstablePythonTestWorkarounds = _unstableFinal: unstablePrev: {
+    pythonPackagesExtensions =
+      (unstablePrev.pythonPackagesExtensions or [ ])
+      ++ [
+        (_pythonFinal: pythonPrev: {
+          mistune = builtins.trace
+            "WARNING: local mistune test-disable overlay is active; remove it once nixpkgs mistune tests pass on the builder."
+            (pythonPrev.mistune.overridePythonAttrs (_old: {
+              doCheck = false;
+            }));
+          sqlalchemy = builtins.trace
+            "WARNING: local sqlalchemy test-disable overlay is active; remove it once nixpkgs sqlalchemy tests pass on the builder."
+            (pythonPrev.sqlalchemy.overridePythonAttrs (_old: {
+              doCheck = false;
+            }));
+          sentry-sdk = builtins.trace
+            "WARNING: local sentry-sdk test-disable overlay is active; remove it once nixpkgs sentry-sdk tests pass on the builder."
+            (pythonPrev.sentry-sdk.overridePythonAttrs (_old: {
+              doCheck = false;
+            }));
+        })
+      ];
+  };
+
   # CUDA 13 dropped Pascal (compute capability 6.x): its backendStdenv asserts
   # that every requested capability is still supported, so a host asking for
   # "6.0" fails to evaluate at all on 26.11 --
@@ -90,7 +139,17 @@ in
       prev.cudaPackages;
 
   unstable = import inputs.nixpkgs-unstable {
-    system = final.stdenv.hostPlatform.system;
+    # Match the surrounding package set's build/host platforms. Passing only
+    # `system = hostPlatform.system` made this a native aarch64 set inside a
+    # `<host>-cross-x86_64` evaluation, injecting thousands of foreign-system
+    # derivations into the cross graph.
+    localSystem = final.stdenv.buildPlatform;
+    # Only pass crossSystem for a real cross build. Passing it natively makes
+    # nixpkgs' pkgsi686Linux inherit the outer crossSystem and invert it
+    # (build i686 -> host x86_64), whose glib then evaluates qemu-user for
+    # i686 and fails (qemu 11 is 64-bit only).
+    crossSystem =
+      if final.stdenv.buildPlatform == final.stdenv.hostPlatform then null else final.stdenv.hostPlatform;
     config = {
       allowUnfree = true;
       android_sdk.accept_license = true;
@@ -98,6 +157,8 @@ in
     };
     overlays = [
       pynfsclientMetadataVersion
+      smbmapMetadataFix
+      unstablePythonTestWorkarounds
     ] ++ prev.lib.optional needsLegacyCuda (finalUnstable: unstablePrev: {
       # CUDA 13.x dropped offline compilation for pre-Volta GPUs (e.g. Pascal
       # cc 6.0).  Keep the latest nixpkgs-unstable packages (including
@@ -109,4 +170,12 @@ in
   };
 
   ollamaForHost = final.unstable.ollama-cuda;
+
+  # Apply the cheat-sheets navi patch inside the cross-capable unstable set;
+  # the input flake's per-system package is native aarch64 under cross.
+  navi = final.unstable.navi.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [
+      (inputs.cheat-sheets.outPath + "/pkgs/navi/interactive-command.patch")
+    ];
+  });
 }

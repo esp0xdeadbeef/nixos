@@ -96,16 +96,75 @@ changes_prod_image_pin() {
   return 1
 }
 
+# Canonical JSON of a lock tree-ish's production closure: every *prod* root
+# input plus every node reachable from it. The empty tree has an empty closure.
+lock_prod_closure() {
+  local spec=$1 content
+  content=$(git -C "$repo_root" show "$spec:flake.lock" 2>/dev/null || true)
+  [ -n "$content" ] || content='{}'
+  printf '%s' "$content" | python3 -c '
+import json, sys
+
+data = json.load(sys.stdin)
+nodes = data.get("nodes") or {}
+root_inputs = (nodes.get(data.get("root")) or {}).get("inputs") or {}
+protected_roots = {name: ref for name, ref in root_inputs.items() if "prod" in name}
+
+
+def resolve(ref):
+    if isinstance(ref, str):
+        return ref
+    if not isinstance(ref, list) or not ref:
+        return None
+    head = root_inputs.get(ref[0])
+    if isinstance(head, list):
+        head = head[0] if head else None
+    node = head if isinstance(head, str) else None
+    for part in ref[1:]:
+        if not isinstance(node, str):
+            return None
+        inputs = (nodes.get(node) or {}).get("inputs") or {}
+        nxt = inputs.get(part)
+        if nxt is None:
+            return None
+        node = nxt if isinstance(nxt, str) else (nxt[0] if isinstance(nxt, list) and nxt else None)
+    return node
+
+
+closure = set()
+stack = [resolve(ref) for ref in protected_roots.values()]
+while stack:
+    name = stack.pop()
+    if not isinstance(name, str) or name in closure or name not in nodes:
+        continue
+    closure.add(name)
+    for value in (nodes[name].get("inputs") or {}).values():
+        target = resolve(value)
+        if target:
+            stack.append(target)
+
+print(json.dumps(
+    {"roots": protected_roots, "closure": {name: nodes[name] for name in sorted(closure)}},
+    sort_keys=True,
+))
+'
+}
+
 # flake.nix/flake.lock are only protected for *-prod / *-legacy-prod changes;
-# an unrelated edit elsewhere in them is not this gate's business.
+# an unrelated edit elsewhere in them is not this gate's business. flake.lock
+# is compared semantically: pruning duplicate lock nodes shifts raw diff
+# alignment and shows unchanged prod entries as removed/re-added.
 flake_only_prod_change() {
-  local rev=$1
-  local diff
-  diff=$(git -C "$repo_root" show --unified=0 --format= "$rev" -- flake.nix flake.lock 2>/dev/null || true)
-  [ -z "$diff" ] && return 1
-  # Protected iff the changed lines mention a prod/legacy-prod input or pin.
-  printf '%s\n' "$diff" | grep -qE '^[+-].*(prod|legacy-prod)' && return 0
-  return 1
+  local base=$1 tip=$2
+  local diff old_snapshot new_snapshot
+  diff=$(git -C "$repo_root" diff --unified=0 "$base" "$tip" -- flake.nix 2>/dev/null || true)
+  if [ -n "$diff" ] && printf '%s\n' "$diff" | grep -qE '^[+-].*(prod|legacy-prod)'; then
+    return 0
+  fi
+  old_snapshot=$(lock_prod_closure "$base")
+  new_snapshot=$(lock_prod_closure "$tip")
+  [ "$old_snapshot" = "$new_snapshot" ] && return 1
+  return 0
 }
 
 approved_files=()
@@ -171,10 +230,9 @@ case "$mode" in
         fi
         # flake.nix/flake.lock only trip the gate for prod-pin changes.
         if [ "$path" = "flake.nix" ] || [ "$path" = "flake.lock" ]; then
-          flake_only_prod_change "$staged_tree" || continue
-        else
-          is_approved_file "$path" && continue
+          flake_only_prod_change HEAD "$staged_tree" || continue
         fi
+        is_approved_file "$path" && continue
         offending+=("$path")
       fi
     done
@@ -191,7 +249,7 @@ case "$mode" in
         [ -n "$path" ] || continue
         is_protected "$path" || continue
         if [ "$path" = "flake.nix" ] || [ "$path" = "flake.lock" ]; then
-          flake_only_prod_change "$rev" || continue
+          flake_only_prod_change "${rev}^" "$rev" || continue
         fi
         offending+=("$rev:$path")
       done < <(git -C "$repo_root" show --name-only --format= "$rev" 2>/dev/null || true)

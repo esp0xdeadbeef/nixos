@@ -15,6 +15,8 @@ in
   agentsAll = import (module "profiles/home-manager/agents-all.nix");
   claudeCode = import (module "profiles/home-manager/claude-code.nix");
   deepseek = import (module "profiles/home-manager/deepseek.nix");
+  pi = import (module "profiles/home-manager/pi.nix");
+  piModels = import (module "profiles/home-manager/pi-models.nix");
 
   desktop = {
     windowManager = import (module "profiles/home-manager/desktop/window-manager.nix");

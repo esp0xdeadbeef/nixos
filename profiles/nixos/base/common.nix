@@ -58,7 +58,7 @@
   environment.systemPackages = with pkgs; [
     age
     curl
-    dig
+    dnsutils
     git
     jq
     lsof

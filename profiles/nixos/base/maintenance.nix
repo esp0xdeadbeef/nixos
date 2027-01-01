@@ -33,6 +33,14 @@
         "--accept-flake-config"
         "--impure"
         "--no-write-lock-file"
+      ] ++ lib.optionals config.local.nix.autoUpgrade.crossBuild [
+        # Do not re-exec into the built system's nixos-rebuild. That binary is
+        # host-platform (aarch64) even when the graph was compiled on x86_64;
+        # re-exec'ing it on an x86_64 building host needs qemu-aarch64. The
+        # correct environment variable is `_NIXOS_REBUILD_REEXEC`, not
+        # `NIXOS_REBUILD_REEXEC_ENV`. Also skipped on the aarch64 target, where
+        # the extra nixos-rebuild build would be pointless.
+        "--no-reexec"
       ];
       dates = "4:30";
       randomizedDelaySec = "15min";

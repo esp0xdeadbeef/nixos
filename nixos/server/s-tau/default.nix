@@ -15,6 +15,7 @@ let
 in
 {
   imports = [
+    profiles.nixos.ssh.s-agents-authorized-keys
     profiles.nixos.boot.lanzaboote
     profiles.nixos.nix.prebuild-authority
     profiles.nixos.server.dell-vm-host
@@ -26,6 +27,8 @@ in
     profiles.nixos.virtualization.pci-passthrough
     profiles.nixos.nix.remote-builder-server
     profiles.nixos.backup.nas-mirror
+    profiles.nixos.backup.offsite-push
+    profiles.nixos.mail.status-report
 
     ./libvirt.nix
     ./k3s-guest-identity.nix
@@ -52,15 +55,35 @@ in
     mode = "0400";
   };
 
+  # Per-machine status updates go from this host's own mailbox to the
+  # SOPS-resolved issue inbox; no central SSH/root probe from s-agents.
+  local.mail.statusReport = {
+    enable = true;
+    checks = [
+      {
+        id = "failed-systemd-units";
+        kind = "command_output_empty";
+        command = [ "systemctl" "--failed" "--no-legend" "--plain" ];
+        timeout = 30;
+      }
+      {
+        id = "vm-fleet";
+        kind = "command_output_empty";
+        command = [ "/run/current-system/sw/bin/nixos-shell-vm-fleet-check" ];
+        timeout = 120;
+      }
+    ];
+  };
+
   local.k3sGuestImageBuilder = {
     enable = true;
-    guest = "s-k3s-tau";
+    guests = [ "s-k3s-tau" "s-k3s-tau-prod" "s-k3s-tau-testing" ];
+    webGuests = [ "s-k3s-tau-prod" ];
   };
 
   local.nix.remoteBuilderServer = {
     enable = true;
     cacheSigningKeyFile = config.sops.secrets.nix-cache-signing-key.path;
-    emulateSystems = [ "aarch64-linux" ];
     clients = {
       l-envil.keys = sshKeys.trustedKeysFor "remote-builder/l-envil";
       l-esp.keys = sshKeys.trustedKeysFor "remote-builder/l-esp";
@@ -126,6 +149,22 @@ in
   # The guests' /persist is a subdirectory of this host's /persist, so the
   # snapshot reads it directly. The mail spool and the k3s control-plane state
   # are the two things here that cannot be rebuilt from the repository.
+  local.backup.offsite = {
+    enable = true;
+    target = "100.64.0.15";
+    port = 48730;
+    sources = [
+      {
+        name = "s-k3s-tau-snapshots";
+        path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/server/db/snapshots";
+      }
+      {
+        name = "s-k3s-tau-prod-snapshots";
+        path = "/persist/vm-persists/s-k3s-tau-prod/var/lib/rancher/k3s/server/db/snapshots";
+      }
+    ];
+  };
+
   local.backup.nasMirror = {
     enable = true;
     sources = [
@@ -134,6 +173,11 @@ in
         path = "/persist/vm-persists/s-k3s-tau/var/lib/rancher/k3s/server";
         # The datastore is external etcd; the k3s-etcd-snapshot timer writes
         # consistent etcd snapshots under db/snapshots/, which stay included.
+      }
+      {
+        name = "s-k3s-tau-prod/k3s-server";
+        path = "/persist/vm-persists/s-k3s-tau-prod/var/lib/rancher/k3s/server";
+        # Production cluster server state + its daily external-etcd snapshots.
       }
       {
         name = "s-k3s-tau/mail";

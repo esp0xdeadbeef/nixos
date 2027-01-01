@@ -112,7 +112,9 @@ let
             automountServiceAccountToken = true;
             hostNetwork = true;
             dnsPolicy = "ClusterFirstWithHostNet";
-            nodeSelector.ingress-node = "true";
+            nodeSelector = {
+              ingress-node = "true";
+            };
             tolerations = [
               { key = "ingress"; operator = "Exists"; effect = "NoSchedule"; }
             ];

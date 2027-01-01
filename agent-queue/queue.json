@@ -1,0 +1,22 @@
+{
+  "tasks": [
+    {
+      "id": "p0-s-sigma-host-recover-via-ipv6-linklocal",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "EMERGENCY RECOVERY (operator directive): prod router VM `s-router-neon-prod` was explicitly stopped on s-sigma; this cut s-sigma mgmt/s-agents IPv4 reachability. Restore access from THIS s-agents VM via the IPv6 link-local L2 on host bridge vmbr4 / eth0, then start the prod VM again. Work in the nixos worktree; do NOT touch protected prod-network/prod or prod-network/current, do NOT edit authorized_keys, do NOT reboot, and only start the existing `s-router-neon-prod-vm.service` on the host.\n\n1) Run `ip -br addr; ip -6 addr show dev eth0; ip -6 route; ping -6 -c 2 -W 1 -I eth0 ff02::1 || true; ip -6 neigh show dev eth0`. Find a fe80:: neighbor that is not self (host bridge vmbr4).\n2) Try SSH to that neighbor: `ssh -6 -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/s-sigma-ll-known -o IdentitiesOnly=yes -i $HOME/.ssh/id_ed25519 deadbeef@fe80::...%eth0 'hostname; readlink -f /run/current-system; systemctl is-active s-router-neon-prod-vm.service || true'`. Also try `/persist/root/.ssh/id_ed25519` and `root@...` if needed.\n3) If host SSH works: `sudo -n systemctl start s-router-neon-prod-vm.service`; sleep 5; `sudo -n vm-status s-router-neon-prod | head -80`. Also open a backup reverse forward on s-gamma: resolve target from `secrets/s-gamma-runtime.yaml` `meet.hostname` stripped of `meet.` (fail closed if empty; never print target), then `nohup ssh -i $HOME/.ssh/id_ed25519 -o IdentitiesOnly=yes -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -R 127.0.0.1:2223:192.168.1.98:22 root@$SG >/tmp/s-agents-to-s-sigma-2223.log 2>&1 &`. Do NOT touch the existing 2222 process.\n4) Commit `docs/s-sigma-host-ipv6-recovery.md` with non-secret evidence: link-local neighbor found yes/no, auth identity/result, prod VM service active state and image store hash, port 2223 listener status. Never print/commit private domain/IP/SOPS values. If host is unreachable, record exact error class/output (redacted) and report clearly.",
+      "acceptance": "A committed doc `docs/s-sigma-host-ipv6-recovery.md` records the exact non-secret evidence: link-local discovery attempt on eth0 (redacted address), SSH attempt result to s-sigma host, whether `s-router-neon-prod-vm.service` was started, its active state, and whether reverse forward 2223 exists on s-gamma. No private domain/IP/secret values are committed; existing port 2222 process is untouched; no protected prod-network paths changed.",
+      "acceptance_checks": [
+        "IPv6 link-local neighbor discovery attempted from s-agents eth0",
+        "SSH to s-sigma host attempted via link-local with documented result",
+        "If host reachable: s-router-neon-prod-vm.service started and active",
+        "If host reachable: reverse forward 2223 to s-sigma opened and s-gamma listener verified",
+        "No private domain/IP/SOPS values printed or committed; existing 2222 untouched; no protected paths changed"
+      ]
+    }
+  ]
+}

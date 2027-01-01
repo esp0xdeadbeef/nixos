@@ -11,7 +11,10 @@ let
   sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
+  local.ssh.authorizedKeysCleanup.enable = true;
+
   imports = [
+    profiles.nixos.ssh.authorized-keys-cleanup
     (relativeRepo.module "library/10-vms/nixos-shell-vm/1-helpers/nixos-shell-select.nix")
     profiles.nixos.nix.flake-inputs
     profiles.nixos.nixpkgs.allow-unfree
@@ -28,7 +31,7 @@ in
 
   services.openssh.enable = true;
   users.users.root.openssh.authorizedKeys.keys =
-    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" ];
+    sshKeys.trustedKeysForAll [ "l-portal" "l-esp" "s-agents" ];
 
   users.users.deadbeef = {
     isNormalUser = true;

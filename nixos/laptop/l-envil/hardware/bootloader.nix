@@ -24,8 +24,7 @@
   # profiles.nixos.boot.lanzaboote, which sets it only on releases that still
   # have the option -- on 26.11 the scripted initrd is gone and defining it is a
   # hard evaluation error.
-  boot.initrd.systemd.tpm2.enable = true;
-  systemd.tpm2.enable = true;
+  local.boot.tpm2.enable = true;
 
   # System packages for Secure Boot debugging
   environment.systemPackages = with pkgs; [

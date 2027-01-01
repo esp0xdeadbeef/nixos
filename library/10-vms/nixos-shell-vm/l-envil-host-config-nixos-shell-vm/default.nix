@@ -19,6 +19,7 @@
     inputs.home-manager.nixosModules.home-manager
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.core
+    profiles.nixos.desktop.keyring
     profiles.nixos.shell.zsh-prompt
     profiles.nixos.nixpkgs.allow-unfree
     (relativeRepo.module "modules/nixos/local-users.nix")
@@ -105,7 +106,7 @@
   time.timeZone = "Europe/Amsterdam";
 
   #networking.networkmanager.enable = true;
-  security.pam.services.login.enableGnomeKeyring = true;
+  local.desktop.keyring.enable = true;
   local.shell.zshPrompt.enable = true;
 
   # TODO: Configure your system-wide user settings (groups, etc), add more users as needed.

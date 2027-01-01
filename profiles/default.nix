@@ -16,12 +16,14 @@
       clevis-tang-unlock = import ./nixos/boot/clevis-tang-unlock.nix;
       lanzaboote = import ./nixos/boot/lanzaboote.nix;
       secure-boot-tools = import ./nixos/boot/secure-boot-tools.nix;
+      tpm2 = import ./nixos/boot/tpm2.nix;
       usb-removable = import ./nixos/boot/usb-removable.nix;
     };
     desktop = {
       common = import ./nixos/desktop/common.nix;
       gnome = import ./nixos/desktop/gnome.nix;
       i3 = import ./nixos/desktop/i3.nix;
+      keyring = import ./nixos/desktop/keyring.nix;
       sway = import ./nixos/desktop/sway.nix;
     };
     gaming = {
@@ -29,11 +31,19 @@
     };
     backup = {
       nas-mirror = import ./nixos/backup/nas-mirror.nix;
+      offsite-push = import ./nixos/backup/offsite-push.nix;
+      offsite-target = import ./nixos/backup/offsite-target.nix;
     };
     containers = {
       etcd = import ./nixos/containers/etcd.nix;
       firefox-vnc = import ./nixos/containers/firefox-vnc.nix;
       k3s = import ./nixos/containers/k3s.nix;
+      k3s-clusters = import ./nixos/containers/k3s-clusters.nix;
+      k3s-guest = import ./nixos/containers/k3s-guest.nix;
+      lxd-node = import ./nixos/containers/lxd-node.nix;
+      k3s-contexts = import ./nixos/containers/k3s-contexts.nix;
+      k3s-supply = import ./nixos/containers/k3s-supply.nix;
+      k3s-supply-layer = import ./nixos/containers/k3s-supply-layer.nix;
       nixos-container = import ./nixos/containers/nixos-container;
     };
     editors = {
@@ -70,27 +80,36 @@
       memory = import ./nixos/hardware/memory.nix;
     };
     ssh = {
+      authorized-keys-cleanup = import ./nixos/ssh/authorized-keys-cleanup.nix;
       deadbeef-authorized-keys = import ./nixos/ssh/deadbeef-authorized-keys.nix;
+      s-agents-authorized-keys = import ./nixos/ssh/s-agents-authorized-keys.nix;
       password-login = import ./nixos/ssh/password-login.nix;
     };
     network = {
       cobalt-wifi-client = import ./nixos/network/cobalt-wifi-client.nix;
       nebula-lighthouse = import ./nixos/network/nebula-lighthouse.nix;
       nebula-mesh = import ./nixos/network/nebula-mesh.nix;
+      nebula-clusters = import ./nixos/network/nebula-clusters.nix;
       nebula-cluster = import ./nixos/network/nebula-cluster.nix;
-      nebula-prod-cluster = import ./nixos/network/nebula-prod-cluster.nix;
+      edge-ingress = import ./nixos/network/edge-ingress.nix;
+      edge-deploy-target = import ./nixos/network/edge-deploy-target.nix;
       private = import ./nixos/network/private.nix;
       router-vlan2-runtime-contract = import ./nixos/network/router-vlan2-runtime-contract.nix;
       workstation = import ./nixos/network/workstation.nix;
     };
     mail = {
       classifier = import ./nixos/mail/classifier;
+      lane = import ./nixos/mail/lane.nix;
       mailbox-sets = import ./nixos/mail/mailbox-sets.nix;
       server = import ./nixos/mail/server;
+      status-digest = import ./nixos/mail/status-digest.nix;
+      status-report = import ./nixos/mail/status-report.nix;
     };
     web = {
+      portal = import ./nixos/web/portal.nix;
       redirect-domains = import ./nixos/web/redirect-domains.nix;
       server = import ./nixos/web/server;
+      tax-share = import ./nixos/web/tax-share.nix;
     };
     server = {
       dell = import ./nixos/server/dell.nix;
@@ -159,13 +178,14 @@
       default = import ./nixos/laptop;
       dock = import ./nixos/laptop/dock.nix;
       intel-workstation = import ./nixos/laptop/intel-workstation.nix;
+      display-layout = import ./nixos/laptop/display-layout.nix;
       monitor-layouts = import ./nixos/laptop/monitor-layouts.nix;
       power = import ./nixos/laptop/power.nix;
-      xlayoutdisplay-hotplug = import ./nixos/laptop/xlayoutdisplay-hotplug.nix;
     };
     vm-host = {
       nixos-shell = import ./nixos/vm-host/nixos-shell;
     };
+    testing-lane = import ./nixos/testing-lane.nix;
     nixos-shell-host = {
       autologin = import ./nixos/nixos-shell-host/autologin.nix;
       common = import ./nixos/nixos-shell-host/common.nix;
@@ -176,6 +196,7 @@
       android-emulator = import ./nixos/workstation/android-emulator.nix;
       binary-exploitation = import ./nixos/workstation/binary-exploitation.nix;
       full = import ./nixos/workstation/full.nix;
+      packet-capture = import ./nixos/workstation/packet-capture.nix;
       password-cracking = import ./nixos/workstation/password-cracking.nix;
       pentest-cleanup = import ./nixos/workstation/pentest-cleanup.nix;
       pentesting = import ./nixos/workstation/pentesting.nix;
@@ -199,6 +220,8 @@
     agents-all = import ./home-manager/agents-all.nix;
     claude-code = import ./home-manager/claude-code.nix;
     deepseek = import ./home-manager/deepseek.nix;
+    pi = import ./home-manager/pi.nix;
+    piModels = import ./home-manager/pi-models.nix;
     sops-install = import ./home-manager/sops-install.nix;
   };
 }

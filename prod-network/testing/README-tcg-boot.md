@@ -32,7 +32,7 @@ boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
 — a root-owned, persistent host change. The script deliberately avoids it.
 
-It also does not use `br-cobalt-lan` / `br-cobalt-wan`, which exist only on
+It also does not use the rendered `br-lan-trunk` / `br-cobalt-wan` bridges, which exist only on
 s-nodus.
 
 ## What it does
@@ -123,5 +123,5 @@ Caveats learned the hard way:
   Which means: if you stop prod and your restore path fails, nothing brings it
   back. Keep the watcher running and restore with
   `systemctl start s-router-cobalt-prod-vm.service`.
-- `br-cobalt-lan` / `br-cobalt-wan` are shared with prod. Only one cobalt
+- `br-lan-trunk` / `br-cobalt-wan` are shared with prod. Only one cobalt
   router can run at a time.

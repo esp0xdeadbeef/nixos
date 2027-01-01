@@ -16,7 +16,10 @@ let
   sshKeys = import (relativeRepo.sourceModule "library/ssh-keys.nix") { inherit lib relativeRepo; };
 in
 {
+  local.ssh.authorizedKeysCleanup.enable = true;
+
   imports = [
+    profiles.nixos.ssh.authorized-keys-cleanup
     (modulesPath + "/profiles/qemu-guest.nix")
 
     profiles.nixos.impermanence.module
@@ -113,6 +116,7 @@ in
   users.users = {
     root = {
       hashedPassword = "!";
+      openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "s-agents";
     };
 
     deadbeef = {
@@ -120,7 +124,7 @@ in
       hashedPasswordFile = config.sops.secrets.deadbeef-passwd.path;
       extraGroups = [ "wheel" ];
 
-      openssh.authorizedKeys.keys = sshKeys.trustedKeysFor "l-envil-llm-jail";
+      openssh.authorizedKeys.keys = sshKeys.trustedKeysForAll [ "l-envil-llm-jail" "s-agents" ];
 
       shell = pkgs.zsh;
     };

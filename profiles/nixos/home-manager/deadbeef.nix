@@ -31,6 +31,11 @@
   };
 
   config.home-manager = {
+    # Use the system package set. The default re-imports nixpkgs with
+    # nixpkgs.system = hostPlatform.system, so on `<host>-cross-x86_64` it
+    # instantiates native aarch64 home packages instead of the cross
+    # x86_64-buildable graph (foreign derivations in the cross closure).
+    useGlobalPkgs = true;
     backupFileExtension = "hm-backup";
 
     sharedModules = [

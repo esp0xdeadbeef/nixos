@@ -22,6 +22,36 @@
 }:
 let
   hostName = config.networking.hostName;
+  etcdCluster = config.local.k3s.etcdCluster;
+  clusterBuildHost = {
+    preprod = "s-k3s-tau";
+    prod = "s-k3s-tau-prod";
+  }.${etcdCluster};
+  relayHost = {
+    preprod = "100.66.0.40";
+    prod = "100.67.0.40";
+  }.${etcdCluster};
+  isProdMail = etcdCluster == "prod";
+  mailSopsFile =
+    if isProdMail then
+      relativeRepo.sourcePath "secrets/k3s-mail-prod.yaml"
+    else
+      relativeRepo.sourcePath "secrets/k3s-mail.yaml";
+  mailboxSetNames =
+    if isProdMail then
+      profiles.mail.inventory.edgeMailboxSets
+    else
+      profiles.mail.inventory.clusterMailboxSets;
+  mailAccountNames =
+    if isProdMail then
+      profiles.mail.inventory.hostedMailAccounts
+    else
+      [
+        "mail-account-001"
+        "mail-account-002"
+        "mail-account-003"
+        "mail-account-004"
+      ];
   postfixPkg = config.services.postfix.package;
   dovecotPkg = config.services.dovecot2.package;
 
@@ -61,6 +91,11 @@ let
     pkgs.openssl
     pkgs.shadow
     pkgs.util-linux
+    pkgs.gnutar
+    pkgs.gzip
+    pkgs.acl
+    pkgs.attr
+    pkgs.rspamd
   ];
 
   virtualMailUid = 993;
@@ -88,6 +123,31 @@ let
     install -d -m 0700 -o postfix -g postfix /var/lib/postfix/data
     install -d -m 0770 -o virtualMail -g virtualMail /var/lib/dovecot/db
     install -d -m 0755 -o root -g root /var/lib/mail/tls
+    install -d -m 0755 -o root -g root /var/dkim
+    install -d -m 0755 -o rspamd -g rspamd /run/rspamd
+    install -d -m 0700 -o rspamd -g rspamd /var/lib/rspamd
+
+    # DKIM material comes from the migrated mail state; preprod/testing may
+    # generate a persistent test key, but the production workload must never
+    # silently invent a replacement that no DNS record publishes.
+    if [ ! -s /var/dkim/mail.key ]; then
+      for key in /var/dkim/*.mail.key; do
+        [ -e "$key" ] || continue
+        cp -a "$key" /var/dkim/mail.key
+        break
+      done
+    fi
+    if [ ! -s /var/dkim/mail.key ]; then
+      if [ ${if isProdMail then "0" else "1"} -eq 1 ]; then
+        ${pkgs.openssl}/bin/openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+          -out /var/dkim/mail.key 2>/dev/null
+      else
+        echo "rspamd: no migrated DKIM key in /var/dkim/mail.key" >&2
+        exit 1
+      fi
+    fi
+    chown rspamd:rspamd /var/dkim/mail.key
+    chmod 0400 /var/dkim/mail.key
 
     if [ ! -s /var/lib/mail/tls/cert.pem ] || [ ! -s /var/lib/mail/tls/key.pem ]; then
       ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 397 \
@@ -120,6 +180,27 @@ let
       exit 1
     fi
 
+    ${pkgs.util-linux}/bin/setpriv --reuid=rspamd --regid=rspamd --groups=13 -- \
+      ${pkgs.rspamd}/bin/rspamd -c /etc/rspamd/rspamd.conf -f &
+    rspamd_pid=$!
+    for _ in $(seq 1 60); do
+      if [ -S /run/rspamd/rspamd-milter.sock ]; then
+        break
+      fi
+      if ! kill -0 "$rspamd_pid" 2>/dev/null; then
+        echo "rspamd exited before the milter socket was ready" >&2
+        wait "$rspamd_pid" || true
+        kill "$dovecot_pid" 2>/dev/null || true
+        exit 1
+      fi
+      sleep 1
+    done
+    if [ ! -S /run/rspamd/rspamd-milter.sock ]; then
+      echo "rspamd milter socket did not appear" >&2
+      kill "$rspamd_pid" "$dovecot_pid" 2>/dev/null || true
+      exit 1
+    fi
+
     ${postfixPkg}/bin/postfix start
     master_pid_file=/var/lib/postfix/queue/pid/master.pid
     for _ in $(seq 1 30); do
@@ -131,13 +212,14 @@ let
     if [ ! -s "$master_pid_file" ]; then
       echo "postfix master pid file did not appear" >&2
       ${postfixPkg}/bin/postfix stop || true
-      kill "$dovecot_pid" 2>/dev/null || true
+      kill "$rspamd_pid" "$dovecot_pid" 2>/dev/null || true
       exit 1
     fi
 
     cleanup() {
       ${postfixPkg}/bin/postfix stop >/dev/null 2>&1 || true
-      kill "$dovecot_pid" 2>/dev/null || true
+      kill "$rspamd_pid" "$dovecot_pid" 2>/dev/null || true
+      wait "$rspamd_pid" 2>/dev/null || true
       wait "$dovecot_pid" 2>/dev/null || true
       exit 0
     }
@@ -147,13 +229,20 @@ let
       if ! kill -0 "$dovecot_pid" 2>/dev/null; then
         echo "dovecot exited" >&2
         ${postfixPkg}/bin/postfix stop >/dev/null 2>&1 || true
+        kill "$rspamd_pid" 2>/dev/null || true
+        exit 1
+      fi
+      if ! kill -0 "$rspamd_pid" 2>/dev/null; then
+        echo "rspamd exited" >&2
+        ${postfixPkg}/bin/postfix stop >/dev/null 2>&1 || true
+        kill "$dovecot_pid" 2>/dev/null || true
         exit 1
       fi
       if [ -r "$master_pid_file" ]; then
         master_pid=$(cat "$master_pid_file" 2>/dev/null || true)
         if [ -n "$master_pid" ] && ! kill -0 "$master_pid" 2>/dev/null; then
           echo "postfix master exited" >&2
-          kill "$dovecot_pid" 2>/dev/null || true
+          kill "$rspamd_pid" "$dovecot_pid" 2>/dev/null || true
           exit 1
         fi
       fi
@@ -171,6 +260,7 @@ let
     ln -s ${dovecotConf} $out/etc/dovecot/dovecot.conf
     ln -s ${nsswitchConf} $out/etc/nsswitch.conf
     ln -s ${servicesEtc} $out/etc/services
+    ln -s ${config.environment.etc.rspamd.source} $out/etc/rspamd
 
     cat > $out/etc/passwd <<'EOF'
     root:x:0:0:root:/root:/bin/sh
@@ -245,6 +335,11 @@ let
       name = "mail-data";
       mountPath = "/var/lib/mail";
       subPath = "mail";
+    }
+    {
+      name = "mail-data";
+      mountPath = "/var/dkim";
+      subPath = "dkim";
     }
   ];
 
@@ -412,36 +507,27 @@ in
   };
 
   config = lib.mkMerge [
-    # The image is built once from the canonical s-k3s-tau evaluation. Sigma
-    # loads that exact derivation instead of rebuilding a second (possibly
-    # hostname-different) image under the same tag.
-    (lib.mkIf (name == "s-k3s-tau") {
+    # Each cluster builds its image once on its canonical tau server; the other
+    # server loads that exact derivation instead of rebuilding a second
+    # (possibly hostname-different) image under the same tag.
+    (lib.mkIf (name == clusterBuildHost) {
       local.k3sMail.image = mailImage;
       local.k3sMail.tag = imageTag;
     })
-    (lib.mkIf (name != "s-k3s-tau") {
-      local.k3sMail.image = self.nixosConfigurations.s-k3s-tau.config.local.k3sMail.image;
-      local.k3sMail.tag = self.nixosConfigurations.s-k3s-tau.config.local.k3sMail.tag;
+    (lib.mkIf (name != clusterBuildHost) {
+      local.k3sMail.image = self.nixosConfigurations.${clusterBuildHost}.config.local.k3sMail.image;
+      local.k3sMail.tag = self.nixosConfigurations.${clusterBuildHost}.config.local.k3sMail.tag;
     })
     {
       local.mail.mailboxSets = {
         enable = true;
-        names = [
-          "mailbox-001"
-          "mailbox-002"
-          "mailbox-003"
-        ];
-        accountNames = [
-          "mail-account-001"
-          "mail-account-002"
-          "mail-account-003"
-          "mail-account-004"
-        ];
+        names = mailboxSetNames;
+        accountNames = mailAccountNames;
       };
 
       profiles.mail.server = {
         enable = true;
-        sopsFile = relativeRepo.sourcePath "secrets/k3s-mail.yaml";
+        sopsFile = mailSopsFile;
         runtimeRoot = "/run/mail";
         sharedNamespacePrefix = "s";
         sharedNamespaceIncludeDomain = false;
@@ -460,8 +546,9 @@ in
         };
         retention.enable = false;
         daneTlsaCheck.enable = false;
-        # The pod relays via s-delta on the mesh, so it must not try to bind a
-        # node's public address (the pod can move between tau and sigma).
+        # The pod relays via s-gamma over its Nebula overlay, so it must not
+        # try to bind a node's public address (the pod moves between tau and
+        # sigma).
         outboundPublicBind = false;
         domainLocalCatchall = true;
       };
@@ -472,35 +559,69 @@ in
       users.groups.virtualMail.gid = lib.mkForce virtualMailUid;
 
       sops.secrets."mail/network/env" = {
-        sopsFile = relativeRepo.sourcePath "secrets/k3s-mail.yaml";
+        sopsFile = mailSopsFile;
         restartUnits = [ ];
       };
 
       # Config files are still generated by the NixOS mail modules for the
       # container image, but the host must not run a second Postfix/Dovecot.
-      services.rspamd.enable = lib.mkForce false;
+      # Keep services.rspamd.enable on so /etc/rspamd is generated for the
+      # image, then switch off the host unit itself.
+      services.rspamd.enable = lib.mkForce true;
+      systemd.services.rspamd.enable = lib.mkForce false;
       systemd.services.postfix.enable = lib.mkForce false;
       systemd.services.postfix-setup.enable = lib.mkForce false;
       systemd.services.dovecot.enable = lib.mkForce false;
       systemd.services."${hostName}-mail-runtime-config".enable = lib.mkForce false;
       systemd.services."${hostName}-mail-shared-subscriptions".enable = lib.mkForce false;
 
-      # The edge relay (s-delta) reaches this pod from its flannel gateway
-      # 10.42.2.0; local hosted-domain mail delivered through that relay needs
+      # The edge relay (s-gamma) reaches this pod from its overlay node IP;
+      # local hosted-domain mail delivered through that relay needs
       # permit_mynetworks to pass the sender-domain guard. External ServiceLB
-      # traffic arrives from the svclb pod (10.42.2.16), never from the gateway,
-      # so it does not inherit trusted-relay privileges.
+      # traffic arrives from the svclb pod, never from the relay node.
       services.postfix.settings.main.mynetworks = lib.mkForce [
         "127.0.0.0/8"
         "10.42.2.0/32"
       ];
       services.postfix.settings.main.smtpd_peername_lookup = lib.mkForce "no";
-      services.postfix.settings.main.smtpd_milters = lib.mkForce "";
-      services.postfix.settings.main.non_smtpd_milters = lib.mkForce "";
+      services.postfix.settings.main.smtpd_milters = lib.mkForce [ "unix:/run/rspamd/rspamd-milter.sock" ];
+      services.postfix.settings.main.non_smtpd_milters = lib.mkForce [ "unix:/run/rspamd/rspamd-milter.sock" ];
+      services.postfix.settings.main.milter_default_action = lib.mkForce "tempfail";
       services.postfix.settings.main.smtpd_tls_auth_only = lib.mkForce false;
-      services.postfix.settings.main.relayhost = lib.mkForce [ "[100.66.0.20]:2525" ];
+      services.postfix.settings.main.relayhost = lib.mkForce [ "[${relayHost}]:2525" ];
+      services.postfix.settings.main.smtp_fallback_relay = lib.mkForce "";
       services.postfix.settings.main.inet_protocols = lib.mkForce "ipv4";
       services.postfix.submissionOptions.smtpd_tls_security_level = lib.mkForce "none";
+
+      # Outbound SMTP can only reach the s-gamma relay on this cluster's
+      # overlay. Direct internet delivery and any fallback to s-delta are
+      # rejected at the host firewall, so a relay outage leaves mail queued.
+      networking.firewall.extraCommands = lib.mkAfter ''
+        set -eu
+        relay=${relayHost}
+        lock4() {
+          chain=$1
+          iptables -N MAIL_EGRESS 2>/dev/null || true
+          iptables -F MAIL_EGRESS
+          iptables -A MAIL_EGRESS -d "$relay" -p tcp -m multiport --dports 25,465,587,2525 -j ACCEPT
+          iptables -A MAIL_EGRESS -d 127.0.0.0/8 -p tcp -m multiport --dports 25,465,587,2525 -j ACCEPT
+          iptables -A MAIL_EGRESS -p tcp -m multiport --dports 25,465,587,2525 -j REJECT --reject-with tcp-reset
+          iptables -C "$chain" -p tcp -m multiport --dports 25,465,587,2525 -j MAIL_EGRESS 2>/dev/null ||
+            iptables -I "$chain" 1 -p tcp -m multiport --dports 25,465,587,2525 -j MAIL_EGRESS
+        }
+        lock4 OUTPUT
+        lock4 FORWARD
+        if command -v ip6tables >/dev/null 2>&1; then
+          ip6tables -N MAIL_EGRESS6 2>/dev/null || true
+          ip6tables -F MAIL_EGRESS6
+          ip6tables -A MAIL_EGRESS6 -d ::1/128 -p tcp -m multiport --dports 25,465,587,2525 -j ACCEPT
+          ip6tables -A MAIL_EGRESS6 -p tcp -m multiport --dports 25,465,587,2525 -j REJECT --reject-with tcp-reset
+          ip6tables -C OUTPUT -p tcp -m multiport --dports 25,465,587,2525 -j MAIL_EGRESS6 2>/dev/null ||
+            ip6tables -I OUTPUT 1 -p tcp -m multiport --dports 25,465,587,2525 -j MAIL_EGRESS6
+          ip6tables -C FORWARD -p tcp -m multiport --dports 25,465,587,2525 -j MAIL_EGRESS6 2>/dev/null ||
+            ip6tables -I FORWARD 1 -p tcp -m multiport --dports 25,465,587,2525 -j MAIL_EGRESS6
+        fi
+      '';
 
       services.dovecot2.settings.auth_allow_cleartext = lib.mkForce true;
       services.dovecot2.settings.ssl = lib.mkForce "no";
