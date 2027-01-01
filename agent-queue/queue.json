@@ -17,20 +17,6 @@
       ]
     },
     {
-      "id": "p0-agent-queue-strict-pxxx-numeric-order",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "Fix the agent queue selection to obey strict numeric PXXX priority order: P000 must run before P001 before P004 before P009 before P100 before P999, regardless of queue-file order or band-FIFO position. Currently order_queue_tasks sorts only by band rank and preserves file order inside a band, so higher-number PXXX tasks can jump ahead of lower-number ones depending on JSON order. Update nixos/virtual-machine/nixos-shell-vm/s-agents/agent-queue.py (and any helper/tests) to sort by numeric PXXX ascending with a deterministic tie-break, keep malformed/missing priorities fail-closed, and preserve all tasks. Add focused tests/selftest coverage for mixed out-of-order P000/P001/P004/P009/P100/P199/P200/P999 entries, boundary ordering P099<P100<P199<P200, invalid priorities, and deterministic ties. Also verify the restored agent-queue/queue.json is ordered numerically (P000, P001, P004, P009, P100, P200...) without dropping tasks. Run agent-queue.py --selftest and relevant priority/audit checks, commit and push to main. Do not touch protected prod-network/prod or prod-network/current paths, do not read/print SOPS values, and do not reboot/restart hosts.",
-      "acceptance": "Show the order_queue_tasks numeric-priority diff and tests; show selftest output proving P000<P001<P004<P009<P100<P199<P200<P999 regardless queue file order, invalid priorities fail closed, and ties deterministic; show restored agent-queue/queue.json preserves all tasks in numeric PXXX order; no protected paths/SOPS values touched; push to main. CONCRETE INFRA TEST REQUIREMENT: before GOAL DONE, run and record at least one real test/check against the affected host/service or targeted NixOS eval/unit/service check with exact command(s) and observed output, not only static review or mocks; failing tests must leave the task queued.",
-      "acceptance_checks": [
-        "concrete infra test run against affected host/service with exact commands and observed output"
-      ]
-    },
-    {
       "id": "p0-agent-queue-acceptance-and-wildcard-repos",
       "repo": "nixos",
       "priority": "P000",
