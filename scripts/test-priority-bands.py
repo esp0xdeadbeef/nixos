@@ -42,9 +42,39 @@ def main() -> int:
         {"id": "p0-b", "priority": "P000"},
         {"id": "p1-b", "priority": "P199"},
     ]
+    # Strict numeric PXXX ascending, independent of queue-file order; equal
+    # priorities keep their original (stable FIFO) relative order.
     assert [t["id"] for t in worker.order_queue_tasks(band_tasks)] == [
-        "p0-a", "p0-b", "p1", "p1-b", "p2"
+        "p0-b", "p0-a", "p1", "p1-b", "p2"
+    ], "band/numeric ordering wrong"
+    mixed = [
+        {"id": "n999", "priority": "P999"},
+        {"id": "n100", "priority": "P100"},
+        {"id": "n004", "priority": "P004"},
+        {"id": "n200", "priority": "P200"},
+        {"id": "n001", "priority": "P001"},
+        {"id": "n199", "priority": "P199"},
+        {"id": "n009", "priority": "P009"},
+        {"id": "n000", "priority": "P000"},
     ]
+    for permutation in (mixed, list(reversed(mixed))):
+        assert [t["priority"] for t in worker.order_queue_tasks(permutation)] == [
+            "P000", "P001", "P004", "P009", "P100", "P199", "P200", "P999"
+        ], "strict numeric PXXX ordering wrong"
+    assert [t["priority"] for t in worker.order_queue_tasks([
+        {"id": "200", "priority": "P200"},
+        {"id": "100", "priority": "P100"},
+        {"id": "199", "priority": "P199"},
+        {"id": "099", "priority": "P099"},
+    ])] == ["P099", "P100", "P199", "P200"], "boundary order wrong"
+    ties = [
+        {"id": "tie-a", "priority": "P100"},
+        {"id": "tie-b", "priority": "P100"},
+        {"id": "tie-c", "priority": "P100"},
+    ]
+    assert [t["id"] for t in worker.order_queue_tasks(ties)] == [
+        "tie-a", "tie-b", "tie-c"
+    ], "equal-priority tie-break not stable FIFO"
 
     # Push-policy boundaries and routing defaults.
     assert worker.validate_task_push_policy({"priority": "P099"}) == ("P099", "main")

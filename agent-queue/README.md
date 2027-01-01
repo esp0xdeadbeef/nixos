@@ -91,10 +91,12 @@ is the whole meaning; no separate short priority names exist.
 | `P100`-`P199` | pre-prod urgent but no fire | Preprod/task branch + PR only; default `preprod/<task-id>`; never `main` or `testing`. On creation/activation notify the P000-P099 queue/operator. |
 | `P200`-`P999` | testing/wishlist; must be implemented someday, nice-to-have | Testing branch `testing` and `agent-queue/testing-queue.json` only, plus low-priority VM `s-testing-lowprio`; never `main`. On creation/update notify the related P100-P199 task/operator. |
 
-Execution order is band order: `P000`-`P099` before `P100`-`P199` before
-`P200`-`P999`, FIFO within each band, subject to existing safety/locks.
-Missing, empty or malformed priorities (including non-padded short forms) are
-rejected fail-closed before `pi` launches.
+Execution order is strict numeric `PXXX` ascending
+(`P000`<`P001`<`P004`<`P009`<`P100`<`P199`<`P200`<`P999`), independent of
+queue-file order; equal priorities tie-break deterministically by original
+queue position (stable FIFO), subject to existing safety/locks. Missing, empty
+or malformed priorities (including non-padded short forms) are rejected
+fail-closed before `pi` launches and sort last without being dropped.
 
 ## Mandatory P0 context
 

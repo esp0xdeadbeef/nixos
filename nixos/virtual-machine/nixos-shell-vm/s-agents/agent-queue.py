@@ -633,24 +633,22 @@ def priority_band(number: int) -> str:
     return BAND_P200
 
 
-def priority_band_rank(number: int) -> int:
-    if number < 100:
-        return 0
-    if number < 200:
-        return 1
-    return 2
-
-
 def order_queue_tasks(tasks: list[dict]) -> list[dict]:
-    """Execute P000-P099, then P100-P199, then P200-P999; keep FIFO inside each band."""
-    def rank(task: dict) -> int:
+    """Execute strictly by numeric PXXX ascending, then stable FIFO tie-break.
+
+    P000<P001<P004<P009<P100<P199<P200<P999. Tasks with a missing or malformed
+    priority sort last (fail-closed) in their original relative order; no task
+    is dropped.
+    """
+    def rank(item: tuple[int, dict]) -> tuple[int, int, int]:
+        index, task = item
         try:
             _, number = parse_task_priority(task)
         except PushPolicyError:
-            return 9
-        return priority_band_rank(number)
+            return (1, 0, index)
+        return (0, number, index)
 
-    return sorted(tasks, key=rank)
+    return [task for _, task in sorted(enumerate(tasks), key=rank)]
 
 
 def parse_task_priority(task: dict) -> tuple[str, int]:
@@ -4927,6 +4925,74 @@ sys.exit(int(os.environ.get("FAKE_NOTIFY_EXIT", "0")))
         assert [t["id"] for t in ordered] == [
             "p0-b", "p0-d", "p1-a", "p1-e", "p2-c", "p2-f"
         ], f"band ordering/FIFO wrong: {ordered}"
+
+        # Strict numeric PXXX ordering regardless of queue-file order, ties
+        # broken deterministically by original index (stable FIFO).
+        mixed = [
+            {"id": "n999", "priority": "P999"},
+            {"id": "n100", "priority": "P100"},
+            {"id": "n004", "priority": "P004"},
+            {"id": "n200", "priority": "P200"},
+            {"id": "n001", "priority": "P001"},
+            {"id": "n199", "priority": "P199"},
+            {"id": "n009", "priority": "P009"},
+            {"id": "n000", "priority": "P000"},
+        ]
+        assert [t["priority"] for t in order_queue_tasks(mixed)] == [
+            "P000", "P001", "P004", "P009", "P100", "P199", "P200", "P999"
+        ], "numeric PXXX ordering wrong"
+        for permutation in (
+            list(reversed(mixed)),
+            mixed[3:] + mixed[:3],
+            [mixed[i] for i in (1, 5, 0, 7, 2, 6, 4, 3)],
+        ):
+            assert [t["priority"] for t in order_queue_tasks(permutation)] == [
+                "P000", "P001", "P004", "P009", "P100", "P199", "P200", "P999"
+            ], "numeric ordering must not depend on queue-file order"
+
+        # Boundary ordering across the band edges: P099<P100<P199<P200.
+        boundary = [
+            {"id": "200", "priority": "P200"},
+            {"id": "100", "priority": "P100"},
+            {"id": "199", "priority": "P199"},
+            {"id": "099", "priority": "P099"},
+        ]
+        assert [t["priority"] for t in order_queue_tasks(boundary)] == [
+            "P099", "P100", "P199", "P200"
+        ], "band boundary order P099<P100<P199<P200 wrong"
+
+        # Missing/malformed priorities sort last (fail-closed) and are kept,
+        # in original relative order; valid priorities still come first.
+        invalid = [
+            {"id": "bad-empty", "priority": ""},
+            {"id": "valid-004", "priority": "P004"},
+            {"id": "bad-short", "priority": "P9"},
+            {"id": "valid-000", "priority": "P000"},
+            {"id": "missing"},
+            {"id": "valid-100", "priority": "P100"},
+            {"id": "bad-word", "priority": "high"},
+        ]
+        got = order_queue_tasks(invalid)
+        assert len(got) == len(invalid), "order_queue_tasks dropped a task"
+        assert [t["id"] for t in got[:3]] == [
+            "valid-000", "valid-004", "valid-100"
+        ], f"valid priorities not first: {got}"
+        assert [t["id"] for t in got[3:]] == [
+            "bad-empty", "bad-short", "missing", "bad-word"
+        ], f"invalid priorities not preserved last in FIFO order: {got}"
+
+        # Deterministic tie-break: equal priorities preserve original order
+        # (stable FIFO), including across repeated sort calls.
+        tie = [
+            {"id": "tie-a", "priority": "P100"},
+            {"id": "tie-b", "priority": "P100"},
+            {"id": "tie-c", "priority": "P100"},
+        ]
+        assert [t["id"] for t in order_queue_tasks(tie)] == [
+            "tie-a", "tie-b", "tie-c"
+        ], "equal-priority tie-break not stable FIFO"
+        assert order_queue_tasks(list(tie)) == order_queue_tasks(list(tie))
+        assert order_queue_tasks(list(reversed(tie))) == list(reversed(tie))
 
         retry_task = {
             "id": "retry-policy-task",

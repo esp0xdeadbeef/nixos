@@ -126,8 +126,10 @@ testing/wishlist (must be implemented someday, nice-to-have).
   `P200`-`P999` entries in `agent-queue/testing-queue.json`, each with
   `acceptance` and machine-checkable `acceptance_checks`. They are not
   `P000`-`P099` backlog entries and are never pushed to `main` directly.
-- **Execution order**: `P000`-`P099` before `P100`-`P199` before
-  `P200`-`P999`, FIFO within each band, subject to safety/locks.
+- **Execution order**: strict numeric `PXXX` ascending
+  (`P000`-`P099` before `P100`-`P199` before `P200`-`P999`) regardless of
+  queue-file order, with a deterministic stable-FIFO tie-break for equal
+  priorities, subject to safety/locks.
 - **Orchestration**: reuse existing tooling only — `nix flake check --no-build`
   and targeted `nix eval` for config contracts, `nix-eval-jobs`/Hydra
   jobset evaluation where a cluster job is wanted, and the existing
