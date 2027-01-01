@@ -254,6 +254,60 @@
         "s-delta public web/mail/TLS smoke unchanged; s-gamma shadow/hermetic proof only with explicit operator approval gate; legacy s-gamma services/state untouched; single-writer/relay/rollback verified",
         "existing checks green (scripts/check-agent-queue-json.py agent-queue/queue.json, scripts/check-k3s-clusters.sh, scripts/check-k3s-contexts.sh, scripts/check-nebula-routing.py as applicable, nixos eval/tests); no protected prod-network paths or secret values"
       ]
+    },
+    {
+      "id": "p0-s-nodus-nebula-cobalt-container",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Convert the cobalt Nebula mesh lighthouse s-nebula-cobalt from the unused nixos-shell VM to a declarative legacy nixos-container on s-nodus, matching the existing tang/cobalt-router container pattern. Investigation fact: /persist/etc/nebula is absent on s-nodus; on the s-sigma host /persist/vm-persists/s-nebula-cobalt is an empty directory (the VM never ran), while /persist/vm-persists/s-nebula/etc/nebula holds ca.crt and the signed s-nebula-cobalt.crt/key (name s-nebula-cobalt, overlay 100.64.0.2/24). Do not print or commit private keys. Add nixos/server/s-nodus container config with autoStart, privateNetwork, hostBridge 'svc', static eth0 10.2.20.2/24, default gateway 10.2.20.1, nebula lighthouse/relay services.nebula.networks.mesh listening UDP/TCP 4242 with cert/key/ca from a host-provisioned /persist/etc/nebula bind mount; fail closed at container start if beacon.crt/beacon.key/ca.crt are missing or insecure. Remove s-nebula-cobalt from nixos-shell-vm-inventory and delete the dead VM config path; keep s-nebula-garnet untouched. Preserve s-nodus network/container boot ordering and dark-boot safety; do not edit protected prod-network/prod or prod-network/current paths or secret values; do not switch live s-nodus without explicit operator approval. Document safe provisioning from the s-nebula CA archive or SOPS without exposing keys.",
+      "acceptance": "Show s-nodus eval/build green with containers.s-nebula-cobalt present (autoStart, hostBridge svc, 10.2.20.2/24, gateway 10.2.20.1, UDP/TCP 4242 lighthouse/relay, /persist/etc/nebula bind) and no s-nebula-cobalt VM inventory/config path remaining. Hermetic/container test proves config validation, missing/insecure beacon material fails closed, and nebula lighthouse/relay config; document why /persist/etc/nebula was missing (empty VM persist dir vs CA archive path). No private key or secret value printed or committed, no protected prod-network paths or prod pins changed; live s-nodus deployment only with explicit operator approval.",
+      "acceptance_checks": [
+        "s-nodus nixos eval/build green with legacy containers.s-nebula-cobalt config and no s-nebula-cobalt VM inventory/config references remaining",
+        "container networking: svc bridge, eth0 10.2.20.2/24, gateway 10.2.20.1, nebula lighthouse/relay UDP/TCP 4242; boot ordering and host bridge/dark-boot safety preserved",
+        "beacon provisioning fail-closed: /persist/etc/nebula bind, missing/unreadable/insecure cert/key/ca fails closed; cert identity 100.64.0.2/24; no private key printed or committed",
+        "root cause documented: /persist/etc/nebula absent on s-nodus; /persist/vm-persists/s-nebula-cobalt empty; CA archive on s-nebula has signed cert/key/ca; safe provisioning path documented",
+        "no protected prod-network/prod|current edits, no prod pin changes, no secret values, no live s-nodus switch without operator approval"
+      ]
+    },
+    {
+      "id": "p1-containers-python-nixos-nspawn",
+      "repo": "nixos",
+      "priority": "P100",
+      "subagents": true,
+      "branch": "preprod/p1-containers-python-nixos-nspawn",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Migrate all NixOS container definitions in the nixos repo from legacy containers.* and nixos-container to RFC108 declarative containers via the pinned m1cr0man/python-nixos-nspawn flake (add pinned flake input plus nixosModules.hypervisor and required overlay; follow root nixpkgs where compatible; do not alter protected *-prod pins). Scope: real NixOS containers.*/nixos-container usage in host configs, renderer output, profiles, tests, scripts and docs; preserve container names, network/bridge/veth/static addressing, autoStart and boot ordering, TUN/devices/capabilities, bind mounts and persistent state, firewall/NAT and dark-boot safety. Include s-nodus tang/cobalt-router/s-nebula-cobalt, s-sigma/s-tau VPN containers, s-qnap-node, all HAT/test nixos-container invocations and migration docs. Do not convert podman/Docker/containerlab services that are not NixOS containers. Keep protected prod-network/prod, prod-network/current and *-prod configs/pins untouched; do not print secrets. Operator explicitly authorizes direct-to-main for this migration; if the P100 queue branch policy blocks main, record that policy blocker instead of bypassing it and push the validated branch/PR.",
+      "acceptance": "Show pinned m1cr0man/python-nixos-nspawn flake input and module/overlay wired; show all targeted legacy containers.*/nixos-container usages in nixos migrated with no regression in rendered container names, bridges/veths, addresses, autoStart/order, TUN/caps/binds/NAT/firewall. Show s-nodus and other affected host evals/builds and hermetic/VM tests green, updated scripts/HAT tests and migration docs proving no legacy NixOS container invocation remains; no protected prod-network paths or prod pins changed; no secret values printed. If direct main is blocked by queue P100 policy, show the blocker and leave the validated preprod branch.",
+      "acceptance_checks": [
+        "pinned m1cr0man/python-nixos-nspawn input/module/overlay integrated in nixos flake and eval/build green",
+        "all targeted legacy NixOS containers.* and nixos-container usages converted in host configs, renderer output, tests and docs; podman/Docker/containerlab correctly excluded",
+        "rendered container contract preserved: names, bridges/veths, static addresses, autoStart/order, TUN/devices/caps, bind mounts/persistent state, firewall/NAT/dark-boot safety",
+        "affected host evals/builds, VM/hermetic tests and HAT/migration checks pass; no legacy NixOS container invocation remains in targeted code/tests/scripts",
+        "no protected prod-network/prod|current or *-prod pin edits, no secret values printed, no bypass of P100 branch policy if main is blocked"
+      ]
+    },
+    {
+      "id": "p1-containers-python-nixos-nspawn-network",
+      "repo": "network-*",
+      "priority": "P100",
+      "subagents": true,
+      "branch": "preprod/p1-containers-python-nixos-nspawn-network",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "Convert all network-* repositories that emit or consume NixOS containers to RFC108 containers via the pinned m1cr0man/python-nixos-nspawn flake (pinned input/module/overlay where NixOS eval/tests need it). Relevant owners include network-renderer-nixos, network-renderer-wireguard, network-renderer-nebula, network-renderer-access-endpoint-nixos, network-site-esp FAT/HAT fixtures and scripts, network-labs test fixtures, network-control-plane-model outputs/tests and any other public network-* repo using legacy containers.*/nixos-container. Replace legacy containers.*, nixos-container CLI, extraVeths/hostBridge assumptions and container-specific tests with the RFC108 nixos.containers/nixos-nspawn equivalents while preserving the rendered contract: container names, bridges/veths, static addresses, autoStart/order, TUN/devices/capabilities, bind mounts, IPv4/IPv6 NAT/forwarding, negative/fail-closed tests and containerlab/Docker boundaries (do not convert containerlab/Docker services). Update renderer APIs, host-module output, HAT/FAT tests, scripts and migration/deprecation docs. Do not edit protected prod-network/prod|current or *-prod pins and do not print secrets. Operator explicitly authorizes direct-to-main for network-* repos; if the P100 queue branch policy blocks main, record that policy blocker instead of bypassing it and push the validated branch/PR.",
+      "acceptance": "Show pinned m1cr0man/python-nixos-nspawn integration and converted renderer/host-module outputs across selected network-* repos; preserve container names, networks/bridges/veths, static addresses, autoStart/order, TUN/caps/binds, NAT/forwarding and fail-closed negative behavior. Show repo tests, NixOS evals/FAT/HAT checks and migration docs green with no legacy NixOS container patterns left outside migration-negative tests; containerlab/Docker services untouched; no protected prod-network paths or prod pins changed; no secret values printed. If direct main is blocked by queue P100 policy, show the blocker and leave the validated preprod branch.",
+      "acceptance_checks": [
+        "pinned m1cr0man/python-nixos-nspawn input/module/overlay integrated where NixOS eval/tests need it across selected network-* repos",
+        "network-renderer-nixos/wireguard/nebula/access-endpoint, network-site-esp FAT/HAT and network-labs fixtures emit/use RFC108 containers instead of legacy containers.*/nixos-container",
+        "rendered contract preserved: names, bridges/veths, static addresses, autoStart/order, TUN/devices/caps, bind mounts, NAT/forwarding, fail-closed negatives; containerlab/Docker excluded",
+        "selected repo tests, NixOS evals/FAT/HAT checks and migration docs pass; no legacy NixOS container invocation remains outside negative/migration tests",
+        "no protected prod-network/prod|current or *-prod pin edits, no secret values, no bypass of P100 branch policy if main is blocked"
+      ]
     }
   ]
 }
