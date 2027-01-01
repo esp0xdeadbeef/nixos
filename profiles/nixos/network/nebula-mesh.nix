@@ -116,7 +116,7 @@ in
           ];
           ${cobaltLighthouseAddress} = [
             "10.2.20.2:4242"
-            "${config.sops.placeholder.${sharedEndpoints.cobalt}}:4242"
+            "${config.sops.placeholder.${sharedEndpoints.cobalt}}:4255"
           ];
           ${gammaLighthouseAddress} = [
             "${config.sops.placeholder.${sharedEndpoints.gamma}}:4255"
