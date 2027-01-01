@@ -1,0 +1,21 @@
+{
+  "tasks": [
+    {
+      "id": "p0-s-agents-persistent-forward-2224",
+      "repo": "nixos",
+      "priority": "P000",
+      "subagents": false,
+      "branch": "main",
+      "requester": "operator",
+      "origin": "operator",
+      "task": "EMERGENCY: from this s-agents VM, diagnose s-sigma host reachability and open a PERSISTENT operator SSH forward on s-gamma port 2224 -> the s-sigma host port 22. Do not stop or modify existing 2223 process; do not reboot; do not touch protected prod-network paths; never print/commit private domain, public IP, or SOPS values.\n\n1) Derive existing tunnel data from the live reverse SSH process without printing values: `line=$(ps -eo args | sed -n '/-R 127\\.0\\.0\\.1:2223:/p' | head -1); HOSTIP=$(printf '%s\\n' \"$line\" | sed -n 's/.*-R 127\\.0\\.0\\.1:2223:\\([^:]*\\):22 .*/\\1/p'); SG=$(printf '%s\\n' \"$line\" | sed -n 's/.* root@\\([^ ]*\\).*/\\1/p')`. Fail closed if either is empty; never echo them. If the 2223 process is unavailable, decrypt the s-gamma runtime hostname entry from secrets/s-gamma-runtime.yaml with SOPS_AGE_KEY_FILE if possible and strip its leading DNS label, and find HOSTIP from ssh-keys/neighbor table.\n2) Test host SSH: `ssh -o BatchMode=yes -o ConnectTimeout=5 -i ~/.ssh/id_ed25519 deadbeef@$HOSTIP 'hostname; readlink -f /run/current-system; sudo -n vm-status s-router-neon-prod 2>&1 | head -60'`. Record success/failure. On failure collect `ip -br addr`, `ip route get $HOSTIP`, `ip neigh show`, `ip -s neigh show $HOSTIP`; do not change network settings.\n3) Open a PERSISTENT system unit (root via sudo): write a small /tmp/forward-2224.sh script that runs `/run/current-system/sw/bin/ssh -i /home/deadbeef/.ssh/id_ed25519 -o IdentitiesOnly=yes -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/s-agents-2224-known -R 127.0.0.1:2224:$HOSTIP:22 root@$SG` (use actual ssh path from `command -v ssh`), then `sudo -n /run/current-system/sw/bin/systemd-run --unit=s-agents-forward-2224 --collect --property=Restart=always --property=RestartSec=10 /bin/sh /tmp/forward-2224.sh`. Verify `systemctl is-active s-agents-forward-2224.service`.\n4) Verify `ssh -o BatchMode=yes root@$SG 'ss -ltn | grep \":2224 \" || echo no-2224'`; record listener yes/no. Also test whether a banner arrives through s-gamma 2224 (may fail if host SSH unreachable; record result).\n5) Commit a short non-secret doc `docs/s-sigma-host-recovery-3.md`: host SSH result and hostname/system/prod VM phase, HOSTIP/SG length not values, unit active state, port 2224 listener/banner result, host reachability diagnosis. Push normally.",
+      "acceptance": "Committed doc docs/s-sigma-host-recovery-3.md records non-secret evidence for host SSH, SG resolution, systemd unit s-agents-forward-2224 active, s-gamma 2224 listener/banner, and no private domain/IP/SOPS values or protected paths changed.",
+      "acceptance_checks": [
+        "Host SSH diagnosis executed from s-agents",
+        "Persistent systemd unit s-agents-forward-2224 opened",
+        "s-gamma 2224 listener verified",
+        "No private values printed or committed"
+      ]
+    }
+  ]
+}
