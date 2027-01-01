@@ -393,7 +393,7 @@
     };
 
     network-renderer-nixos-cobalt-prod = {
-      url = "github:esp0xdeadbeef/network-renderer-nixos/108f427124e872ba9c8e3fa958ad000e9a65f2ba";
+      url = "github:esp0xdeadbeef/network-renderer-nixos/70567113f56102d3c75a8b1c5360099266c3423a";
       inputs.nixpkgs.follows = "nixpkgs-cobalt-prod";
       inputs.network-compiler.follows = "network-compiler-cobalt-prod";
       inputs.network-control-plane-model.follows = "network-control-plane-model-cobalt-prod";

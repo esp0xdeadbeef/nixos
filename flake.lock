@@ -2383,17 +2383,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798569311,
-        "narHash": "sha256-UWaigYyglaFN1Sr8geKfGVOjC/NjHu4IUOEbxriTB8A=",
+        "lastModified": 1798361423,
+        "narHash": "sha256-KZ0xtH+vA5bjaZwcBavc8Wq+IJE+6WFA57Odciib/0A=",
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-nixos",
-        "rev": "108f427124e872ba9c8e3fa958ad000e9a65f2ba",
+        "rev": "70567113f56102d3c75a8b1c5360099266c3423a",
         "type": "github"
       },
       "original": {
         "owner": "esp0xdeadbeef",
         "repo": "network-renderer-nixos",
-        "rev": "108f427124e872ba9c8e3fa958ad000e9a65f2ba",
+        "rev": "70567113f56102d3c75a8b1c5360099266c3423a",
         "type": "github"
       }
     },
