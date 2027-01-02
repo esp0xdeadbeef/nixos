@@ -289,27 +289,6 @@
         "no duplication of per-overlay Unbound/Knot or k3s etcd recovery work; fix committed and pushed directly to nixos main per P000 policy",
         "no protected prod-network paths, no *-prod pin changes, no secret values printed/committed, no s-sigma reboot or s-router-neon-prod-vm stop"
       ]
-    },
-    {
-      "id": "p0-s-nodus-restore-cobalt-router-new-generalization",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "Restore the s-nodus cobalt -new generalization/trial that was removed by commit 8f23a313 (migrate cobalt router prod to rendered host containers) and restore of pre-revert main tree 6faf7d34. Current tree has only nixos/server/s-nodus/cobalt-router.nix and removed cobalt-router-new.nix, vm-host.nix, vm-images.nix, s-nodus-nixos-hardware/cobalt-router-new.nix/vm-host.nix and s-router-cobalt-prod. Use git history as the semantic reference: 8f23a313^, 404681fd (retire cobalt-new VM, keep container specialisation), fad6e8b1 (clean -new config), a2843289; do not blindly resurrect an obsolete VM envelope. Reintroduce the -new generalization on s-nodus on top of the current rendered host-container architecture: a usable candidate cobalt-router-new specialisation/trial path (with its renderers/inventory/secret bindings and current prod intent/test inputs as appropriate), while production cobalt-router.nix remains the default boot/deployment target. Reconcile the stale references to s-router-cobalt-new/cobalt-router-new (docs, workflows, testing-lane, sops/inventory, comments) with the restored implementation. Do not use lib.mkForce in -new fixtures, do not add TODO/BUG markdown, do not touch protected prod-network paths/secrets values; no live s-nodus switch/reboot/console action without operator instruction.",
-      "acceptance": "Show the restored -new generalization adapted to current main (not an obsolete VM copy), with production cobalt-router.nix still the default s-nodus target and no lib.mkForce in -new config. Show exact eval/build of the s-nodus cobalt-router-new specialisation/trial and tests proving it renders the expected candidate container/network topology and secret bindings, while default prod eval/build remains intact. Show stale s-router-cobalt-new/cobalt-router-new references reconciled (or accurately updated), hermetic/HAT tests and relevant checks passing, no protected prod-network/secret changes, no live s-nodus switch/reboot; commit and push directly to main per P000 policy; record exact commands/output.",
-      "acceptance_checks": [
-        "cobalt-router-new generalization restored in the owning layer on top of current rendered host-container architecture; production cobalt-router.nix remains default",
-        "reference commits 8f23a313^/404681fd/fad6e8b1 a2843289 inspected and semantics carried forward without blind VM/legacy restore",
-        "s-nodus eval/build succeeds for both default production and cobalt-router-new specialisation/trial with exact commands/output recorded",
-        "rendered candidate container/network topology and secret bindings are correct for the -new path; no lib.mkForce in -new config",
-        "stale s-router-cobalt-new/cobalt-router-new references (docs/workflows/testing-lane/sops/inventory/comments) reconciled with the restored implementation",
-        "hermetic/HAT tests and relevant repo checks pass; no TODO/BUG markdown and no dead legacy VM path added",
-        "fix committed and pushed directly to nixos main per P000 policy; exact commands/output recorded",
-        "no protected prod-network/prod or prod-network/current edits, no secret values printed/committed, no live s-nodus switch/reboot/console action"
-      ]
     }
   ]
 }
