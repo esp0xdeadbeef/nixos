@@ -219,6 +219,7 @@ ACTIVE_TASKS: set[str] = set()
 # One shared gate for every remote queue-consume and branch push, so task
 # consumption and final pushes can never race on the queue branches.
 GIT_REMOTE_LOCK = threading.Lock()
+GITHUB_QUEUE_READ_LOCK = threading.Lock()
 # Mandatory P0 operating docs copied from the fresh job checkout every run.
 # AGENTS.md is already loaded by pi as project context (system prompt section
 # project_context), so it is not duplicated here. Keep this list in sync with
@@ -231,6 +232,11 @@ P0_MANDATORY_DOCS = (
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 GLOB_PART_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 GITHUB_API_URL = os.environ.get("AGENT_QUEUE_GITHUB_API_URL", "https://api.github.com")
+# Private queue repos may not be visible to the limited GitHub API token;
+# read the queue over the s-agents GitHub SSH identity when enabled.
+GITHUB_QUEUE_GIT_FALLBACK = (
+    os.environ.get("AGENT_QUEUE_GITHUB_QUEUE_GIT", "0") == "1"
+)
 URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 QUERY_RE = re.compile(r"\?[^\s'\"<>]+")
 HOST_PATH_RE = re.compile(
@@ -540,7 +546,86 @@ def queue_api_path(path: str = QUEUE_PATH) -> str:
     )
 
 
+def github_git_read_queue(
+    cfg: GitConfig, path: str = QUEUE_PATH, branch: str = BRANCH
+) -> bytes:
+    """Read a queue file over GitHub SSH when the API token cannot see the repo.
+
+    The s-agents GitHub SSH identity can reach the private queue repositories;
+    the restricted API token cannot.  A small bare cache under runtime state
+    keeps polling cheap and never stores credentials in git.
+    """
+    owner, repo_name = split_repo(REPO)
+    url = f"ssh://git@github.com/{owner}/{repo_name}.git"
+    cache = STATE_DIR / "github-queue-cache" / f"{owner}-{repo_name}.git"
+    with GITHUB_QUEUE_READ_LOCK:
+        try:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            git_env = env()
+            git_env["GIT_TERMINAL_PROMPT"] = "0"
+            git_env["GIT_SSH_COMMAND"] = (
+                "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+            )
+
+            def run_git_bytes(args: list[str]) -> subprocess.CompletedProcess[bytes]:
+                return subprocess.run(
+                    ["git", *args],
+                    env=git_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=GIT_COMMAND_TIMEOUT_SECONDS,
+                )
+
+            if not (cache / "HEAD").is_file():
+                init = run_git_bytes(["init", "--bare", "--quiet", str(cache)])
+                if init.returncode != 0:
+                    raise InternalGitError("GitHub queue cache init failed")
+            fetch = run_git_bytes(
+                [
+                    "--git-dir",
+                    str(cache),
+                    "fetch",
+                    "--quiet",
+                    "--depth=1",
+                    "--force",
+                    url,
+                    f"refs/heads/{branch}",
+                ]
+            )
+            if fetch.returncode != 0:
+                detail = sanitize_output(
+                    (fetch.stderr or b"").decode("utf-8", "replace")
+                    + (fetch.stdout or b"").decode("utf-8", "replace"),
+                    cfg,
+                )
+                low = detail.lower()
+                if any(
+                    marker in low
+                    for marker in (
+                        "couldn't find remote ref",
+                        "not found",
+                        "does not exist",
+                        "no such remote ref",
+                    )
+                ):
+                    raise InternalGitError("GitHub queue branch not found")
+                raise InternalGitError(
+                    f"github queue fetch failed: {detail[:200] or 'unknown error'}"
+                )
+            show = run_git_bytes(
+                ["--git-dir", str(cache), "show", f"FETCH_HEAD:{path}"]
+            )
+            if show.returncode != 0:
+                raise InternalGitError("GitHub queue file not found")
+            return show.stdout
+        except subprocess.TimeoutExpired:
+            raise InternalGitError("GitHub queue git read timed out") from None
+
+
 def github_read_queue(cfg: GitConfig, path: str = QUEUE_PATH, branch: str = BRANCH) -> bytes:
+    if GITHUB_QUEUE_GIT_FALLBACK:
+        return github_git_read_queue(cfg, path, branch)
     owner, repo_name = split_repo(REPO)
     url = (
         f"https://api.github.com/repos/{urlparse.quote(owner, safe='')}/"

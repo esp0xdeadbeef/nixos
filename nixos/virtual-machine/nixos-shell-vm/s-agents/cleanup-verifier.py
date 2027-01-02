@@ -36,6 +36,9 @@ from pathlib import Path
 DEFAULT_REPO = os.environ.get(
     "P0_CLEANUP_VERIFIER_REPO", "/persist/home/deadbeef/github/nixos"
 )
+DEFAULT_QUEUE_REPO = os.environ.get(
+    "P0_CLEANUP_VERIFIER_QUEUE_REPO", DEFAULT_REPO
+)
 DEFAULT_STATE_DIR = Path(
     os.environ.get("AGENT_QUEUE_STATE_DIR", "/persist/agent-queue")
 )
@@ -811,12 +814,17 @@ def authoritative_queue_data(
 
 
 def check_live_state(
-    repo: Path, state_file: Path, goals_dir: Path, jobs_dir: Path
+    repo: Path,
+    state_file: Path,
+    goals_dir: Path,
+    jobs_dir: Path,
+    queue_repo: Path | None = None,
 ) -> tuple[list[str], list[str]]:
     findings: list[str] = []
     evidence: list[str] = []
-    queue_path = repo / QUEUE_REL
-    queue_data, queue_source, _behind = authoritative_queue_data(repo, queue_path)
+    queue_repo = Path(queue_repo) if queue_repo is not None else repo
+    queue_path = queue_repo / QUEUE_REL
+    queue_data, queue_source, _behind = authoritative_queue_data(queue_repo, queue_path)
     state_data = load_json(state_file, {})
     state_tasks = (
         state_data.get("tasks", {}) if isinstance(state_data, dict) else {}
@@ -904,6 +912,7 @@ def verify(
     state_file: Path,
     goals_dir: Path,
     jobs_dir: Path,
+    queue_repo: Path | None = None,
 ) -> dict:
     findings: list[str] = []
     evidence: list[str] = []
@@ -927,7 +936,10 @@ def verify(
         findings.extend(probe_findings)
         evidence.extend(probe_evidence)
 
-    live_findings, live_evidence = check_live_state(repo, state_file, goals_dir, jobs_dir)
+    queue_repo = Path(queue_repo) if queue_repo is not None else repo
+    live_findings, live_evidence = check_live_state(
+        repo, state_file, goals_dir, jobs_dir, queue_repo=queue_repo
+    )
     findings.extend(live_findings)
     evidence.extend(live_evidence)
     return {
@@ -1023,12 +1035,15 @@ def run_verification(
     quarantine_dir: Path | None = None,
     lock_file: Path | None = None,
     repair_cmd: str = DEFAULT_REPAIR_CMD,
+    queue_repo: Path | None = None,
 ) -> int:
+    queue_repo = Path(queue_repo) if queue_repo is not None else repo
     result = verify(
         repo,
         state_file=state_file,
         goals_dir=goals_dir,
         jobs_dir=jobs_dir,
+        queue_repo=queue_repo,
     )
     record = {
         "timestamp": now(),
@@ -1071,6 +1086,7 @@ def run_verification(
     if stale_findings:
         remediation = remediate_stale_state(
             repo,
+            queue_repo=queue_repo,
             state_file=state_file,
             goals_dir=goals_dir,
             audit_file=audit_file,
@@ -1498,6 +1514,7 @@ def remediate_stale_state(
     quarantine_dir: Path,
     lock_file: Path,
     repair_cmd: str,
+    queue_repo: Path | None = None,
 ) -> dict:
     """Detect + remediate stale queue/trigger state best-effort and bounded.
 
@@ -1509,7 +1526,8 @@ def remediate_stale_state(
     """
     stamp = now()
     rem_state = load_remediation_state(remediation_state_file)
-    queue_path = repo / QUEUE_REL
+    queue_repo = Path(queue_repo) if queue_repo is not None else repo
+    queue_path = queue_repo / QUEUE_REL
     with worker_lock(lock_file) as probe_acquired:
         lock_is_held = not probe_acquired
         state_tasks = {}
@@ -1675,7 +1693,7 @@ def remediate_stale_state(
                 else {}
             )
             fresh_queue_data, fresh_queue_source, fresh_behind = (
-                authoritative_queue_data(repo, queue_path)
+                authoritative_queue_data(queue_repo, queue_path)
             )
             fresh_valid = False
             fresh_queue_tasks: list[dict] = []
@@ -3153,6 +3171,7 @@ def run_goal_rpc():
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--queue-repo", default=DEFAULT_QUEUE_REPO)
     parser.add_argument("--state", default=str(DEFAULT_STATE_DIR / "state.json"))
     parser.add_argument("--goals-dir", default=str(DEFAULT_GOALS_DIR))
     parser.add_argument("--jobs-dir", default=str(DEFAULT_STATE_DIR / "jobs"))
@@ -3177,6 +3196,7 @@ def main(argv: list[str] | None = None) -> int:
         quarantine_dir=Path(args.quarantine_dir),
         lock_file=Path(args.lock_file),
         repair_cmd=args.repair_cmd,
+        queue_repo=Path(args.queue_repo),
     )
 
 

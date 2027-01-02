@@ -40,6 +40,7 @@ in
       REPO_WATCHER_ROOT = "/persist/home/deadbeef/github";
       REPO_WATCHER_STATE = "/persist/agent-queue/repo-sync-state.json";
       REPO_WATCHER_GH_TOKEN_FILE = "/run/secrets/gh-token";
+      REPO_WATCHER_EXTRA_REPOS = "agent-queue business-services private-services www agent-runner";
     };
     serviceConfig = {
       Type = "oneshot";

@@ -349,10 +349,13 @@ existing wired path:
   `sops edit`, keep it under an existing `.sops.yaml` rule that includes the
   `s-agents` recipients (`s-agents.*.yaml`, `mailbox-*`, `mail-account-*`), and
   run `sops updatekeys -y <file>`.
-- P000 queue tasks go in `agent-queue/queue.json` (`priority: "P000"`,
-  `branch: "main"`, direct-main allowed); validate with
-  `python3 scripts/check-agent-queue-json.py agent-queue/queue.json`. Lane docs
-  live in `docs/agent-watchers.md`.
+- The canonical Pxxx queue lives in the private `esp0xdeadbeef/agent-queue`
+  repo (`agent-queue/queue.json`, `priority: "P000"`, `branch: "main"`,
+  direct-main allowed); validate there with
+  `python3 scripts/check-agent-queue-json.py agent-queue/queue.json`. Lane and
+  worker docs (`agent-queue/README.md`, `docs/p0xx-breakglass.md`,
+  `docs/agent-watchers.md`) live in that private repo; do not copy the queue
+  or those docs back into nixos.
 - Targeted checks only: `python3 profiles/nixos/mail/mail-lane.py --selftest`,
   `python3 nixos/virtual-machine/nixos-shell-vm/s-agents/secret-alert-mail.py --selftest`,
   and the queue validator. No whole-repo eval/build/grep or deploy.
@@ -377,7 +380,7 @@ back the old behavior:
   temporary rsynced directory does not keep a future host-generation rollout
   on the fix.
 - Follow the queue drain/authorization and boot/decryption/fallback gate in
-  `docs/p0xx-breakglass.md`.
+  the private `agent-queue` repo (`docs/p0xx-breakglass.md`).
 
 ## Checking
 

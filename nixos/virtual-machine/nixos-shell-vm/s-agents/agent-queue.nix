@@ -96,8 +96,10 @@ in
       PI_SKIP_VERSION_CHECK = "1";
       AGENT_QUEUE_STATE_DIR = queueStateDir;
       AGENT_QUEUE_PAUSE_FILE = "/run/agent-queue/PAUSE";
-      AGENT_QUEUE_REPO = "esp0xdeadbeef/nixos";
+      AGENT_QUEUE_REPO = "esp0xdeadbeef/agent-queue";
       AGENT_QUEUE_PATH = "agent-queue/queue.json";
+      AGENT_QUEUE_TESTING_QUEUE_PATH = "agent-queue/testing-queue.json";
+      AGENT_QUEUE_GITHUB_QUEUE_GIT = "1";
       AGENT_QUEUE_BRANCH = "main";
       AGENT_QUEUE_POLL_SECONDS = "30";
       AGENT_QUEUE_MODEL = "deepseek-flash";

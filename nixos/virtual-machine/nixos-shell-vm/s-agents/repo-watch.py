@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ class Config:
     gh_token_file: Path
     gh_bin: str = "gh"
     git_bin: str = "git"
+    extra_repos: tuple[str, ...] = ()
 
 
 def now() -> str:
@@ -46,6 +48,11 @@ def load_config() -> Config:
         ),
         gh_bin=os.environ.get("REPO_WATCHER_GH_BIN", "gh"),
         git_bin=os.environ.get("REPO_WATCHER_GIT_BIN", "git"),
+        extra_repos=tuple(
+            name.strip()
+            for name in re.split(r"[,\s]+", os.environ.get("REPO_WATCHER_EXTRA_REPOS", ""))
+            if name.strip()
+        ),
     )
 
 
@@ -244,8 +251,24 @@ def sync_one(cfg: Config, repo: dict, env: dict[str, str]) -> dict:
         timeout=600,
     )
     if p.returncode != 0:
-        result.update(action="error", error=f"clone failed: {p.stderr.strip() or p.stdout.strip()}")
-        return result
+        # Private repos explicitly listed for the agent may not be visible to
+        # the restricted GitHub API token; the s-agents SSH identity can still
+        # clone them. Never fall back to another host's credentials.
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        p = run(
+            [
+                cfg.git_bin,
+                "clone",
+                f"ssh://git@github.com/{cfg.owner}/{name}.git",
+                str(dest),
+            ],
+            env=env,
+            timeout=600,
+        )
+        if p.returncode != 0:
+            result.update(action="error", error=f"clone failed: {p.stderr.strip() or p.stdout.strip()}")
+            return result
     result["action"] = "cloned"
     return result
 
@@ -254,6 +277,12 @@ def sync_all(cfg: Config) -> dict:
     env = build_env(cfg)
     cfg.root.mkdir(parents=True, exist_ok=True)
     repos = list_repos(cfg, env)
+    known = {str(repo.get("name")) for repo in repos}
+    for name in cfg.extra_repos:
+        if name in known:
+            continue
+        repos.append({"name": name, "defaultBranchRef": {"name": "main"}})
+        known.add(name)
     results = [sync_one(cfg, repo, env) for repo in repos]
     state = {
         "timestamp": now(),

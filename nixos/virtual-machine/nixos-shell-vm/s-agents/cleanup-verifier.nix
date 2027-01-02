@@ -47,6 +47,7 @@ in
       AGENT_QUEUE_STATE_DIR = "/persist/agent-queue";
       AGENT_QUEUE_GOALS_DIR = "/persist/agent-queue/goals";
       P0_CLEANUP_VERIFIER_REPO = "/persist/home/deadbeef/github/nixos";
+      P0_CLEANUP_VERIFIER_QUEUE_REPO = "/persist/home/deadbeef/github/agent-queue";
       P0_CLEANUP_VERIFIER_AUDIT = "/persist/agent-queue/p0-cleanup-verifier.jsonl";
       P0_CLEANUP_VERIFIER_ALERT_CMD = "/run/current-system/sw/bin/secret-alert-mail";
       P0_CLEANUP_VERIFIER_REMEDIATION_STATE = "/persist/agent-queue/p0-cleanup-verifier-remediation.json";
@@ -87,7 +88,7 @@ in
       HOME = "/home/deadbeef";
       AGENT_QUEUE_STATE_DIR = "/persist/agent-queue";
       AGENT_QUEUE_GOALS_DIR = "/persist/agent-queue/goals";
-      P0_CLEANUP_REPAIR_QUEUE = "/persist/home/deadbeef/github/nixos/agent-queue/queue.json";
+      P0_CLEANUP_REPAIR_QUEUE = "/persist/home/deadbeef/github/agent-queue/agent-queue/queue.json";
     };
     serviceConfig = {
       Type = "oneshot";

@@ -28,7 +28,7 @@ DEFAULT_STATE_FILE = DEFAULT_STATE_DIR / "state.json"
 DEFAULT_QUEUE_FILE = Path(
     os.environ.get(
         "P0_CLEANUP_REPAIR_QUEUE",
-        "/persist/home/deadbeef/github/nixos/agent-queue/queue.json",
+        "/persist/home/deadbeef/github/agent-queue/agent-queue/queue.json",
     )
 )
 PREFIX = "p0-cleanup-verifier-repair"
@@ -56,7 +56,7 @@ TASK_TEXT = (
     "in /persist/agent-queue/p0-cleanup-verifier.jsonl and /persist/agent-queue/jobs, "
     "then fix the verifier itself and the s-agents wiring in this nixos repo so the "
     "verification passes and the failure alert path works. Push the P000 fix to main. "
-    "Then deploy s-agents from s-sigma per docs/p0xx-breakglass.md: rsync a clean "
+    "Then deploy s-agents from s-sigma per the private agent-queue repo docs/p0xx-breakglass.md: rsync a clean "
     "checkout of the fixed repo to a directory on s-sigma and run "
     "`sudo vm-update s-agents <rsynced-dir>` (or `sudo vm-rollout s-agents` after the "
     "hypervisor generation admits the candidate), completing the queue-drain and "

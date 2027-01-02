@@ -1,0 +1,10 @@
+The canonical Pxxx queue, priority policy and mandatory P0 operating docs have
+moved to the private repository `esp0xdeadbeef/agent-queue`:
+
+- queue: `agent-queue/queue.json` on `main`
+- testing queue: `agent-queue/testing-queue.json` on `testing`
+- mandatory docs: `agent-queue/README.md`, `docs/p0xx-breakglass.md`,
+  `docs/agent-watchers.md`
+
+Do not write queue tasks or copy those docs back into this repository.
+Tasks target their owning repository through the queue's `repo` field.
