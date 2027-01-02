@@ -226,27 +226,6 @@
       ]
     },
     {
-      "id": "p0-edge-unbound-per-overlay-dns",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "Finalize the per-overlay edge DNS design from the research and audit/complete any earlier p0-edge-ingress-context-dns implementation (that job started before the Unbound design rewrite, so do not duplicate already-correct pieces). On s-delta run one dedicated Unbound instance per context overlay (prod/preprod/testing; mesh 100.64.0.0/24 is fleet management, not a context DNS overlay, so no mesh Unbound listener unless explicitly required), via systemd template/separate units. Each instance binds only to its overlay edge address with separate config/cache/state-dir and access-control scoped to that overlay CIDR; do NOT use one Unbound with views (no per-view forward-zone/stub-zone, shared cache/leak risk) and no plain nft DNS redirects. Each instance config: local-zone/local-data for active-edge overlay/context names (split-horizon; HTTP[S] uses context_edge_routes Host/SNI); forward-zone cluster-local names to that overlay's per-cluster k3s DNS endpoint (design overlay-facing endpoint because every cluster uses 10.43.0.10; no shared nft NAT); external names to configured allowed upstream else refuse; fail closed and no cross-overlay leak. Resolve Knot's preprod overlay :53 listener/update conflict explicitly without sharing a port with Unbound; keep host resolver on DHCP/public DNS, remove s-delta global DNS=10.43.0.10, scope only cluster-local domains for its local k3s agent; prove external DNS works with CoreDNS down. Preserve 100.64.0.0/24 mesh infra (lighthouses .1-.4, peers/members, static maps/certs, 4242/4255 old-client compatibility; fix s-delta .20 hostname resolution via host resolver, not a mesh DNS listener). Do not rely on AXFR for cluster/context DNS; public Knot :53/DNSSEC/AXFR provider migration stays separate. Prove s-gamma only in hermetic/shadow mode; live s-gamma changes need explicit operator approval. Do not edit protected prod-network paths or print/commit secret values.",
-      "acceptance": "Design doc records per-overlay Unbound instances for prod/preprod/testing (not single-instance views; mesh excluded), listener addresses/ports, separate config/cache/state/access-control, per-cluster DNS endpoint/failover, Knot separation, host resolver fix, rollback and s-gamma approval gate. Hermetic multi-overlay VM/test proves each listener bound only to its overlay address with independent cache/state, cluster-local answers only from matching cluster despite shared 10.43.0.10, ingress/context names return active edge overlay address, external names follow allowed upstream/refuse, cross-overlay isolation/cache non-leak and negative fail-closed cases; mesh 100.64.0.0/24 non-regression checks pass; no AXFR dependency. s-delta eval + live/staging probes prove Knot public :53/DNSSEC/AXFR unaffected, per-overlay Unbound instances active on overlay listeners, host DNS works with CoreDNS down, public web/mail/TLS smoke unchanged; audit result and any changes from p0-edge-ingress-context-dns recorded. No protected prod-network paths or secret values; s-gamma shadow/hermetic only with operator approval.",
-      "acceptance_checks": [
-        "overlay infra (100.64.0.0/24 mesh) non-regression: lighthouses .1-.4, peers/members, static maps/certs, port 4242/4255 old-client compatibility, nebula -test/handshakes/pings pass; s-delta .20 resolves via host resolver, no mesh DNS listener required",
-        "one dedicated Unbound instance per context overlay (prod/preprod/testing) via systemd template/units; each binds only its overlay edge address with separate config/cache/state-dir and scoped access-control; no single-Unbound views workaround, no wildcard :53, no nft DNS redirects",
-        "per-cluster overlay-facing DNS endpoint exists for each k3s cluster despite shared 10.43.0.10; cluster-local names resolve only via matching overlay endpoint with failover; cross-overlay/cache isolation negative tests pass",
-        "split-horizon context DNS: ingress/context names resolve to active edge overlay address; external names allowed upstream/refuse; local-zone/local-data edge records; missing/empty overlay/context/SOPS fail closed",
-        "Knot public :53/DNSSEC/AXFR-for-provider unaffected; Knot/preprod overlay :53 listener/update conflict resolved without sharing Unbound port; host resolver DHCP/public works with CoreDNS stopped; no AXFR reliance for cluster/context DNS",
-        "HTTP[S] context redirects via context_edge_routes per env/overlay/host/ports verified on s-delta; public web/mail/TLS smoke unchanged; no nft redirect",
-        "s-delta eval/live probes green; hermetic/VM tests cover per-instance isolation, per-cluster forward-zone, mutations/fail-closed; earlier p0-edge-ingress-context-dns result audited and not duplicated",
-        "no protected prod-network paths or secrets; s-gamma shadow/hermetic only with operator approval gate; single-writer/relay/rollback preserved"
-      ]
-    },
-    {
       "id": "p0-s-agents-agent-runner-k3s-migration",
       "repo": "nixos",
       "priority": "P000",
