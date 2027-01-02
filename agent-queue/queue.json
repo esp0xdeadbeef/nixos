@@ -203,24 +203,6 @@
       ]
     },
     {
-      "id": "p0-cleanup-verifier-stale-false-positive",
-      "repo": "nixos",
-      "priority": "P000",
-      "subagents": false,
-      "branch": "main",
-      "requester": "operator",
-      "origin": "operator",
-      "task": "Analyze and fix the s-agents cleanup-verifier false stale/review findings that raised the 2027-01-01 16:24 UTC alert and left p0-cleanup-verifier.service failed. Diagnose from the live s-agents state/audit (/persist/agent-queue/p0-cleanup-verifier.jsonl, state.json, queue checkout, systemd service/timer) and repo code. Observed root causes: (1) static_review only walks run_task directly, but run_task is now a thin wrapper around run_task_in_repo, so it falsely reports missing consume_queue_entry, mandatory P0 doc context and finally cleanup even though run_task_in_repo contains them; make the review follow the real wrapper/transitive implementation and still fail closed on actual regressions. (2) cleanup verifier raced with worker consumption of p0-agent-queue-acceptance-and-wildcard-repos (done at 16:24:19Z, consumed by 9d719d1f) and read a stale local queue checkout/state; make stale detection race-safe against the consumed branch/current state and avoid alerting or mutating while the worker lock is held/in-flight, while preserving real stale entry detection. (3) verify recovery using the repo checkout on s-agents without printing secrets or touching protected paths; if updating the deployed service needs an s-agents rollout, record the exact non-destructive rollout/blocker and do not reboot or restart the worker unsafely. Add focused mutation/selftest tests for wrapper-path detection, genuine missing cleanup/P0-context regressions, transient consumption race and genuine stale entries. Run cleanup-verifier.py --selftest, agent-queue selftests and relevant priority tests; record sanitized live evidence.",
-      "acceptance": "Show root-cause evidence from live audit/state/repo confirming the done task was consumed and that static_review missed run_task_in_repo. Show cleanup-verifier fix with mutation/selftest tests proving: current run_task wrapper passes, genuine missing consume/P0-context/finally-cleanup mutations fail, a concurrent done-consumption race does not create a false stale alert/mutation, and a genuine stale consumed queue/trigger entry still fails closed. Show cleanup-verifier selftest, worker selftests and priority tests green, plus sanitized live s-agents verifier evidence using the fixed repo checkout (and exact rollout/service status/blocker if deployed closure differs). No secrets, no protected paths, no unsafe reboot/worker restart.",
-      "acceptance_checks": [
-        "root cause documented from live s-agents audit/state and repo: stale task consumed in 9d719d1f; static_review only inspected run_task wrapper and missed run_task_in_repo",
-        "static_review follows run_task -> run_task_in_repo (and transitive helpers) and still fails on mutated missing consume_queue_entry, mandatory P0 doc context, finally cleanup, and early-consume regressions",
-        "stale detection is race-safe with in-flight worker consumption/lock and still flags genuine stale consumed queue or watched-goal entries; tests prove both",
-        "cleanup-verifier selftest, worker selftests and priority tests pass; live fixed-checkout verification on s-agents produces sanitized pass evidence and no false stale alert",
-        "no secrets printed, no protected prod-network paths, no unsafe worker restart/reboot; deployed-service rollout status or exact blocker recorded"
-      ]
-    },
-    {
       "id": "p0-k3s-prod-preprod-overlay-context-recovery",
       "repo": "nixos",
       "priority": "P000",
