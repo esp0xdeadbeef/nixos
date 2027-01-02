@@ -13,6 +13,7 @@
     secretPrefix = "prod_";
     nebulaService = "nebula-prod.service";
     flannelInterface = "nebula.prod";
+    dnsEndpointPort = 15353;
     datastoreMember = "s-delta-prod";
     members = [
       {
@@ -43,6 +44,7 @@
     secretPrefix = "preprod_";
     nebulaService = "nebula-preprod.service";
     flannelInterface = "nebula.preprod";
+    dnsEndpointPort = 15354;
     datastoreMember = "s-delta";
     members = [
       {
@@ -73,6 +75,7 @@
     secretPrefix = "testing_";
     nebulaService = "nebula-testing.service";
     flannelInterface = "nebula.testing";
+    dnsEndpointPort = 15355;
     datastoreMember = "s-delta-testing";
     members = [
       {

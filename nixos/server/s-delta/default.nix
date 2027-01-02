@@ -40,6 +40,7 @@ in
     inputs.sops-nix.nixosModules.sops
     profiles.nixos.containers.k3s
     profiles.nixos.network.edge-ingress
+    profiles.nixos.network.edge-dns
 
     ./base.nix
     ./impermanence.nix
@@ -84,6 +85,14 @@ in
   };
 
   local.ingress.enable = true;
+  local.edgeDns = {
+    enable = true;
+    runtimeSopsFile = relativeRepo.sourcePath "secrets/s-delta-runtime.yaml";
+  };
+
+  # s-delta's preprod overlay address is also the host's own tracked name;
+  # resolve it through the host resolver, never by adding a mesh DNS listener.
+  networking.hosts.${config.local.etcd.preprod.ip} = [ "s-delta" "s-delta.preprod" ];
 
   # The preprod trust-zone overlay already owns UDP 4242 on this host; keep
   # the dedicated nebula.mesh lighthouse on the old mesh lighthouse port 4255.

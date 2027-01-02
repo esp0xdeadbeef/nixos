@@ -356,7 +356,10 @@ in
       v6_line=$(${pkgs.iproute2}/bin/ip -6 -o addr show dev enp1s0 scope global | ${pkgs.coreutils}/bin/head -n1)
       set -- $v6_line
       v6_addr="''${4%%/*}"
-      listen_args="--listen $v4_addr@53 --listen ${config.local.etcd.preprod.ip}@53"
+      # Public :53 remains Knot's authoritative/DNSSEC/AXFR listener; the
+      # preprod overlay :53 belongs to the dedicated edge Unbound instance, so
+      # Knot's overlay-bound update listener uses a separate non-53 port.
+      listen_args="--listen $v4_addr@53 --listen ${config.local.etcd.preprod.ip}@5354"
       if [ -n "$v6_addr" ]; then
         listen_args="$listen_args --listen $v6_addr@53"
       fi
@@ -406,6 +409,6 @@ in
 
   environment.systemPackages = [ knotDs ];
 
-  networking.firewall.allowedTCPPorts = [ 53 ];
-  networking.firewall.allowedUDPPorts = [ 53 ];
+  networking.firewall.allowedTCPPorts = [ 53 5354 ];
+  networking.firewall.allowedUDPPorts = [ 53 5354 ];
 }

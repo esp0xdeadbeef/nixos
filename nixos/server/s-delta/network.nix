@@ -4,16 +4,52 @@
 # through a SOPS env file that a unit has to apply. Hetzner does not: the
 # address is on the NIC already (DHCP for IPv4, a routed /64 for IPv6), so the
 # only decisions here are "use DHCP" and "what may be reached".
-{ config, lib, pkgs, relativeRepo, ... }:
+{ config, lib, pkgs, profiles, relativeRepo, ... }:
+let
+  preprodCluster = profiles.nixos.containers.k3s-clusters.preprod;
+  preprodDnsPort = preprodCluster.dnsEndpointPort;
+  preprodDnsAddresses = map
+    (member: "${member.ip}:${toString preprodDnsPort}")
+    (builtins.filter (member: member.name != preprodCluster.datastoreMember) preprodCluster.members);
+in
 {
   networking.useDHCP = lib.mkDefault true;
 
-  # Let the host resolve k3s Service DNS (used by containerd registry mirrors)
-  # through CoreDNS for cluster-local names only; normal DNS stays with DHCP.
+  # Normal host resolver stays on DHCP/public DNS. The local k3s agent's
+  # cluster-local domains are scoped to the preprod overlay CoreDNS endpoints
+  # on a dedicated dummy link, so a CoreDNS outage only affects cluster-local
+  # names and never takes external DNS down.
   services.resolved.enable = true;
-  services.resolved.settings.Resolve = {
-    DNS = [ "10.43.0.10" ];
-    Domains = [ "~svc.cluster.local" "~cluster.local" ];
+
+  systemd.services."${config.networking.hostName}-k3s-dns-resolver" = {
+    description = "Scope cluster-local DNS domains to the preprod overlay cluster endpoints";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-resolved.service" "network-online.target" ];
+    before = [ "k3s.service" "containerd.service" ];
+    wants = [ "systemd-resolved.service" "network-online.target" ];
+    path = with pkgs; [ iproute2 systemd coreutils findutils gnugrep gnused ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      set -euo pipefail
+      # Drop any pre-existing per-link shared-ClusterIP resolver state from the
+      # previous generation before applying the overlay-endpoint scoping.
+      ${pkgs.systemd}/bin/resolvectl revert nebula.preprod >/dev/null 2>&1 || true
+      ip link add k3s-dns type dummy 2>/dev/null || true
+      ip link set k3s-dns up
+      for _ in $(seq 1 30); do
+        if ${pkgs.systemd}/bin/resolvectl dns k3s-dns ${lib.concatStringsSep " " preprodDnsAddresses} \
+          && ${pkgs.systemd}/bin/resolvectl domain k3s-dns "~svc.cluster.local" "~cluster.local" \
+          && ${pkgs.systemd}/bin/resolvectl default-route k3s-dns false; then
+          exit 0
+        fi
+        sleep 1
+      done
+      echo "s-delta-k3s-dns-resolver: failed to scope cluster-local DNS domains" >&2
+      exit 1
+    '';
   };
 
   # Hetzner routes a /64 to this server but does not deliver it by SLAAC, so the

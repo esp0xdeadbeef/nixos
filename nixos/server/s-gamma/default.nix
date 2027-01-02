@@ -31,6 +31,9 @@ in
     profiles.nixos.network.nebula-cluster
     profiles.nixos.network.edge-ingress
     profiles.nixos.network.edge-deploy-target
+    # Edge DNS is imported but stays disabled here: live s-gamma changes need
+    # explicit operator approval; only hermetic/shadow rendering is proven.
+    profiles.nixos.network.edge-dns
     profiles.nixos.users.deadbeef-ssh
     profiles.nixos.nix.remote-builder-client
     inputs.sops-nix.nixosModules.sops

@@ -75,24 +75,27 @@ if not gamma["runtimeSops"].endswith("/secrets/s-gamma-edge.yaml"):
 
 # Hermetic switch/rollback: same renderer and route table produce deterministic
 # config; A -> B -> A rollback restores byte-identical edge config without k3s.
-routes_a = {
-    "a.example.test": {
-        "environment": "prod", "overlay": "prod", "namespace": "admin",
-        "host": "100.67.0.23", "http_port": "9080", "tls_port": "9443",
-        "admin_app_upstream": "100.67.0.23:9080", "portal_upstream": "100.67.0.23:9080",
-        "context_edge_http_port": "9080", "context_edge_tls_port": "9443",
-        "context_edge_host": "100.67.0.23",
+def fixture_routes(hosts, namespaces, ports):
+    return {
+        f"{env}.example.test": {
+            "environment": env, "overlay": env, "namespace": namespaces[env],
+            "host": hosts[env], "http_port": ports[env][0], "tls_port": ports[env][1],
+            "admin_app_upstream": f"{hosts[env]}:{ports[env][0]}",
+            "portal_upstream": f"{hosts[env]}:{ports[env][0]}",
+        }
+        for env in ("prod", "preprod", "testing")
     }
-}
-routes_b = {
-    "a.example.test": {
-        "environment": "prod", "overlay": "prod", "namespace": "staging-admin",
-        "host": "100.66.0.21", "http_port": "9081", "tls_port": "9444",
-        "admin_app_upstream": "100.66.0.21:9081", "portal_upstream": "100.66.0.21:9081",
-        "context_edge_http_port": "9081", "context_edge_tls_port": "9444",
-        "context_edge_host": "100.66.0.21",
-    }
-}
+
+routes_a = fixture_routes(
+    {"prod": "100.67.0.23", "preprod": "100.66.0.21", "testing": "100.68.0.21"},
+    {"prod": "admin", "preprod": "staging-admin", "testing": "testing-admin"},
+    {"prod": ("9080", "9443"), "preprod": ("9081", "9444"), "testing": ("9082", "9445")},
+)
+routes_b = fixture_routes(
+    {"prod": "100.67.0.24", "preprod": "100.66.0.22", "testing": "100.68.0.22"},
+    {"prod": "admin-b", "preprod": "staging-admin-b", "testing": "testing-admin-b"},
+    {"prod": ("9090", "9453"), "preprod": ("9091", "9454"), "testing": ("9092", "9455")},
+)
 def render(routes):
     with tempfile.TemporaryDirectory() as td:
         rf = Path(td) / "routes.json"

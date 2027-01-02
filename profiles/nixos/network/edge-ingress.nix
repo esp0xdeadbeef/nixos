@@ -23,6 +23,7 @@
 { config
 , lib
 , pkgs
+, profiles
 , relativeRepo
 , ...
 }:
@@ -33,6 +34,10 @@ let
   httpPort = if cfg.shadow then 18080 else 80;
   httpsPort = if cfg.shadow then 18443 else 443;
   tlsFallbackPort = if cfg.shadow then 18444 else 4443;
+  edgeRoutesScripts = import ./edge-routes-scripts.nix { inherit pkgs; };
+  overlaySubnetsFile = pkgs.writeText "edge-overlay-subnets.json" (
+    builtins.toJSON (lib.mapAttrs (_: cluster: cluster.subnet) profiles.nixos.network.nebula-clusters)
+  );
 in
 {
   options.local.ingress = {
@@ -445,7 +450,11 @@ in
           exit 1
         fi
         install -d -m 0755 ${cfg.runtimeDir}
-        python3 ${./render-context-routes.py} "$routes_file" ${cfg.runtimeDir}
+        python3 ${edgeRoutesScripts}/render-context-routes.py \
+          --overlay-subnets ${overlaySubnetsFile} \
+          --http-port ${toString httpPort} \
+          --tls-fallback-port ${toString tlsFallbackPort} \
+          "$routes_file" ${cfg.runtimeDir}
       '';
     };
   };

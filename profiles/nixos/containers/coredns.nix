@@ -7,8 +7,10 @@
 # authentication. The built-in addon is disabled and this manifest owns the
 # same ServiceAccount, ConfigMap, Deployment and kube-dns Service, with two
 # replicas, preferred host spread, and 30-second node-loss tolerations.
-{ lib, ... }:
+{ config, lib, profiles, ... }:
 let
+  cluster = profiles.nixos.containers.k3s-clusters.${config.local.k3s.etcdCluster};
+  dnsPort = cluster.dnsEndpointPort;
   corefile = ''
     .:53 {
         errors
@@ -134,8 +136,8 @@ let
                   { name = "custom-config-volume"; mountPath = "/etc/coredns/custom"; readOnly = true; }
                 ];
                 ports = [
-                  { containerPort = 53; name = "dns"; protocol = "UDP"; }
-                  { containerPort = 53; name = "dns-tcp"; protocol = "TCP"; }
+                  { containerPort = 53; hostPort = dnsPort; name = "dns"; protocol = "UDP"; }
+                  { containerPort = 53; hostPort = dnsPort; name = "dns-tcp"; protocol = "TCP"; }
                   { containerPort = 9153; name = "metrics"; protocol = "TCP"; }
                 ];
                 securityContext = {
@@ -211,4 +213,16 @@ let
 in
 {
   services.k3s.manifests.coredns-ha.content = docs;
+
+  # Overlay-facing per-cluster DNS endpoint: each cluster uses the same
+  # in-cluster 10.43.0.10 ClusterIP, so the hostPort is a distinct per-cluster
+  # port on each server's own overlay rather than a shared NAT/redirect. The
+  # firewall opens it only on the cluster's Nebula overlay interface, never
+  # globally on public/mesh/other overlay interfaces.
+  networking.firewall.interfaces = lib.mkIf (config.local.k3s.role == "server") {
+    ${cluster.flannelInterface} = {
+      allowedTCPPorts = [ dnsPort ];
+      allowedUDPPorts = [ dnsPort ];
+    };
+  };
 }

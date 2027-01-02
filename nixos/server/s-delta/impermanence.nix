@@ -16,6 +16,7 @@
       # the registry, so they are state, not something rebuilt from the flake.
       "/var/lib/knot"
       "/var/lib/etcd"
+      "/var/lib/edge-dns"
     ];
   };
 }
