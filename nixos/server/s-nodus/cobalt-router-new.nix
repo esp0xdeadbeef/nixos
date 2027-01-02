@@ -136,6 +136,11 @@ in
 
           system.nixos.tags = [ "cobalt-router-new" ];
 
+          # inheritParentConfig=false does not inherit the flake's build-platform
+          # wrapper (native aarch64 vs cross-x86_64); carry the parent's value so
+          # the candidate stays buildable in both variants.
+          nixpkgs.buildPlatform = config.nixpkgs.buildPlatform;
+
           systemd.services.cobalt-router-new-banner = {
             description = "Announce the cobalt-router-new trial";
             wantedBy = [ "multi-user.target" ];
