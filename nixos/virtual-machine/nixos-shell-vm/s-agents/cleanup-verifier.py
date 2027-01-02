@@ -2151,6 +2151,20 @@ def run_goal_rpc():
     pass
 '''
         assert static_review(dispatcher_only) == [], static_review(dispatcher_only)
+        # Genuine regressions inside the delegated worker must still fail
+        # closed, even though run_task is only a dispatcher.
+        assert static_review(
+            dispatcher_only.replace("        consume_queue_entry()\n", "")
+        ) == ["review: run_task does not call consume_queue_entry"]
+        assert static_review(
+            dispatcher_only.replace("        write_p0_context()\n", "")
+        ) == ["review: run_task does not load the mandatory P0 doc context"]
+        assert "review: run_task finally block does not call cleanup_consumed_trigger" in static_review(
+            dispatcher_only.replace(
+                "    try:\n        write_p0_context()\n        launcher()\n        post_check()\n        validate()\n        consume_queue_entry()\n    finally:\n        cleanup_consumed_trigger()\n",
+                "    write_p0_context()\n    launcher()\n    post_check()\n    validate()\n    consume_queue_entry()\n",
+            )
+        )
         pass_state = work / "pass-state.json"
         pass_state.write_text(
             json.dumps({"tasks": {"older-done-task": {"status": "done"}}}),
@@ -3024,6 +3038,78 @@ def run_goal_rpc():
                 "operator-active-task",
             ], f"remediation mutated the lagging mirror: {behind_queue['tasks']!r}"
 
+            # ---- Concurrent done-consumption race: the worker finished and
+            # consumed the task (ledger status done, queue entry removed on the
+            # pushed branch) while a run started just before still saw it active.
+            # The consumed branch must win: no stale alert, no mutation.
+            race_bare, _race_remotes = make_bare_repo(
+                work,
+                "consumed-race",
+                [race_task, active_task],
+                (AGENT_QUEUE_REL,) + ("docs/p0xx-breakglass.md", "docs/agent-watchers.md", "agent-queue/README.md"),
+            )
+            race_local = work / "consumed-race-local"
+            git_proc(["clone", "-q", str(race_bare), str(race_local)])
+            (race_local / AGENT_QUEUE_REL).write_text(
+                good_source, encoding="utf-8"
+            )
+            git_proc(["add", "-A"], cwd=race_local)
+            git_proc(
+                ["commit", "-q", "-m", "worker source"], cwd=race_local
+            )
+            git_proc(
+                ["push", "-q", "origin", "HEAD:refs/heads/main"], cwd=race_local
+            )
+            race_pusher = work / "consumed-race-pusher"
+            git_proc(["clone", "-q", str(race_bare), str(race_pusher)])
+            q_race = race_pusher / QUEUE_REL
+            q_race.write_text(
+                json.dumps({"tasks": [active_task]}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            git_proc(["add", "-A"], cwd=race_pusher)
+            git_proc(["commit", "-q", "-m", "consume done task"], cwd=race_pusher)
+            git_proc(
+                ["push", "-q", "origin", "HEAD:refs/heads/main"], cwd=race_pusher
+            )
+            # The local mirror was fetched before consumption and is behind.
+            git_proc(["fetch", "-q", "origin"], cwd=race_local)
+            race_state = work / "consumed-race-state.json"
+            race_state.write_text(
+                json.dumps({"tasks": {"race-stale-task": {"status": "done"}}}),
+                encoding="utf-8",
+            )
+            race_goals = work / "consumed-race-goals"
+            race_goals.mkdir()
+            race_audit = work / "consumed-race-audit.jsonl"
+            before_race_alerts = len(received)
+            race_rc = run_verification(
+                race_local,
+                state_file=race_state,
+                goals_dir=race_goals,
+                jobs_dir=pass_jobs,
+                audit_file=race_audit,
+                alert_cmd=alert_cmd,
+                remediation_state_file=work / "consumed-race-remediation.json",
+                quarantine_dir=work / "consumed-race-quarantine",
+                lock_file=work / "consumed-race.lock",
+                repair_cmd=f"{shlex.quote(sys.executable)} -c 'pass'",
+            )
+            assert race_rc == 0, (
+                f"done-consumed race reported failure rc={race_rc}"
+            )
+            assert len(received) == before_race_alerts, (
+                f"done-consumed race sent an alert: {len(received) - before_race_alerts}"
+            )
+            race_queue = json.loads((race_local / QUEUE_REL).read_text(encoding="utf-8"))
+            assert [t["id"] for t in race_queue["tasks"]] == [
+                "race-stale-task",
+                "operator-active-task",
+            ], f"done-consumed race mutated the mirror: {race_queue['tasks']!r}"
+            assert not any(
+                r.get("event") == "p0_cleanup_remediation_alert"
+                for r in read_jsonl(race_audit)
+            ), "done-consumed race sent a remediation alert"
         assert all(
             "operator@selftest.localhost" in item["data"] for item in received
         ), f"test email not addressed to mock operator: {[item['data'] for item in received]!r}"
@@ -3036,7 +3122,10 @@ def run_goal_rpc():
             "refuses mutation and dispatches a bounded fixer while the worker "
             "lock is held, escalates on failed cleanup, enforces fixer loop/depth "
             "guards, ignores a stale local checkout behind origin/main and never "
-            "prunes it, and audits every action with no URL/secret leakage"
+            "prunes it, fails closed on missing consume/P0-context/finally "
+            "cleanup inside the run_task_in_repo wrapper, ignores a concurrent "
+            "done-consumption race without alerting or mutating, and audits "
+            "every action with no URL/secret leakage"
         )
         return 0
     except Exception as exc:
