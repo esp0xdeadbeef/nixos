@@ -134,5 +134,51 @@ in
         Unit = "mtk-eth-tso-off.service";
       };
     };
+
+    # Temporary operator-approved workaround for the renderer/FS-992
+    # regression: the renderer currently gives the host only mgmt DHCP with
+    # UseRoutes=false (no IPv4 default route for nebula) and does not render
+    # the always-up dummy member on br-lan-trunk. Keep the old vlan30 underlay
+    # and force the trunk carrier until the renderer fix is pinned.
+    systemd.network.netdevs."15-dum-snd-trunk" =
+      builtins.trace
+        "s-nodus: temporary override: adding dummy carrier dum-snd-trunk to br-lan-trunk; remove after renderer FS-992 carrier fix lands"
+        {
+          netdevConfig = {
+            Name = "dum-snd-trunk";
+            Kind = "dummy";
+          };
+        };
+
+    systemd.network.networks."25-dum-snd-trunk" =
+      builtins.trace
+        "s-nodus: temporary override: dum-snd-trunk shadows the missing renderer FS-992 bridge carrier member on br-lan-trunk"
+        {
+          matchConfig.Name = "dum-snd-trunk";
+          linkConfig = {
+            ActivationPolicy = "always-up";
+            RequiredForOnline = "no";
+          };
+          networkConfig = {
+            Bridge = "br-lan-trunk";
+            ConfigureWithoutCarrier = true;
+            DHCP = "no";
+            IPv6AcceptRA = false;
+            LinkLocalAddressing = "no";
+          };
+        };
+
+    systemd.network.networks."50-vlan30" =
+      builtins.trace
+        "s-nodus: temporary override: 50-vlan30 shadows renderer-owned 50-vlan30.network with DHCPv4+UseRoutes for the host underlay (nebula .18)"
+        {
+          networkConfig = {
+            DHCP = "ipv4";
+          };
+          dhcpV4Config = {
+            UseDNS = false;
+            UseRoutes = true;
+          };
+        };
   };
 }
