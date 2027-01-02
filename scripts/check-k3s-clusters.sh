@@ -69,6 +69,9 @@ edge_selector = """c: {
   sopsSecrets = builtins.mapAttrs (_: v: v.sopsFile) c.sops.secrets;
   systemdServices = builtins.attrNames c.systemd.services;
   sopsTemplates = builtins.attrNames c.sops.templates;
+  nebulaTemplates = builtins.mapAttrs (_: v: v.content) c.sops.templates;
+  meshLighthousePort = c.local.network.nebula-mesh-lighthouse.listenPort;
+  meshMemberPort = c.local.network.nebula-mesh.listenPort;
   firewallUdpPorts = c.networking.firewall.allowedUDPPorts;
   extraCommands = c.networking.firewall.extraCommands;
   ingressEnable = c.local.ingress.enable;
@@ -294,6 +297,37 @@ if not delta_edge["ingressRuntimeSops"].endswith("/secrets/s-delta-runtime.yaml"
     fail("s-delta: wrong ingress runtime SOPS file")
 if set(delta_edge["overlays"]) != set(gamma["overlays"]):
     fail("edge hosts do not share the same three overlay memberships")
+
+# s-delta listener/port ownership: the three trust-zone overlay listeners must
+# not collide with each other or with the nebula.mesh lighthouse/member roles
+# (the mesh lighthouse was moved to 4255 precisely because the preprod overlay
+# owns 4242 on this host). Every listener must be open on the firewall and the
+# rendered Nebula configs must be lighthouses with their own tun device.
+delta_edge_ports = set()
+for env, spec in clusters.items():
+    ov = delta_edge["overlays"][env]
+    delta_edge_ports.add(ov["listenPort"])
+if delta_edge["meshLighthousePort"] in delta_edge_ports:
+    fail(f"s-delta: nebula.mesh lighthouse port {delta_edge['meshLighthousePort']} collides with an overlay listener")
+if delta_edge["meshMemberPort"] in delta_edge_ports:
+    fail(f"s-delta: nebula.mesh member port {delta_edge['meshMemberPort']} collides with an overlay listener")
+for port in sorted(delta_edge_ports) + [delta_edge["meshLighthousePort"]]:
+    if port not in delta_edge["firewallUdpPorts"]:
+        fail(f"s-delta: firewall missing UDP port {port}")
+for env, spec in clusters.items():
+    tmpl = delta_edge["nebulaTemplates"].get(f"nebula-{env}.json")
+    if tmpl is None:
+        fail(f"s-delta: missing rendered nebula-{env}.json")
+    rendered = json.loads(tmpl)
+    if rendered.get("lighthouse", {}).get("am_lighthouse") is not True:
+        fail(f"s-delta: nebula-{env}.json is not a lighthouse")
+    if rendered.get("listen", {}).get("port") != delta_edge["overlays"][env]["listenPort"]:
+        fail(f"s-delta: nebula-{env}.json listen port does not match overlay listenPort")
+    if rendered.get("tun", {}).get("dev") != spec["tun"]:
+        fail(f"s-delta: nebula-{env}.json tun dev is not {spec['tun']}")
+    if rendered.get("static_host_map", {}):
+        fail(f"s-delta: lighthouse nebula-{env}.json must not carry a static_host_map")
+
 edge_profile = Path("profiles/nixos/network/edge-ingress.nix").read_text()
 if "services.k3s" in edge_profile:
     fail("edge-ingress profile still depends on k3s membership")
